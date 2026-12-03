@@ -12,73 +12,76 @@ from whatelse.repository import Repository
 
 
 class ReplayRunTests(unittest.TestCase):
-    def test_variant_policy_matches_standalone_settings_using_shared_history(
-        self,
-    ) -> None:
+    def test_multiple_policies_share_reads_and_match_individual_runs(self) -> None:
         with demo_repository() as root:
             repo = Repository.discover(root, env=demo_environment())
             tip = repo.head()
-            history = repo.lifecycle_history(tip, 500)
-            tracked = repo.tree_paths(tip)
             baseline = Policy()
             variants = (
                 replace(baseline, top=1, min_support=1, min_confidence=0.1, min_lift=1),
                 replace(baseline, exclude_suggestions=("tests/**",)),
                 replace(baseline, min_support=100, broader=True),
             )
-            profiles = (
-                ReplayProfile(False, True, False),
-                ReplayProfile(False, True, False),
-            )
-            for variant in variants:
+            profile = ReplayProfile(False, True, False)
+            expected = [
+                run_replays(
+                    repo,
+                    tip,
+                    policy,
+                    (profile,),
+                    trials=4,
+                    lookback=None,
+                    skip_trials=0,
+                    details=True,
+                )
+                for policy in (baseline, *variants)
+            ]
+            expected_results = [row[0][0] for row in expected]
+            for selected in (variants[:1], variants):
                 with (
-                    self.subTest(variant=variant),
                     patch.object(
-                        Repository, "lifecycle_history", return_value=history
+                        Repository, "lifecycle_history", wraps=repo.lifecycle_history
                     ) as reads,
+                    patch.object(
+                        Repository, "tree_paths", wraps=repo.tree_paths
+                    ) as trees,
+                    patch("whatelse.replay_run.replay", wraps=replay) as evaluations,
                 ):
                     results, count = run_replays(
                         repo,
                         tip,
                         baseline,
-                        profiles,
+                        (profile,) * (1 + len(selected)),
                         trials=4,
                         lookback=None,
                         skip_trials=0,
                         details=True,
-                        variant_policy=variant,
+                        variant_policies=selected,
                     )
-                self.assertEqual(reads.call_count, 1)
-                expected = [
-                    replay(
-                        history,
-                        replace(policy.settings(), broader=False),
-                        4,
-                        tracked_at_tip=tracked,
-                        details=True,
-                    )
-                    for policy in (baseline, variant)
-                ]
-                self.assertEqual(results, expected)
-                self.assertEqual(count, len(history))
-                compare_replays(*results)
-            self.assertEqual(results[1].covered, 0)
+                self.assertEqual((reads.call_count, trees.call_count), (1, 1))
+                self.assertEqual(evaluations.call_count, len(selected) + 1)
+                self.assertEqual(results, expected_results[: len(results)])
+                self.assertEqual(count, expected[0][1])
+                for variant in results[1:]:
+                    compare_replays(results[0], variant)
+            self.assertGreater(results[0].covered, 0)
+            self.assertEqual(results[-1].covered, 0)
 
-    def test_variant_policy_requires_two_profiles_and_equal_sample_settings(
-        self,
-    ) -> None:
+    def test_policy_variants_require_profiles_and_equal_sample_settings(self) -> None:
         with demo_repository() as root:
             repo = Repository.discover(root, env=demo_environment())
             profile = ReplayProfile(False, False, False)
-            for profiles, variant in (
-                ((), Policy()),
-                ((profile,), Policy()),
-                ((profile, profile, profile), Policy()),
-                ((profile, profile), Policy(history=100)),
-                ((profile, profile), Policy(max_files=10)),
+            for profiles, variants in (
+                ((), (Policy(),)),
+                ((profile,), (Policy(),)),
+                ((profile, profile, profile), (Policy(),)),
+                ((profile, profile), (Policy(history=100),)),
+                ((profile, profile), (Policy(max_files=10),)),
+                ((profile,) * 3, (Policy(), Policy(history=100))),
+                ((profile,) * 3, (Policy(), Policy(max_files=10))),
             ):
                 with (
-                    self.subTest(profiles=profiles, variant=variant),
+                    self.subTest(profiles=profiles, variants=variants),
                     patch.object(
                         Repository,
                         "_git",
@@ -95,7 +98,7 @@ class ReplayRunTests(unittest.TestCase):
                         lookback=None,
                         skip_trials=0,
                         details=True,
-                        variant_policy=variant,
+                        variant_policies=variants,
                     )
 
     def test_comparison_profiles_vary_only_the_requested_feature(self) -> None:

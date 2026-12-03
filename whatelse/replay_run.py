@@ -54,17 +54,17 @@ def run_replays(
     lookback: int | None,
     skip_trials: int,
     details: bool,
-    variant_policy: Policy | None = None,
+    variant_policies: tuple[Policy, ...] = (),
 ) -> tuple[list[Replay], int]:
     """Evaluate profiles from the same tip, sharing each required Git read."""
-    if variant_policy is not None:
-        if len(profiles) != 2:
+    if variant_policies:
+        if len(profiles) != 1 + len(variant_policies):
             raise ReplayComparisonError(
-                "Policy comparison requires exactly two profiles."
+                "Policy comparison requires one baseline profile and one per variant."
             )
-        if (policy.history, policy.max_files) != (
-            variant_policy.history,
-            variant_policy.max_files,
+        if any(
+            (policy.history, policy.max_files) != (variant.history, variant.max_files)
+            for variant in variant_policies
         ):
             raise ReplayComparisonError(
                 "Compared policies must use the same history and max-files."
@@ -91,10 +91,10 @@ def run_replays(
         )
 
     results: list[Replay] = []
-    for position, profile in enumerate(profiles):
-        effective = (
-            variant_policy if position == 1 and variant_policy is not None else policy
-        )
+    policies = (
+        (policy, *variant_policies) if variant_policies else (policy,) * len(profiles)
+    )
+    for profile, effective in zip(profiles, policies, strict=True):
         settings = replace(effective.settings(), broader=profile.broader)
         if profile.follow_renames:
             result = replay_with_renames(

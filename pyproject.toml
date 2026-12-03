@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "git-whatelse"
-version = "0.11.0"
+version = "0.12.0"
 description = "Find files your diff may have missed, with evidence from Git history."
 readme = "README.md"
 license = {text = "MIT"}

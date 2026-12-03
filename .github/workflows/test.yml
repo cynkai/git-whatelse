@@ -33,14 +33,26 @@ jobs:
           import subprocess
           from pathlib import Path
           candidate = Path(".git") / "candidate-policy.json"
+          alternative = Path(".git") / "alternative-policy.json"
           candidate.write_text('{"top":5}', encoding="utf-8")
-          report = json.loads(subprocess.check_output([
+          alternative.write_text('{"min-confidence":0.55}', encoding="utf-8")
+          command = [
               "git", "whatelse", "replay", "--revision", "HEAD", "--lookback", "2",
               "--no-config", "--top", "3", "--compare-policy", str(candidate), "--json",
-          ]))
+          ]
+          report = json.loads(subprocess.check_output(command))
           assert report["compare"] == "policy"
           assert report["baseline_settings"]["top"] == 3
           assert report["variant_settings"]["top"] == 5
+          batch = json.loads(subprocess.check_output([
+              *command, "--compare-policy", str(alternative),
+          ]))
+          first, second = batch["candidates"]
+          assert batch["compare"] == "policies"
+          assert batch["baseline"] == report["baseline"]
+          assert first["variant"] == report["variant"]
+          assert first["variant_settings"]["top"] == 5
+          assert second["variant_settings"]["min_confidence"] == 0.55
       - name: Prepare a pull request with a missing companion
         id: fixture
         if: runner.os == 'Linux'
