@@ -89,6 +89,31 @@ class CliTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         score = json.loads(result.stdout)
         self.assertEqual((score["trials"], score["covered"], score["hits"]), (4, 1, 1))
+        self.assertNotIn("details", score)
+
+    def test_replay_details_match_the_reported_hits(self) -> None:
+        with demo_repository() as root:
+            result = cli(
+                root, "replay", "--broader", "--details", "--trials", "4", "--json"
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        score = json.loads(result.stdout)
+        self.assertTrue(score["broader"])
+        self.assertEqual(len(score["details"]), score["trials"])
+        self.assertEqual(
+            sum(row["hidden"] in row["suggestions"] for row in score["details"]),
+            score["hits"],
+        )
+        self.assertEqual(
+            sum(row["hidden"] in row["frequency"] for row in score["details"]),
+            score["frequency_hits"],
+        )
+
+    def test_broader_suggestion_is_labelled(self) -> None:
+        with TemporaryDirectory() as temporary:
+            result = cli(Path(temporary), "demo", "--broader", "--min-support", "5")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("tests/test_parser.py [broader]", result.stdout)
 
     def test_staged_file_before_first_commit(self) -> None:
         with TemporaryDirectory() as temporary:
@@ -109,6 +134,7 @@ class CliTests(unittest.TestCase):
                 ((), "git whatelse:"),
                 (("replay", "--base", "main"), "--base applies"),
                 (("--trials", "1"), "--trials requires"),
+                (("replay", "--details"), "--details requires"),
                 (("--top", "0"), "must be positive"),
                 (("--min-lift", "inf"), "finite"),
                 (("--min-confidence", "nan"), "between 0 and 1"),
@@ -147,3 +173,40 @@ class CliTests(unittest.TestCase):
         self.assertEqual(
             json.loads(machine.stdout)["suggestions"][0]["path"], candidate
         )
+
+    def test_worktree_finds_unstaged_parser_and_excludes_touched_test(self) -> None:
+        with demo_repository() as root:
+            git(root, "reset", "--quiet", "HEAD", "--", "src/parser.py")
+            staged = cli(root, "--json")
+            worktree = cli(
+                root / "src",
+                "--worktree",
+                "--json",
+                extra_env={"GIT_CEILING_DIRECTORIES": str(root.parent.resolve())},
+            )
+            (root / "tests" / "test_parser.py").write_bytes(b"updated test")
+            touched = cli(root, "--worktree", "--json")
+        self.assertEqual(staged.returncode, 0, staged.stderr)
+        self.assertEqual(json.loads(staged.stdout)["changed"], [])
+        self.assertEqual(worktree.returncode, 0, worktree.stderr)
+        report = json.loads(worktree.stdout)
+        self.assertEqual(report["scope"], "worktree")
+        self.assertEqual(report["changed"], ["src/parser.py"])
+        self.assertEqual(
+            [s["path"] for s in report["suggestions"]], ["tests/test_parser.py"]
+        )
+        self.assertEqual(touched.returncode, 0, touched.stderr)
+        self.assertEqual(json.loads(touched.stdout)["suggestions"], [])
+
+    def test_worktree_mode_validates_incompatible_options(self) -> None:
+        with TemporaryDirectory() as temporary:
+            for args in (
+                ("--worktree", "--base", "main"),
+                ("demo", "--worktree"),
+                ("replay", "--worktree"),
+            ):
+                with self.subTest(args=args):
+                    result = cli(Path(temporary), *args)
+                    self.assertEqual(result.returncode, 2)
+                    self.assertIn("--worktree", result.stderr)
+                    self.assertNotIn("Traceback", result.stderr)

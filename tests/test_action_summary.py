@@ -1,0 +1,173 @@
+import html
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from scripts.action_summary import code, render, repository_url
+from whatelse.demo import demo_environment, demo_repository
+
+SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "action_summary.py"
+
+
+class ActionSummaryTests(unittest.TestCase):
+    def test_file_name_cannot_escape_inline_code(self) -> None:
+        name = "</code>[click](https://other.invalid)\n<script>&\x1b"
+        result = code(name)
+        self.assertEqual(html.unescape(result[6:-7]), ascii(name))
+        self.assertNotIn("<script>", result)
+        self.assertNotIn("[click]", result)
+        self.assertNotIn("\n", result)
+        self.assertEqual(result.count("</code>"), 1)
+
+    def test_urls_and_hashes_are_validated(self) -> None:
+        self.assertEqual(
+            repository_url("https://git.example.test/", "owner/repo"),
+            "https://git.example.test/owner/repo",
+        )
+        self.assertEqual(
+            repository_url("https://git.example.test\n/", "owner/repo"),
+            "https://git.example.test/owner/repo",
+        )
+        for server, repo in (
+            ("javascript:alert(1)", "owner/repo"),
+            ("https://github.com/](evil)", "owner/repo"),
+            ("https://github.com", "../repo"),
+            ("https://github.com", "owner/repo)\n["),
+        ):
+            with self.subTest(server=server, repo=repo), self.assertRaises(ValueError):
+                repository_url(server, repo)
+        report = {
+            "changed": ["source"],
+            "eligible_commits": 5,
+            "shallow": False,
+            "suggestions": [
+                {
+                    "path": "tests",
+                    "trigger": "source",
+                    "together": 3,
+                    "trigger_commits": 4,
+                    "confidence": 0.75,
+                    "lift": 1.25,
+                    "evidence": ["bad)\n[link]"],
+                }
+            ],
+        }
+        with self.assertRaises(ValueError):
+            render(report, "https://github.com/owner/repo")
+
+    def test_action_runs_actual_cli_and_forwards_inputs(self) -> None:
+        with demo_repository() as root, TemporaryDirectory() as temporary:
+            env = demo_environment()
+            base = subprocess.check_output(
+                ["git", "rev-parse", "HEAD"], cwd=root, env=env, text=True
+            ).strip()
+            subprocess.run(
+                ["git", "commit", "-qm", "Add parser alias"],
+                cwd=root,
+                env=env,
+                check=True,
+            )
+            summary = Path(temporary) / "summary.md"
+            env.update(
+                WHATELSE_BASE=base,
+                GITHUB_SERVER_URL="https://github.com",
+                GITHUB_REPOSITORY="example/project",
+                GITHUB_STEP_SUMMARY=str(summary),
+            )
+            # Isolated Python must import its libraries from the Action checkout.
+            (root / "json.py").write_text("raise RuntimeError('unexpected import')")
+            result = subprocess.run(
+                [sys.executable, "-I", str(SCRIPT)],
+                cwd=root,
+                env=env,
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            content = summary.read_text()
+            self.assertIn("4/5 commits (80%)", content)
+            self.assertIn(
+                "https://github.com/example/project/commit/"
+                "8daa4b3ff7bf8cda17a0d4e63dab8d157cab7a01",
+                content,
+            )
+            self.assertIn("tests&#47;test&#95;parser&#46;py", content)
+
+            for variable, value in (
+                ("WHATELSE_MIN_SUPPORT", "5"),
+                ("WHATELSE_MIN_CONFIDENCE", "0.9"),
+                ("WHATELSE_MIN_LIFT", "3"),
+                ("WHATELSE_HISTORY", "1"),
+                ("WHATELSE_MAX_FILES", "1"),
+            ):
+                with self.subTest(variable=variable):
+                    summary.write_text("")
+                    result = subprocess.run(
+                        [sys.executable, "-I", str(SCRIPT)],
+                        cwd=root,
+                        env={**env, variable: value},
+                        check=False,
+                        capture_output=True,
+                        text=True,
+                    )
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn("No companion files", summary.read_text())
+
+            summary.write_text("")
+            result = subprocess.run(
+                [sys.executable, "-I", str(SCRIPT)],
+                cwd=root,
+                env={**env, "WHATELSE_BROADER": "true", "WHATELSE_MIN_SUPPORT": "5"},
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("Broader suggestion.", summary.read_text())
+
+            summary.write_text("existing\n")
+            result = subprocess.run(
+                [sys.executable, "-I", str(SCRIPT)],
+                cwd=root,
+                env={**env, "WHATELSE_TOP": "0"},
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("must be positive", result.stderr)
+            self.assertEqual(summary.read_text(), "existing\n")
+
+    def test_broader_suggestions_have_a_visible_label(self) -> None:
+        content = render(
+            {
+                "changed": ["source"],
+                "eligible_commits": 10,
+                "shallow": False,
+                "suggestions": [
+                    {
+                        "path": "suite",
+                        "trigger": "source",
+                        "together": 2,
+                        "trigger_commits": 5,
+                        "confidence": 0.4,
+                        "lift": 2.0,
+                        "evidence": ["a" * 40],
+                        "broader": True,
+                    }
+                ],
+            },
+            "https://github.com/owner/repo",
+        )
+        self.assertIn("Broader suggestion.", content)
+
+    def test_empty_and_shallow_results_are_explained(self) -> None:
+        content = render(
+            {"changed": [], "eligible_commits": 0, "shallow": True, "suggestions": []},
+            "https://github.com/owner/repo",
+        )
+        self.assertIn("No changes since the merge base.", content)
+        self.assertIn("Shallow clone.", content)

@@ -1,0 +1,30 @@
+# How often does broader review recover a hidden file?
+
+Across seven public Git repositories, the default review recovered **119 of 420** hidden paths in its top three. Broader review recovered **186 of 420**. It showed more candidates, from **274** with the default to **754** with broader review. The historical-frequency baseline recovered **105 of 420** and used all **1,260** slots.
+
+| Repository and pinned revision | Default hits | Frequency hits | Broader hits |
+| --- | ---: | ---: | ---: |
+| [Pallets Click](https://github.com/pallets/click/commit/08b803cf32ceb2ae6a772c62d5da42757a897d44) | 9/60 | 13/60 | 18/60 |
+| [PyPA Packaging](https://github.com/pypa/packaging/commit/1eb66ee0a5259a2f6ffb23735bf9a6757abc1e7b) | 26/60 | 5/60 | 43/60 |
+| [Pallets Jinja](https://github.com/pallets/jinja/commit/5ef70112a1ff19c05324ff889dd30405b1002044) | 14/60 | 18/60 | 30/60 |
+| [Requests](https://github.com/psf/requests/commit/3c7baaa05ab4aa49cc819ce3a819d260de19c157) | 10/60 | 8/60 | 20/60 |
+| [GitHub CLI](https://github.com/cli/cli/commit/88e8d7abc3e5b1429f05d6902e7da61b91f23f1b) | 31/60 | 23/60 | 32/60 |
+| [ripgrep](https://github.com/BurntSushi/ripgrep/commit/3e85c6c148fdce38a99ceeb9d2780dc7b03b4a4f) | 2/60 | 10/60 | 16/60 |
+| [Prettier](https://github.com/prettier/prettier/commit/e881247bf79f12064ed11632d46240ccc9a51ebe) | 27/60 | 28/60 | 27/60 |
+
+Each repository contributes its latest 60 first-parent commits touching 2–25 paths. The benchmark hides one path deterministically, using SHA-256 of the commit ID to index the sorted path list. Every trial uses the 150 first-parent commits immediately before the held-out commit. Empty changes and changes touching more than 25 paths are excluded from training. The preceding 60 eligible trials per repository formed a development set for selecting the broader rule. Both sets share repositories and can have overlapping training windows.
+
+Broader review preserves the existing ranked results and fills unused slots. An extra candidate needs at least two joint changes, 20% raw confidence and 1.2× lift at the default lift threshold. The extra candidates are sorted by the joint count plus five times the candidate's historical change rate, divided by the trigger's change count plus five. Ties prefer more joint changes, then higher lift and alphabetical path order.
+
+In one ripgrep trial, the visible edit was to `crates/globset/src/glob.rs`. The broader rule ranked the hidden `crates/globset/src/lib.rs` first with two joint changes in five edits to the trigger. The default rule's three-joint-change threshold left that trial without a suggestion. [Inspect the actual change](https://github.com/BurntSushi/ripgrep/commit/109c400704e514fdc5cd951011b7354f3ef528a1)
+
+These tests measure recovery of a recorded edit. They do not measure whether a reviewer would find a suggestion useful. A hidden path with no prior eligible appearance still counts as a trial. The frequency baseline ranks previously observed paths by their change counts and excludes the visible paths.
+
+Run the benchmark from the git-whatelse source directory against any pinned revision in a local checkout with enough history.
+
+```sh
+git clone https://github.com/pallets/click.git ../click
+python3 -m scripts.benchmark ../click 08b803cf32ceb2ae6a772c62d5da42757a897d44
+```
+
+Pass `--development` to inspect the earlier selection. Ordinary `git whatelse replay` uses one shared history window. This benchmark reads 150 earlier commits separately for each trial.

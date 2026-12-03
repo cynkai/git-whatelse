@@ -11,7 +11,7 @@
 Download the single-file CLI and run the built-in example. You need Python 3.10+ and Git 2.31+. The demo creates its own temporary repository and cleans it up when it finishes.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.1.0/git-whatelse.pyz
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.2.0/git-whatelse.pyz
 python3 git-whatelse.pyz demo
 ```
 
@@ -30,15 +30,17 @@ On your own repository, the evidence IDs open with `git show <id>`. The CLI read
 Install the Git subcommand with [uv](https://docs.astral.sh/uv/) or `pipx`. Git finds the installed `git-whatelse` executable on your PATH.
 
 ```sh
-uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.1.0'
+uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.2.0'
 ```
 
 | From a working tree | What you get |
 | --- | --- |
 | `git whatelse` | Companion files for the staged diff |
+| `git whatelse --worktree` | Review staged, unstaged and untracked non-ignored paths together |
+| `git whatelse --worktree --broader` | Fill unused slots with additional evidence-backed candidates |
 | `git whatelse --base origin/main` | Review of committed changes since the merge base, using history up to that base |
 | `git whatelse --json` | Paths, counts, scores and full evidence IDs |
-| `git whatelse replay --trials 30` | How often your repository's history recovers a hidden file |
+| `git whatelse replay --broader --details --json` | Compare each hidden file with both co-change and frequency predictions |
 | `git whatelse --help` | Thresholds and history-window options |
 
 You can also run `python3 /path/to/git-whatelse.pyz` with any of the same arguments. Suggestions are advisory. A successful review exits with status 0, including when it finds suggestions. Invalid input or a Git error exits with status 2.
@@ -50,8 +52,12 @@ In the example, the test changed in **4 of 5 parser edits** (80%) and **4 of 10 
 The default review looks back up to 500 first-parent commits. It requires at least 3 joint changes, 60% confidence and 1.2× lift. The strongest qualifying trigger represents each candidate. Up to three files are returned, ordered by confidence, joint count, lift and then path.
 
 - A merge counts once, using its change against its first parent. Root commits, empty changes and commits touching more than 25 paths contribute no evidence.
-- A suggestion must still be tracked in the index for staged review, or present in HEAD for branch review. Paths already in the reviewed diff are excluded.
+- A suggestion must still be tracked in the index for staged or working-tree review, or present in HEAD for branch review. Paths already in the reviewed diff are excluded.
 - Renames start a new path history. Shallow clones have less evidence, and a young repository may produce no suggestions. A common edit pattern is a reason to look at a file. The reviewer decides whether it needs a change.
+
+Use `--broader` to fill open slots after the default recommendations. Additional candidates need at least two joint changes, 20% confidence and the same lift threshold. `--min-support` and `--min-confidence` control the first pass. The CLI labels these extra results `[broader]`; JSON sets their `broader` field to true.
+
+For an early review before staging, `--worktree` combines the index and working tree. It skips Git clean filters and can report extra changes for filtered paths. It includes submodule checkout changes. To review edits inside a submodule, run the command from that submodule.
 
 ## Does it work in your repository?
 
@@ -66,7 +72,11 @@ On **Pallets Click**, using 150 historical commits, 146 met the evidence criteri
 
 Frequency won on this sample. One case illustrates what a co-change can surface. Given edits to `docs/utils.md` and `src/click/utils.py`, the first suggestion was the hidden `src/click/termui.py`. It had changed in four of the six earlier edits to `src/click/utils.py`. [Inspect the actual change](https://github.com/pallets/click/commit/a44e9f05edbfcea04b5ec91d4403976a50381c59)
 
-Reproduce the table in a fresh checkout with the CLI installed.
+Add `--details --json` to see each commit ID, the visible and hidden paths, the ranked candidates from both methods, and whether the hidden path appeared in earlier eligible commits.
+
+On a separate benchmark with 420 trials across seven public repositories, `--broader` recovered 186 hidden files in the top three, up from 119 with the default. It displayed 754 candidates across those trials, up from 274. [Results, pinned revisions and reproduction](docs/benchmark.md)
+
+Reproduce the first table in a fresh checkout with the CLI installed.
 
 ```sh
 git clone https://github.com/pallets/click.git click-replay
@@ -76,7 +86,7 @@ git -C click-replay whatelse replay --history 150 --trials 30 --json
 
 ## Use in a pull request
 
-The GitHub Action writes the review to the workflow run's **job summary**. It needs read access to repository contents. Fetch full history so the action can find the merge base and earlier changes.
+The GitHub Action writes the review and clickable evidence commits to the workflow run's **job summary**. It needs read access to repository contents. Fetch full history so the action can find the merge base and earlier changes.
 
 ```yaml
 name: Companion files
@@ -92,10 +102,10 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: cynkai/git-whatelse@v0.1.0
+      - uses: cynkai/git-whatelse@v0.2.0
 ```
 
-For a manual workflow, set the action's `base` input to a locally available ref or commit.
+Set `broader: 'true'` under the action's `with` block to include broader suggestions. You can also pass `history`, `top`, `min-support`, `min-confidence`, `min-lift` and `max-files` to match your local settings. For a manual workflow, set `base` to a locally available ref or commit.
 
 ## Development
 

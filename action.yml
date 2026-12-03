@@ -5,6 +5,28 @@ inputs:
     description: Base commit or local ref to compare with HEAD
     required: false
     default: ${{ github.event.pull_request.base.sha }}
+  broader:
+    description: Fill remaining slots with broader evidence-qualified suggestions
+    required: false
+    default: 'false'
+  history:
+    description: Maximum first-parent commits to inspect (CLI default 500)
+    required: false
+  top:
+    description: Maximum suggestions (CLI default 3)
+    required: false
+  min-support:
+    description: Minimum joint changes (CLI default 3)
+    required: false
+  min-confidence:
+    description: Minimum companion change fraction (CLI default 0.6)
+    required: false
+  min-lift:
+    description: Minimum multiple of baseline frequency (CLI default 1.2)
+    required: false
+  max-files:
+    description: Maximum paths in an eligible historical commit (CLI default 25)
+    required: false
 runs:
   using: composite
   steps:
@@ -12,12 +34,11 @@ runs:
       shell: bash
       env:
         WHATELSE_BASE: ${{ inputs.base }}
-      run: |
-        set -euo pipefail
-        : "${WHATELSE_BASE:?Supply the base input outside a pull_request event}"
-        result=$(python3 -I "$GITHUB_ACTION_PATH/git-whatelse" --base="$WHATELSE_BASE")
-        {
-          echo '### Git Whatelse'
-          echo
-          printf '%s\n' "$result" | sed 's/^/    /'
-        } >> "$GITHUB_STEP_SUMMARY"
+        WHATELSE_BROADER: ${{ inputs.broader }}
+        WHATELSE_HISTORY: ${{ inputs.history }}
+        WHATELSE_TOP: ${{ inputs.top }}
+        WHATELSE_MIN_SUPPORT: ${{ inputs.min-support }}
+        WHATELSE_MIN_CONFIDENCE: ${{ inputs.min-confidence }}
+        WHATELSE_MIN_LIFT: ${{ inputs.min-lift }}
+        WHATELSE_MAX_FILES: ${{ inputs.max-files }}
+      run: python3 -I "$GITHUB_ACTION_PATH/scripts/action_summary.py"
