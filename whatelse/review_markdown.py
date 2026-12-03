@@ -72,6 +72,13 @@ def render_review_markdown(
         lines.extend(
             [f"Excluding suggestions matching {len(exclude_suggestions)} {noun}.", ""]
         )
+    if review.focus_patterns:
+        count = len(review.focus_paths or [])
+        noun = "path" if count == 1 else "paths"
+        patterns = ", ".join(code(pattern) for pattern in review.focus_patterns)
+        lines.extend(
+            [f"Focus patterns {patterns} · {count} matching changed {noun}.", ""]
+        )
     if not review.changed:
         messages = {
             "staged": "No staged changes.",
@@ -79,6 +86,8 @@ def render_review_markdown(
             "branch": "No changes since the merge base.",
         }
         lines.append(messages.get(review.scope, "No changed paths."))
+    elif review.focus_patterns and not review.focus_paths:
+        lines.append("No changed paths match the focus patterns.")
     elif not review.suggestions:
         lines.append("No companion files matched the review settings.")
     for item in review.suggestions:

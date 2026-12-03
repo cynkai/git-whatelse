@@ -79,6 +79,15 @@ def main() -> int:
                 )
             else:
                 command.append("--clear-exclusions")
+        focus = os.environ.get("WHATELSE_FOCUS", "")
+        if focus:
+            patterns = json.loads(focus)
+            if not isinstance(patterns, list) or not all(
+                isinstance(pattern, str) for pattern in patterns
+            ):
+                message = "The focus input must be a JSON array of strings."
+                raise ValueError(message)
+            command.extend(f"--focus={pattern}" for pattern in patterns)
         for option in (
             "history",
             "top",

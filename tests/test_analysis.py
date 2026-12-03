@@ -23,6 +23,47 @@ def history_of(*rows: str) -> list[Commit]:
 
 
 class RankingTests(unittest.TestCase):
+    def test_focus_keeps_all_changed_paths_unavailable_and_history_intact(self) -> None:
+        history = history_of("a b candidate", "a b candidate", "a b candidate", "noise")
+        settings = Settings()
+        original = rank(history, {"a", "b"}, None, settings)
+
+        focused = rank(history, {"a", "b"}, None, settings, triggers={"a", "noise"})
+
+        self.assertEqual(focused, original)
+        self.assertEqual([item.path for item in focused], ["candidate"])
+        self.assertEqual(focused[0].trigger, "a")
+        self.assertEqual(focused[0].eligible_commits, 4)
+        self.assertEqual(focused[0].evidence, tuple(row.oid for row in history[:3]))
+        self.assertEqual(rank(history, {"a", "b"}, None, settings, triggers=set()), [])
+        self.assertEqual(rank(history, {"a"}, None, settings, triggers={"noise"}), [])
+
+    def test_focus_refills_top_before_selecting_the_shortlist(self) -> None:
+        history = history_of(
+            "b first",
+            "b first",
+            "b first",
+            "b first",
+            "a second",
+            "a second",
+            "a second",
+        )
+        settings = Settings(top=1)
+        changed = {"a", "b"}
+
+        self.assertEqual(
+            [item.path for item in rank(history, changed, None, settings)], ["first"]
+        )
+        focused = rank(history, changed, None, settings, triggers={"a"})
+
+        self.assertEqual(
+            [(item.path, item.trigger) for item in focused], [("second", "a")]
+        )
+        self.assertEqual(rank(history, {"a"}, None, settings, triggers={"b"}), [])
+        self.assertEqual(
+            rank(history, {"a"}, None, settings, triggers={"a", "b"}), focused
+        )
+
     def test_counts_exclude_bulk_and_empty_commits_and_evidence_is_recent(self) -> None:
         history = history_of("a b", "a c d e", "a b", "", "a b", "a b", "c", "c")
         found = rank(history, {"a"}, None, Settings(max_files=3))
@@ -186,6 +227,105 @@ class RankingTests(unittest.TestCase):
 
 
 class ExplanationTests(unittest.TestCase):
+    def test_empty_focus_status_preserves_no_changes_and_already_changed(self) -> None:
+        settings = Settings(exclude_suggestions=("generated/**",))
+        for triggers in (set(), {"other"}):
+            with self.subTest(triggers=triggers):
+                self.assertEqual(
+                    explain([], set(), set(), settings, "a", triggers=triggers),
+                    Explanation("no_changes"),
+                )
+                self.assertEqual(
+                    explain([], {"a"}, set(), settings, "a", triggers=triggers),
+                    Explanation("already_changed"),
+                )
+                self.assertEqual(
+                    explain([], {"a"}, set(), settings, "missing", triggers=triggers),
+                    Explanation("no_matching_changes"),
+                )
+                self.assertEqual(
+                    explain(
+                        [],
+                        {"a"},
+                        {"generated/file"},
+                        settings,
+                        "generated/file",
+                        triggers=triggers,
+                    ),
+                    Explanation("no_matching_changes"),
+                )
+
+    def test_focused_explanation_uses_the_same_shortlist_and_failed_pairs(self) -> None:
+        history = history_of(
+            "a strong weak",
+            "a strong weak",
+            "a strong",
+            "a",
+            "b other",
+            "b other",
+            "b other",
+            "noise",
+            "noise",
+        )
+        changed = {"a", "b"}
+        candidates = {"strong", "weak", "other"}
+        triggers = {"a"}
+        settings = Settings(broader=True, top=2)
+        focused = rank(history, changed, candidates, settings, triggers=triggers)
+
+        self.assertEqual(
+            [(item.path, item.broader) for item in focused],
+            [("strong", False), ("weak", True)],
+        )
+        for position, item in enumerate(focused, 1):
+            self.assertEqual(
+                explain(
+                    history, changed, candidates, settings, item.path, triggers=triggers
+                ),
+                Explanation("recommended", item, position),
+            )
+        self.assertEqual(
+            explain(
+                history,
+                changed,
+                candidates,
+                replace(settings, top=1),
+                "weak",
+                triggers=triggers,
+            ),
+            Explanation("outside_top", focused[1]),
+        )
+        self.assertEqual(
+            explain(history, changed, candidates, settings, "other", triggers=triggers),
+            Explanation("no_cochanges"),
+        )
+        failed = explain(
+            history,
+            changed,
+            candidates,
+            replace(settings, broader=False),
+            "weak",
+            triggers=triggers,
+        )
+        self.assertEqual(failed.status, "below_threshold")
+        self.assertEqual(failed.failed_thresholds, ("min-support", "min-confidence"))
+        assert failed.suggestion is not None
+        self.assertEqual(failed.suggestion.trigger, "a")
+        self.assertEqual(
+            failed.suggestion.evidence, tuple(row.oid for row in history[:2])
+        )
+        self.assertEqual(
+            explain(
+                history,
+                changed,
+                candidates,
+                replace(settings, exclude_suggestions=("weak",)),
+                "weak",
+                triggers=triggers,
+            ),
+            Explanation("excluded", matched_patterns=("weak",)),
+        )
+
     def test_ineligible_path_statuses_follow_review_precedence(self) -> None:
         path = "generated/file.py"
         settings = Settings(exclude_suggestions=("generated/**", "**/*.py", "other"))

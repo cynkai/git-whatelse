@@ -76,17 +76,18 @@ jobs:
           printf 'new source\n' >> .whatelse-ci/moved.txt
           printf '%s\n' '{"min-support":999}' > .whatelse.json
           git commit -am 'Update the source and propose a new policy'
-      - name: Check shared suggestion exclusions
+      - name: Check focused review and shared suggestion exclusions
         if: runner.os == 'Linux'
         shell: bash
         env:
           WHATELSE_TEST_BASE: ${{ steps.fixture.outputs.base }}
         run: |
           set -euo pipefail
-          git whatelse --base="$WHATELSE_TEST_BASE" --json | python3 -c '
+          git whatelse --base="$WHATELSE_TEST_BASE" --focus .whatelse-ci/moved.txt --json | python3 -c '
           import json, sys
           report = json.load(sys.stdin)
           assert report["exclude_suggestions"] == ["**/*.lock"]
+          assert report["focus_paths"] == [".whatelse-ci/moved.txt"]
           paths = [item["path"] for item in report["suggestions"]]
           assert ".whatelse-ci/test.txt" in paths
           assert all(not path.endswith(".lock") for path in paths)
@@ -101,3 +102,4 @@ jobs:
         if: runner.os == 'Linux'
         with:
           base: ${{ steps.fixture.outputs.base }}
+          focus: '[".whatelse-ci/moved.txt"]'

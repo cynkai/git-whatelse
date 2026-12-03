@@ -54,6 +54,7 @@ class Suggestion:
 ExplanationStatus = Literal[
     "no_changes",
     "already_changed",
+    "no_matching_changes",
     "untracked",
     "excluded",
     "no_cochanges",
@@ -212,13 +213,14 @@ class _History:
         changed: set[str],
         candidates: set[str] | None,
         *,
+        triggers: set[str] | None = None,
         include_failed: bool = False,
     ) -> Iterator[Suggestion]:
         """Score observed pairs with the same counts and evidence for each mode."""
         support_floor = 1 if include_failed else self.settings.min_support
         if self.settings.broader:
             support_floor = min(2, support_floor)
-        for trigger in changed:
+        for trigger in changed if triggers is None else triggers:
             commits = self.by_path.get(trigger)
             if commits is None or len(commits) < support_floor:
                 continue
@@ -286,11 +288,15 @@ class _History:
         )
 
     def _qualifying(
-        self, changed: set[str], candidates: set[str] | None
+        self,
+        changed: set[str],
+        candidates: set[str] | None,
+        *,
+        triggers: set[str] | None = None,
     ) -> _Qualifying:
         best: dict[str, Suggestion] = {}
         additional: dict[str, Suggestion] = {}
-        for suggestion in self._scored_pairs(changed, candidates):
+        for suggestion in self._scored_pairs(changed, candidates, triggers=triggers):
             group, order = (
                 (additional, _broader_order) if suggestion.broader else (best, _order)
             )
@@ -300,14 +306,25 @@ class _History:
         return _Qualifying(best, additional)
 
     def suggestions(
-        self, changed: set[str], candidates: set[str] | None
+        self,
+        changed: set[str],
+        candidates: set[str] | None,
+        *,
+        triggers: set[str] | None = None,
     ) -> list[Suggestion]:
-        return self._qualifying(changed, candidates).shortlist(self.settings.top)
+        return self._qualifying(changed, candidates, triggers=triggers).shortlist(
+            self.settings.top
+        )
 
     def explain(
-        self, changed: set[str], candidates: set[str], path: str
+        self,
+        changed: set[str],
+        candidates: set[str],
+        path: str,
+        *,
+        triggers: set[str] | None = None,
     ) -> Explanation:
-        qualifying = self._qualifying(changed, candidates)
+        qualifying = self._qualifying(changed, candidates, triggers=triggers)
         for position, suggestion in enumerate(
             qualifying.shortlist(self.settings.top), 1
         ):
@@ -318,7 +335,7 @@ class _History:
             return Explanation("outside_top", winner)
 
         closest = min(
-            self._scored_pairs(changed, {path}, include_failed=True),
+            self._scored_pairs(changed, {path}, triggers=triggers, include_failed=True),
             key=lambda item: (len(self._failed_thresholds(item)), _order(item)),
             default=None,
         )
@@ -343,6 +360,8 @@ def rank(
     changed: set[str],
     candidates: set[str] | None,
     settings: Settings,
+    *,
+    triggers: set[str] | None = None,
 ) -> list[Suggestion]:
     """Rank from newest-first history, choosing one winning trigger per candidate.
 
@@ -350,10 +369,16 @@ def rank(
     then trigger path, in ascending lexical order. With broader ranking, fill
     unused slots with weaker associations ordered by adjusted confidence.
     Exclusions limit output candidates without affecting their scoring history.
+    Triggers select which changed paths score pairs. All changed paths stay out of the suggestions.
     """
     if not changed or (candidates is not None and not candidates):
         return []
-    return _index_history(history, settings).suggestions(changed, candidates)
+    selected = changed if triggers is None else changed & triggers
+    if not selected:
+        return []
+    return _index_history(history, settings).suggestions(
+        changed, candidates, triggers=selected
+    )
 
 
 def explain(
@@ -362,12 +387,17 @@ def explain(
     candidates: set[str],
     settings: Settings,
     path: str,
+    *,
+    triggers: set[str] | None = None,
 ) -> Explanation:
     """Explain why a path appears or is absent from the current shortlist."""
     if not changed:
         return Explanation("no_changes")
     if path in changed:
         return Explanation("already_changed")
+    selected = changed if triggers is None else changed & triggers
+    if not selected:
+        return Explanation("no_matching_changes")
     if path not in candidates:
         return Explanation("untracked")
     patterns = tuple(
@@ -377,7 +407,9 @@ def explain(
     )
     if patterns:
         return Explanation("excluded", matched_patterns=patterns)
-    return _index_history(history, settings).explain(changed, candidates, path)
+    return _index_history(history, settings).explain(
+        changed, candidates, path, triggers=selected
+    )
 
 
 def replay(

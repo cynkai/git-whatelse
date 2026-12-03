@@ -3,7 +3,7 @@ import unittest
 from dataclasses import replace
 
 from whatelse.analysis import Suggestion
-from whatelse.review import Review
+from whatelse.review import Review, ReviewSnapshot
 from whatelse.review_markdown import (
     MarkdownError,
     code,
@@ -13,6 +13,23 @@ from whatelse.review_markdown import (
 
 
 class ReviewMarkdownTests(unittest.TestCase):
+    def test_focus_matches_complete_changed_names_and_unions_patterns(self) -> None:
+        snapshot = ReviewSnapshot(
+            "staged",
+            None,
+            False,
+            {"src/parser.py", "src/nested/other.py", "docs/parser.py"},
+            set(),
+            [],
+            None,
+        )
+        self.assertIsNone(snapshot.focused_paths(()))
+        self.assertEqual(
+            snapshot.focused_paths(("src/*.py", "docs/**")),
+            {"src/parser.py", "docs/parser.py"},
+        )
+        self.assertEqual(snapshot.focused_paths(("parser.py",)), set())
+
     def review(self, evidence: tuple[str, ...]) -> Review:
         return Review(
             scope="branch",
@@ -123,3 +140,45 @@ class ReviewMarkdownTests(unittest.TestCase):
             review = replace(self.review(()), scope=scope, changed=[], suggestions=[])
             with self.subTest(scope=scope):
                 self.assertIn(expected, render_review_markdown(review))
+
+    def test_focus_displays_patterns_and_matched_count_without_hiding_changes(
+        self,
+    ) -> None:
+        review = replace(
+            self.review(("a" * 40,)),
+            changed=["docs/readme.md", "src/parser.py"],
+            focus_patterns=("src/**", "<script>[x]*"),
+            focus_paths=["src/parser.py"],
+        )
+        output = render_review_markdown(review)
+        self.assertIn("2 changed paths", output)
+        self.assertIn("1 matching changed path.", output)
+        self.assertIn(code("src/**"), output)
+        self.assertIn(code("<script>[x]*"), output)
+        self.assertNotIn("<script>", output)
+        self.assertIn(code("tests/test_parser.py"), output)
+
+    def test_unmatched_focus_has_distinct_empty_result_message(self) -> None:
+        review = replace(
+            self.review(()),
+            suggestions=[],
+            focus_patterns=("docs/**",),
+            focus_paths=[],
+        )
+        output = render_review_markdown(review)
+        self.assertIn("0 matching changed paths.", output)
+        self.assertIn("No changed paths match the focus patterns.", output)
+        self.assertNotIn("No companion files matched", output)
+
+    def test_focus_on_empty_worktree_keeps_scope_message(self) -> None:
+        review = replace(
+            self.review(()),
+            scope="worktree",
+            changed=[],
+            suggestions=[],
+            focus_patterns=("src/**",),
+            focus_paths=[],
+        )
+        output = render_review_markdown(review)
+        self.assertIn("No changes in the working tree.", output)
+        self.assertNotIn("No changed paths match the focus patterns.", output)

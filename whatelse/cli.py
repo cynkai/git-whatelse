@@ -56,12 +56,21 @@ def visible(value: str) -> str:
     return value if value and value.isprintable() else ascii(value)
 
 
+def show_review_focus(patterns: tuple[str, ...], matched: int, total: int) -> None:
+    labels = ", ".join(ascii(pattern) for pattern in patterns)
+    print(f"Focus patterns {labels} matched {matched} of {total} changed paths.")
+
+
 def show_review(result: Review) -> None:
     noun = "path" if len(result.changed) == 1 else "paths"
     print(
         f"{len(result.changed)} {result.scope} {noun} | "
         f"{result.eligible_commits} eligible historical commits"
     )
+    if result.focus_paths is not None:
+        show_review_focus(
+            result.focus_patterns, len(result.focus_paths), len(result.changed)
+        )
     if not result.changed:
         print(
             "Stage files with git add, or compare a branch with --base REF."
@@ -72,6 +81,8 @@ def show_review(result: Review) -> None:
                 else "No changes since the merge base."
             )
         )
+    elif result.focus_paths == []:
+        print("No changed paths match the focus patterns.")
     elif not result.suggestions:
         print("No companion files matched the review settings.")
     else:
@@ -101,9 +112,16 @@ def print_explanation(
     source: str | None,
     *,
     as_json: bool,
+    focus_patterns: tuple[str, ...] = (),
 ) -> None:
+    focus_paths = snapshot.focused_paths(focus_patterns)
     result = explain(
-        snapshot.history, snapshot.changed, snapshot.candidates, settings, path
+        snapshot.history,
+        snapshot.changed,
+        snapshot.candidates,
+        settings,
+        path,
+        triggers=focus_paths,
     )
     pair = result.suggestion
     aliases = snapshot.aliases_for({path, pair.trigger} if pair else {path})
@@ -123,16 +141,28 @@ def print_explanation(
             report["policy_source"] = source
         if aliases is not None:
             report["previous_paths"] = aliases
+        if focus_paths is not None:
+            report["focus_patterns"] = focus_patterns
+            report["focus_paths"] = sorted(focus_paths)
         print(json.dumps(report, indent=2))
         return
 
     messages = {
         "no_changes": "the reviewed change has no changed paths",
+        "no_matching_changes": "no changed paths match the focus patterns",
         "already_changed": "the path is already part of the reviewed change",
         "untracked": "the path is outside the tracked files in this review",
         "excluded": "suggestion rules exclude the path",
-        "no_cochanges": "the eligible history has no joint edits with the changed paths",
-        "below_threshold": "no changed path meets all enabled thresholds for this candidate",
+        "no_cochanges": (
+            "the eligible history has no joint edits with the focused paths"
+            if focus_patterns
+            else "the eligible history has no joint edits with the changed paths"
+        ),
+        "below_threshold": (
+            "no focused path meets all enabled thresholds for this candidate"
+            if focus_patterns
+            else "no changed path meets all enabled thresholds for this candidate"
+        ),
         "outside_top": f"the path qualifies and falls outside the top {settings.top}",
         "recommended": f"the path is recommended at position {result.rank}",
     }
@@ -140,6 +170,8 @@ def print_explanation(
     print(
         f"{snapshot.scope.capitalize()} review | {eligible} eligible historical commits"
     )
+    if focus_paths is not None:
+        show_review_focus(focus_patterns, len(focus_paths), len(snapshot.changed))
     if pair:
         qualifier = " [broader]" if pair.broader else ""
         print(
@@ -301,7 +333,7 @@ def make_parser() -> argparse.ArgumentParser:
         "--focus",
         action="append",
         metavar="PATTERN",
-        help="only evaluate trials with a matching visible path. Repeat for more patterns.",
+        help="focus review triggers or select replay trials by visible path. Repeat for more patterns.",
     )
     parser.add_argument(
         "--tracked-only",
@@ -367,8 +399,8 @@ def validate_flags(parser: argparse.ArgumentParser, args: argparse.Namespace) ->
     if args.skip_trials is not None and (args.mode != "replay" or args.skip_trials < 0):
         parser.error("--skip-trials requires replay mode and a nonnegative integer")
     if args.focus is not None:
-        if args.mode != "replay":
-            parser.error("--focus applies to replay mode")
+        if args.mode not in ("review", "explain", "replay"):
+            parser.error("--focus applies to review, explain and replay")
         try:
             args.focus = validate_patterns(args.focus)
         except PathPatternError as error:
@@ -424,6 +456,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if (value := getattr(args, field.name)) is not None
     }
     source = None
+    focus_patterns = args.focus or ()
     try:
         if args.mode == "demo":
             policy = replace(Policy(), **overrides)
@@ -455,7 +488,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                         trials=args.trials or 30,
                         lookback=args.lookback,
                         skip_trials=args.skip_trials or 0,
-                        focus_patterns=args.focus or (),
+                        focus_patterns=focus_patterns,
                         tracked_only=args.tracked_only or args.follow_renames is True,
                         follow_renames=args.follow_renames is True,
                         compare=args.compare,
@@ -474,7 +507,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                     follow_renames=policy.follow_renames,
                 )
                 print_explanation(
-                    snapshot, policy.settings(), args.path, source, as_json=args.json
+                    snapshot,
+                    policy.settings(),
+                    args.path,
+                    source,
+                    as_json=args.json,
+                    focus_patterns=focus_patterns,
                 )
                 return 0
             result = inspect_diff(
@@ -484,6 +522,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 loaded.base,
                 worktree=args.worktree,
                 follow_renames=policy.follow_renames,
+                focus_patterns=focus_patterns,
             )
         if args.markdown:
             markdown = render_review_markdown(
@@ -505,6 +544,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         report = asdict(result)
         if result.previous_paths is None:
             del report["previous_paths"]
+        if result.focus_paths is None:
+            del report["focus_paths"]
+            del report["focus_patterns"]
         if source:
             report["policy_source"] = source
         if policy.exclude_suggestions:

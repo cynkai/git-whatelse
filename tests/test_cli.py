@@ -1025,7 +1025,8 @@ class CliTests(unittest.TestCase):
                 (("explain",), "explain requires"),
                 (("explain", "../file"), "literal repository-relative"),
                 (("review", "--revision", "HEAD"), "--revision applies"),
-                (("review", "--focus", "src/**"), "--focus applies"),
+                (("config", "--focus", "src/**"), "--focus applies"),
+                (("review", "--focus", "../src"), "--focus Path pattern"),
                 (("replay", "--focus", "../src"), "--focus Path pattern"),
                 (("replay", "--focus", ""), "--focus Path patterns must not be empty"),
                 (("replay", "--lookback", "0"), "--lookback requires"),
@@ -1109,6 +1110,86 @@ class CliTests(unittest.TestCase):
         )
         self.assertEqual(touched.returncode, 0, touched.stderr)
         self.assertEqual(json.loads(touched.stdout)["suggestions"], [])
+
+    def test_focused_review_ranks_selected_triggers_and_shields_all_changes(
+        self,
+    ) -> None:
+        with demo_repository() as root:
+            git(root, "restore", "--staged", "--worktree", "src/parser.py")
+            (root / "docs").mkdir()
+            for index in range(3):
+                for path in ("docs/source.md", "docs/companion.md"):
+                    (root / path).write_text(f"{index}\n", encoding="utf-8")
+                git(root, "add", "--", "docs")
+                git(root, "commit", "-qm", "Change documentation together")
+            for path in ("src/parser.py", "docs/source.md"):
+                with (root / path).open("a", encoding="utf-8") as stream:
+                    stream.write("\nChanged for review\n")
+            options = ("--worktree", "--top", "1")
+            scope = ("--focus", "src/**", "--focus", "extra/**", "--focus", "src/**")
+            ordinary = cli(root, *options, "--json")
+            focused = cli(root, *options, *scope, "--json")
+            explained = cli(
+                root, "explain", "tests/test_parser.py", *options, *scope, "--json"
+            )
+            empty = cli(root, *options, "--focus", "missing/**")
+            empty_explanation = cli(
+                root,
+                "explain",
+                "tests/test_parser.py",
+                *options,
+                "--focus",
+                "missing/**",
+                "--json",
+            )
+            (root / "tests/test_parser.py").write_bytes(b"updated test")
+            shielded = cli(root, *options, *scope, "--json")
+            explained_shield = cli(
+                root,
+                "explain",
+                "tests/test_parser.py",
+                *options,
+                *scope,
+                "--json",
+            )
+
+        for result in (
+            ordinary,
+            focused,
+            explained,
+            empty,
+            empty_explanation,
+            shielded,
+            explained_shield,
+        ):
+            self.assertEqual(result.returncode, 0, result.stderr)
+        unscoped = json.loads(ordinary.stdout)
+        self.assertNotIn("focus_patterns", unscoped)
+        self.assertNotIn("focus_paths", unscoped)
+        self.assertEqual(unscoped["suggestions"][0]["path"], "docs/companion.md")
+        report = json.loads(focused.stdout)
+        self.assertEqual(report["changed"], unscoped["changed"])
+        self.assertEqual(report["focus_patterns"], ["src/**", "extra/**"])
+        self.assertEqual(report["focus_paths"], ["src/parser.py"])
+        (item,) = report["suggestions"]
+        self.assertEqual(
+            (item["path"], item["trigger"]), ("tests/test_parser.py", "src/parser.py")
+        )
+        reason = json.loads(explained.stdout)
+        self.assertEqual(reason["status"], "recommended")
+        self.assertEqual(reason["focus_paths"], report["focus_paths"])
+        self.assertEqual(reason["suggestion"], item)
+        self.assertIn("matched 0 of 2 changed paths", empty.stdout)
+        self.assertIn("No changed paths match the focus patterns.", empty.stdout)
+        self.assertEqual(
+            json.loads(empty_explanation.stdout)["status"], "no_matching_changes"
+        )
+        shielded_report = json.loads(shielded.stdout)
+        self.assertIn("tests/test_parser.py", shielded_report["changed"])
+        self.assertEqual(shielded_report["suggestions"], [])
+        self.assertEqual(
+            json.loads(explained_shield.stdout)["status"], "already_changed"
+        )
 
     def test_worktree_follows_an_exact_unstaged_move_in_review_and_explain(
         self,

@@ -11,7 +11,7 @@
 Download the single-file CLI and run the built-in example. You need Python 3.10+ and Git 2.31+. The demo creates its own temporary repository and cleans it up when it finishes.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.15.0/git-whatelse.pyz
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.16.0/git-whatelse.pyz
 python3 git-whatelse.pyz demo
 ```
 
@@ -30,13 +30,14 @@ On your own repository, the evidence IDs open with `git show <id>`. The CLI read
 Install the Git subcommand with [uv](https://docs.astral.sh/uv/) or `pipx`. Git finds the installed `git-whatelse` executable on your PATH.
 
 ```sh
-uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.15.0'
+uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.16.0'
 ```
 
 | From a working tree | What you get |
 | --- | --- |
 | `git whatelse` | Companion files for the staged diff |
 | `git whatelse --worktree` | Review staged, unstaged and untracked non-ignored paths together |
+| `git whatelse --worktree --focus 'src/**'` | Use changed source files as the starting points for recommendations |
 | `git whatelse --worktree --broader` | Fill unused slots with additional evidence-backed candidates |
 | `git whatelse --worktree --follow-renames` | Find evidence under earlier names and show suggestions under current paths |
 | `git whatelse --exclude-suggestion 'yarn.lock'` | Fill recommendation slots with other candidates |
@@ -112,6 +113,17 @@ The default review looks back up to 500 first-parent commits. It requires at lea
 Use `--broader` to fill open slots after the default recommendations. Additional candidates need at least two joint changes, 20% confidence and the same lift threshold. `--min-support` and `--min-confidence` control the first pass. The CLI labels these extra results `[broader]`; JSON sets their `broader` field to true.
 
 For an early review before staging, `--worktree` combines the index and working tree. It skips Git clean filters and can report extra changes for filtered paths. It includes submodule checkout changes. To review edits inside a submodule, run the command from that submodule.
+
+## Focus on part of a change
+
+```sh
+git whatelse --base origin/main --focus 'src/**' --focus 'packages/ui/**'
+git whatelse explain tests/test_parser.py --worktree --focus 'src/**'
+```
+
+Every changed path that matches any supplied pattern can trigger recommendations. The report counts all changed paths, and every already changed path stays out of the suggestions. A matching source edit can still suggest a test or document in another directory. The original history window and thresholds apply.
+
+The patterns use the same [repository-relative syntax](#exclude-paths-from-suggestions) as suggestion exclusions. The JSON report includes `focus_patterns` and `focus_paths` when focus is set. Review, explanation and Markdown all use the selected trigger paths. Use the reported new path to focus a file move.
 
 ## Keep evidence after a move
 
@@ -276,10 +288,12 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: cynkai/git-whatelse@v0.15.0
+      - uses: cynkai/git-whatelse@v0.16.0
 ```
 
 Set `broader: 'true'` under the action's `with` block to include broader suggestions or `follow-renames: 'true'` to trace file moves. Use the target branch's [shared policy](#share-settings-with-your-team) for the whole team, or pass `history`, `top`, `min-support`, `min-confidence`, `min-lift` and `max-files` for a workflow override. For a manual workflow, set `base` to a locally available ref or commit.
+
+Set `focus: '["src/**", "packages/ui/**"]'` under `with` to focus the Action on the changed paths matching either pattern. Use a JSON array of repository-relative patterns.
 
 ## Development
 
