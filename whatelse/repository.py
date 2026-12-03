@@ -99,6 +99,36 @@ class Repository:
     def staged(self) -> set[str]:
         return _paths(self._git("diff", "--cached", *_DIFF_OPTIONS, "--").stdout)
 
+    def worktree(self) -> set[str]:
+        """Collect staged, unstaged and untracked paths using stable Git framing.
+
+        Disable clean/process filters so reviewing a worktree cannot execute a
+        configured filter program. Filtered files are compared as raw contents.
+        """
+        keys = self._git(
+            "config",
+            "--null",
+            "--name-only",
+            "--get-regexp",
+            r"^filter\..*\.(clean|process|required)$",
+            allow_missing=True,
+        ).stdout
+        overrides: list[str] = []
+        for key in sorted(_paths(keys)):
+            value = "false" if key.endswith(".required") else ""
+            overrides.extend(("-c", f"{key}={value}"))
+        raw = self._git(
+            *overrides,
+            "status",
+            "--porcelain=v1",
+            "-z",
+            "--no-renames",
+            "--untracked-files=all",
+            "--ignore-submodules=dirty",
+            "--",
+        ).stdout
+        return {os.fsdecode(record[3:]) for record in raw.split(b"\0") if record}
+
     def tracked(self) -> set[str]:
         return _paths(
             self._git("ls-files", "--cached", "--full-name", "-z", "--").stdout

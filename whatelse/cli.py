@@ -31,13 +31,18 @@ def visible(value: str) -> str:
 
 
 def inspect_diff(
-    repo: Repository, settings: Settings, limit: int, base: str | None
+    repo: Repository,
+    settings: Settings,
+    limit: int,
+    base: str | None,
+    *,
+    worktree: bool = False,
 ) -> Review:
     if base is None:
         tip = repo.head()
-        changed = repo.staged()
+        changed = repo.worktree() if worktree else repo.staged()
         candidates = repo.tracked()
-        scope = "staged"
+        scope = "worktree" if worktree else "staged"
     else:
         tip = repo.merge_base(base)
         changed = repo.branch_changes(tip)
@@ -66,14 +71,19 @@ def show_review(result: Review) -> None:
         print(
             "Stage files with git add, or compare a branch with --base REF."
             if result.scope == "staged"
-            else "No changes since the merge base."
+            else (
+                "No changes in the working tree."
+                if result.scope == "worktree"
+                else "No changes since the merge base."
+            )
         )
     elif not result.suggestions:
         print("No companion files met the thresholds.")
     else:
         print()
         for suggestion in result.suggestions:
-            print(f"  {visible(suggestion.path)}")
+            label = " [broader]" if suggestion.broader else ""
+            print(f"  {visible(suggestion.path)}{label}")
             print(
                 f"    changed with {visible(suggestion.trigger)} in "
                 f"{suggestion.together}/{suggestion.trigger_commits} commits "
@@ -115,13 +125,24 @@ def make_parser() -> argparse.ArgumentParser:
         default="review",
         help="review staged files (default), try a disposable demo, or replay history",
     )
-    parser.add_argument(
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument(
         "--base",
         metavar="REF",
         help="review merge-base to HEAD; train at the merge base",
     )
+    scope.add_argument(
+        "--worktree",
+        action="store_true",
+        help="review staged, unstaged and untracked non-ignored files",
+    )
     parser.add_argument(
         "--json", action="store_true", help="emit a machine-readable report"
+    )
+    parser.add_argument(
+        "--broader",
+        action="store_true",
+        help="fill open slots with weaker but historically supported suggestions",
     )
     parser.add_argument(
         "--history",
@@ -165,6 +186,11 @@ def make_parser() -> argparse.ArgumentParser:
         help="multi-file commits to evaluate in replay mode (default 30)",
     )
     parser.add_argument(
+        "--details",
+        action="store_true",
+        help="include hidden paths and per-commit predictions in replay JSON",
+    )
+    parser.add_argument(
         "--version", action="version", version=f"%(prog)s {__version__}"
     )
     return parser
@@ -175,8 +201,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.base is not None and args.mode != "review":
         parser.error("--base applies to review mode")
+    if args.worktree and args.mode != "review":
+        parser.error("--worktree applies to review mode")
     if args.trials is not None and (args.mode != "replay" or args.trials < 1):
         parser.error("--trials requires replay mode and a positive integer")
+    if args.details and (args.mode != "replay" or not args.json):
+        parser.error("--details requires replay mode and --json")
     if min(args.history, args.top, args.min_support, args.max_files) < 1:
         parser.error("--history, --top, --min-support and --max-files must be positive")
     if (
@@ -193,6 +223,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         min_lift=args.min_lift,
         max_files=args.max_files,
         top=args.top,
+        broader=args.broader,
     )
     try:
         if args.mode == "demo":
@@ -209,16 +240,21 @@ def main(argv: Sequence[str] | None = None) -> int:
             repo = Repository.discover()
             tip = repo.head()
             history = repo.history(tip, args.history) if tip else []
-            score = replay(history, settings, args.trials or 30)
+            score = replay(history, settings, args.trials or 30, details=args.details)
             shallow = repo.shallow()
             if args.json:
+                report = asdict(score)
+                if not args.details:
+                    del report["details"]
+                if settings.broader:
+                    report["broader"] = True
                 print(
                     json.dumps(
                         {
                             "history_tip": tip,
                             "shallow": shallow,
                             "top": settings.top,
-                            **asdict(score),
+                            **report,
                         },
                         indent=2,
                     )
@@ -230,7 +266,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
         else:
             result = inspect_diff(
-                Repository.discover(), settings, args.history, args.base
+                Repository.discover(),
+                settings,
+                args.history,
+                args.base,
+                worktree=args.worktree,
             )
     except GitError as error:
         print(f"git whatelse: {visible(str(error))}", file=sys.stderr)

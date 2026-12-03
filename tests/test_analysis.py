@@ -64,6 +64,69 @@ class RankingTests(unittest.TestCase):
         self.assertEqual(rank(history, {"a", "b"}, {"a", "b", "d"}, Settings()), [])
         self.assertEqual(rank(history, set(), None, Settings()), [])
 
+    def test_broader_preserves_the_primary_prefix_and_ranks_extra_slots(self) -> None:
+        history = history_of(
+            "a strong zeta once",
+            "a strong zeta",
+            "a strong",
+            "a alpha",
+            "a alpha",
+            "zeta",
+            "x",
+            "x",
+            "x",
+            "x",
+        )
+        strict = rank(history, {"a"}, None, Settings())
+        result = rank(history, {"a"}, None, Settings(broader=True, top=2))
+
+        self.assertEqual(result[:1], strict)
+        self.assertEqual(
+            [(row.path, row.broader) for row in result],
+            [
+                ("strong", False),
+                ("zeta", True),
+            ],
+        )
+        self.assertEqual(result[1].evidence, (history[0].oid, history[1].oid))
+
+    def test_broader_excludes_untracked_and_deduplicates_across_triggers(self) -> None:
+        history = history_of(
+            "a strong x missing",
+            "a strong x missing",
+            "a strong",
+            "b strong x",
+            "b strong x",
+            "c",
+            "d",
+            "e",
+            "f",
+        )
+        result = rank(history, {"b", "a"}, {"strong", "x"}, Settings(broader=True))
+
+        self.assertEqual(
+            [(row.path, row.trigger, row.broader) for row in result],
+            [
+                ("strong", "a", False),
+                ("x", "b", True),
+            ],
+        )
+
+    def test_broader_still_requires_confidence_joint_count_and_lift(self) -> None:
+        history = history_of(
+            "a lock good low once",
+            "a lock good low",
+            "a lock good",
+            *("a lock",) * 8,
+            *("lock",) * 9,
+        )
+        result = rank(history, {"a"}, None, Settings(broader=True))
+
+        self.assertEqual([(row.path, row.together) for row in result], [("good", 3)])
+        self.assertEqual(
+            rank(history, {"a"}, None, Settings(broader=True, min_lift=2)), []
+        )
+
 
 class ReplayTests(unittest.TestCase):
     def test_score_counts_cold_start_and_abstentions(self) -> None:
@@ -139,3 +202,39 @@ class ReplayTests(unittest.TestCase):
         history = history_of("b", "a b", "b c d", "z")
         result = replay(history, Settings(top=1, max_files=2), 1)
         self.assertEqual((result.frequency_hits, result.frequency_covered), (0, 1))
+
+    def test_trial_details_explain_coverage_and_have_no_lookahead(self) -> None:
+        history = history_of("a b", "a b", "a b", "c", "d", "a", "b")
+        result = replay(history, Settings(broader=True), 3, details=True)
+        aggregate = replay(history, Settings(broader=True), 3)
+        trials = result.details
+        assert trials is not None
+
+        self.assertEqual(replace(result, details=None), aggregate)
+        self.assertEqual(
+            [trial.oid for trial in trials], [row.oid for row in history[:3]]
+        )
+        self.assertEqual(
+            [trial.hidden in trial.suggestions for trial in trials],
+            [True, False, False],
+        )
+        self.assertEqual(
+            [trial.seen_in_history for trial in trials], [True, True, True]
+        )
+        for trial in trials:
+            self.assertEqual(set(trial.visible), {"a", "b"} - {trial.hidden})
+            self.assertNotIn(trial.hidden, trial.visible)
+            self.assertIn(trial.hidden, trial.frequency)
+
+    def test_trial_details_mark_first_observations_and_empty_replay(self) -> None:
+        history = history_of("a b", "c d", "a b z")
+        settings = Settings(max_files=2)
+        result = replay(history, settings, 1, details=True)
+
+        trials = result.details
+        assert trials is not None
+        self.assertEqual(len(trials), 1)
+        self.assertFalse(trials[0].seen_in_history)
+        self.assertEqual(trials[0].suggestions, ())
+        self.assertEqual(trials[0].frequency, ("c", "d"))
+        self.assertEqual(replay([], settings, 1, details=True).details, ())

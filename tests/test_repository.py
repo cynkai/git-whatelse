@@ -158,6 +158,7 @@ class RepositoryTests(unittest.TestCase):
         before = (index.read_bytes(), index.stat().st_mtime_ns)
 
         self.repo.staged()
+        self.repo.worktree()
         self.repo.tracked()
         self.repo.branch_changes(tip)
         self.repo.history(tip, 10)
@@ -192,3 +193,94 @@ class RepositoryTests(unittest.TestCase):
     def test_outside_work_tree_reports_git_error(self) -> None:
         with self.assertRaises(GitError):
             Repository.discover(Path(self.temp.name))
+
+    def test_worktree_includes_all_change_states_from_subdirectory(self) -> None:
+        self.commit("staged", "unstaged", "deleted", "renamed")
+        (self.root / "staged").write_bytes(b"staged change")
+        self.git("add", "staged")
+        (self.root / "staged").write_bytes(b"another unstaged change")
+        (self.root / "unstaged").write_bytes(b"unstaged change")
+        (self.root / "deleted").unlink()
+        self.git("mv", "renamed", "destination")
+        (self.root / "sub").mkdir()
+        (self.root / "sub" / "new").write_bytes(b"new")
+        (self.root / ".git" / "info" / "exclude").write_text("ignored\n")
+        (self.root / "ignored").write_bytes(b"ignored")
+        self.git("config", "status.relativePaths", "true")
+        repo = Repository.discover(self.root / "sub")
+        self.assertEqual(
+            repo.worktree(),
+            {
+                "staged",
+                "unstaged",
+                "deleted",
+                "renamed",
+                "destination",
+                "sub/new",
+            },
+        )
+
+    def test_worktree_before_first_commit_includes_untracked_files(self) -> None:
+        (self.root / "staged").write_bytes(b"one")
+        self.git("add", "staged")
+        (self.root / "new").write_bytes(b"two")
+        self.assertEqual(self.repo.worktree(), {"staged", "new"})
+
+    @unittest.skipIf(os.name == "nt", "NTFS forbids control characters in names")
+    def test_worktree_preserves_newline_and_tab_paths(self) -> None:
+        names = {"trailing\n", "a\tb", " lead", "-option"}
+        self.commit(*names)
+        for name in names:
+            (self.root / name).write_bytes(b"changed")
+        self.assertEqual(self.repo.worktree(), names)
+
+    def test_sparse_worktree_does_not_treat_omitted_files_as_deleted(self) -> None:
+        self.commit("included/a", "omitted/b")
+        self.git("sparse-checkout", "set", "included")
+        (self.root / "included" / "a").write_bytes(b"changed")
+        self.assertEqual(self.repo.worktree(), {"included/a"})
+
+    def test_worktree_suppresses_clean_and_process_filters(self) -> None:
+        self.commit("filtered")
+        (self.root / ".gitattributes").write_text("filtered filter=demo\n")
+        (self.root / "filtered").write_bytes(b"changed bytes")
+        self.git("config", "filter.demo.clean", "this-program-must-not-run")
+        self.git("config", "filter.demo.process", "this-program-must-not-run")
+        self.git("config", "filter.demo.required", "true")
+        self.assertEqual(self.repo.worktree(), {"filtered", ".gitattributes"})
+
+    def test_worktree_reads_submodule_commits_without_scanning_its_filters(
+        self,
+    ) -> None:
+        self.commit("root")
+        source = Path(self.temp.name, "module-source")
+        self.git("init", "-q", "-b", "main", str(source))
+        subprocess.run(
+            ["git", "-C", str(source), "commit", "--allow-empty", "-qm", "initial"],
+            check=True,
+        )
+        self.git(
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "-q",
+            str(source),
+            "module",
+        )
+        self.git("commit", "-qam", "add submodule")
+        module = self.root / "module"
+        subprocess.run(
+            ["git", "-C", str(module), "commit", "--allow-empty", "-qm", "advance"],
+            check=True,
+        )
+        (module / ".gitattributes").write_text("* filter=bad\n")
+        subprocess.run(
+            ["git", "-C", str(module), "config", "filter.bad.clean", "must-not-run"],
+            check=True,
+        )
+        (module / "untracked").write_bytes(b"local edit")
+        self.assertEqual(self.repo.worktree(), {"module"})
+        self.git("add", "module")
+        self.git("commit", "-qm", "update submodule")
+        self.assertEqual(self.repo.worktree(), set())

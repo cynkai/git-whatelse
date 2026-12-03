@@ -22,6 +22,7 @@ class Settings:
     min_lift: float = 1.2
     max_files: int = 25
     top: int = 3
+    broader: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,6 +36,19 @@ class Suggestion:
     confidence: float
     lift: float
     evidence: tuple[str, ...]
+    broader: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class ReplayTrial:
+    """One hidden path and the predictions made using its earlier history."""
+
+    oid: str
+    hidden: str
+    visible: tuple[str, ...]
+    suggestions: tuple[str, ...]
+    frequency: tuple[str, ...]
+    seen_in_history: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,11 +60,25 @@ class Replay:
     hits: int
     frequency_hits: int = 0
     frequency_covered: int = 0
+    details: tuple[ReplayTrial, ...] | None = None
 
 
 def _order(suggestion: Suggestion) -> tuple[float, int, float, str, str]:
     return (
         -suggestion.confidence,
+        -suggestion.together,
+        -suggestion.lift,
+        suggestion.path,
+        suggestion.trigger,
+    )
+
+
+def _broader_order(suggestion: Suggestion) -> tuple[float, int, float, str, str]:
+    """Include five prior observations at the path's overall change rate."""
+    frequency = suggestion.candidate_commits / suggestion.eligible_commits
+    adjusted = (suggestion.together + 5 * frequency) / (suggestion.trigger_commits + 5)
+    return (
+        -adjusted,
         -suggestion.together,
         -suggestion.lift,
         suggestion.path,
@@ -84,9 +112,15 @@ class _History:
         self, changed: set[str], candidates: set[str] | None
     ) -> list[Suggestion]:
         best: dict[str, Suggestion] = {}
+        additional: dict[str, Suggestion] = {}
+        support_floor = (
+            min(2, self.settings.min_support)
+            if self.settings.broader
+            else self.settings.min_support
+        )
         for trigger in changed:
             commits = self.by_path.get(trigger, [])
-            if len(commits) < self.settings.min_support:
+            if len(commits) < support_floor:
                 continue
             counts: Counter[str] = Counter()
             evidence: dict[str, list[str]] = defaultdict(list)
@@ -99,14 +133,19 @@ class _History:
                         evidence[path].append(commit.oid)
 
             for path, together in counts.items():
-                if together < self.settings.min_support:
+                if together < support_floor:
                     continue
                 candidate_commits = len(self.by_path[path])
                 confidence = together / len(commits)
                 lift = (together * self.total) / (len(commits) * candidate_commits)
-                if (
-                    confidence < self.settings.min_confidence
-                    or lift < self.settings.min_lift
+                if lift < self.settings.min_lift:
+                    continue
+                primary = (
+                    together >= self.settings.min_support
+                    and confidence >= self.settings.min_confidence
+                )
+                if not primary and not (
+                    self.settings.broader and together >= 2 and confidence >= 0.20
                 ):
                     continue
                 suggestion = Suggestion(
@@ -119,10 +158,25 @@ class _History:
                     confidence=confidence,
                     lift=lift,
                     evidence=tuple(evidence[path]),
+                    broader=not primary,
                 )
-                if path not in best or _order(suggestion) < _order(best[path]):
-                    best[path] = suggestion
-        return sorted(best.values(), key=_order)[: self.settings.top]
+                group, order = (
+                    (best, _order) if primary else (additional, _broader_order)
+                )
+                if path not in group or order(suggestion) < order(group[path]):
+                    group[path] = suggestion
+
+        shortlist = sorted(best.values(), key=_order)[: self.settings.top]
+        open_slots = self.settings.top - len(shortlist)
+        if self.settings.broader and open_slots:
+            shortlist.extend(
+                nsmallest(
+                    open_slots,
+                    (item for path, item in additional.items() if path not in best),
+                    key=_broader_order,
+                )
+            )
+        return shortlist
 
 
 def rank(
@@ -134,7 +188,8 @@ def rank(
     """Rank from newest-first history, choosing one winning trigger per candidate.
 
     Prefer higher confidence, support, then lift. Break ties by candidate path,
-    then trigger path, in ascending lexical order. Each commit counts once.
+    then trigger path, in ascending lexical order. With broader ranking, fill
+    unused slots with weaker associations ordered by adjusted confidence.
     """
     if not changed or (candidates is not None and not candidates):
         return []
@@ -144,12 +199,15 @@ def rank(
     return index.suggestions(changed, candidates)
 
 
-def replay(history: Sequence[Commit], settings: Settings, count: int) -> Replay:
+def replay(
+    history: Sequence[Commit], settings: Settings, count: int, *, details: bool = False
+) -> Replay:
     """Hide one path in each of the latest eligible multi-path commits.
 
     Score against entries strictly older in the supplied newest-first ordering.
     Every trial counts, including those with new paths or no predictions. The
     historical candidate pool consists of every previously observed path.
+    Optional trial details follow newest-first order.
     """
     selected: set[int] = set()
     for position, commit in enumerate(history):
@@ -159,11 +217,12 @@ def replay(history: Sequence[Commit], settings: Settings, count: int) -> Replay:
             selected.add(position)
 
     if not selected:
-        return Replay(trials=0, covered=0, hits=0)
+        return Replay(trials=0, covered=0, hits=0, details=() if details else None)
 
     index = _History(settings)
     covered = hits = 0
     frequency_covered = frequency_hits = 0
+    trials: list[ReplayTrial] = []
     for position in range(len(history) - 1, -1, -1):
         commit = history[position]
         if position in selected:
@@ -177,6 +236,17 @@ def replay(history: Sequence[Commit], settings: Settings, count: int) -> Replay:
             frequent = index.frequent_paths(visible)
             frequency_covered += bool(frequent)
             frequency_hits += hidden in frequent
+            if details:
+                trials.append(
+                    ReplayTrial(
+                        oid=commit.oid,
+                        hidden=hidden,
+                        visible=tuple(path for path in paths if path != hidden),
+                        suggestions=tuple(item.path for item in suggestions),
+                        frequency=tuple(frequent),
+                        seen_in_history=hidden in index.by_path,
+                    )
+                )
         index.add(commit)
     return Replay(
         trials=len(selected),
@@ -184,4 +254,5 @@ def replay(history: Sequence[Commit], settings: Settings, count: int) -> Replay:
         hits=hits,
         frequency_hits=frequency_hits,
         frequency_covered=frequency_covered,
+        details=tuple(reversed(trials)) if details else None,
     )

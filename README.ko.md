@@ -9,7 +9,7 @@
 Python 3.10 이상과 Git 2.31 이상이 필요합니다. 데모는 임시 저장소를 만들고 실행 후 정리합니다.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.1.0/git-whatelse.pyz
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.2.0/git-whatelse.pyz
 python3 git-whatelse.pyz demo
 ```
 
@@ -18,8 +18,10 @@ python3 git-whatelse.pyz demo
 ## 내 저장소에서 사용하기
 
 ```sh
-uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.1.0'
+uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.2.0'
 git whatelse                        # 스테이징한 변경 검토
+git whatelse --worktree             # 스테이징 전 변경과 새 파일까지 검토
+git whatelse --worktree --broader   # 빈 추천 자리에 근거가 있는 후보 추가
 git whatelse --base origin/main      # 브랜치에서 커밋한 변경 검토
 git whatelse --json                 # 파일별 점수와 근거 커밋 출력
 git whatelse replay --trials 30      # 과거 커밋에서 추천 적중률 확인
@@ -27,4 +29,8 @@ git whatelse replay --trials 30      # 과거 커밋에서 추천 적중률 확�
 
 기본값은 최근 커밋 최대 500개, 공동 변경 3회 이상, 동반 수정 비율 60% 이상, 평소 빈도 대비 1.2배 이상입니다. 후보 파일은 세 개까지 보여줍니다. 근거가 충분하지 않으면 빈 목록을 반환합니다. 실제 수정이 필요한지는 해당 커밋과 현재 변경을 보고 판단할 수 있습니다.
 
-`replay`는 각 커밋에서 파일 하나를 가린 뒤 그보다 오래된 기록만으로 파일을 찾습니다. Pallets Click의 고정된 시점에서 30회 평가했을 때, 함께 바뀐 이력을 사용한 추천은 4회, 많이 바뀐 파일 순으로 고른 기준은 7회 적중했습니다. 같은 명령으로 자신의 저장소에서도 두 방식을 비교할 수 있습니다. [재현 명령과 GitHub Actions 설정](README.md#does-it-work-in-your-repository)
+`replay`는 각 커밋에서 파일 하나를 가린 뒤 그보다 오래된 기록만으로 파일을 찾습니다. Pallets Click의 고정된 시점에서 30회 평가했을 때, 함께 바뀐 이력을 사용한 추천은 4회, 많이 바뀐 파일 순으로 고른 기준은 7회 적중했습니다. 같은 명령으로 자신의 저장소에서도 두 방식을 비교할 수 있습니다. `--details --json`을 함께 쓰면 커밋별로 가린 파일과 두 방식의 후보를 확인할 수 있습니다. [재현 명령과 GitHub Actions 설정](README.md#does-it-work-in-your-repository)
+
+`--broader`는 기본 추천 뒤에 남은 자리만 채웁니다. 추가 후보는 공동 변경 2회와 동반 수정 비율 20% 이상이어야 하며 같은 리프트 기준을 통과해야 합니다. 공개 저장소 7개의 커밋 420개를 평가했을 때 상위 3개 적중은 119회에서 186회로, 전체 표시 후보는 274개에서 754개로 늘었습니다. [벤치마크와 재현 방법](docs/benchmark.md)
+
+PR에서는 작업 요약에서 근거 커밋을 바로 열 수 있고, Action 입력으로 로컬과 같은 기준을 설정할 수 있습니다. [GitHub Actions 설정](README.md#use-in-a-pull-request)
