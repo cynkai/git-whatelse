@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .analysis import Commit
+from .git_changes import ChangeCommit, PathChange, parse_changes
 
 
 class GitError(Exception):
@@ -28,6 +29,12 @@ _DIFF_OPTIONS = (
     "--no-ext-diff",
     "--no-textconv",
     "--ignore-submodules=none",
+)
+
+_RENAME_OPTIONS = (
+    *_DIFF_OPTIONS[1:],
+    "--name-status",
+    "--find-renames=100%",
 )
 
 
@@ -99,6 +106,12 @@ class Repository:
     def staged(self) -> set[str]:
         return _paths(self._git("diff", "--cached", *_DIFF_OPTIONS, "--").stdout)
 
+    def staged_changes(self) -> tuple[PathChange, ...]:
+        """Read index changes, pairing byte-identical moves as renames."""
+        return parse_changes(
+            self._git("diff", "--cached", *_RENAME_OPTIONS, "--").stdout
+        )
+
     def worktree(self) -> set[str]:
         """Collect staged, unstaged and untracked paths using stable Git framing.
 
@@ -150,8 +163,62 @@ class Repository:
         args = ("diff", *_DIFF_OPTIONS, self._resolve(base_oid), "HEAD", "--")
         return _paths(self._git(*args).stdout)
 
+    def branch_path_changes(self, base_oid: str) -> tuple[PathChange, ...]:
+        """Read committed changes from the base, including exact rename pairs."""
+        args = ("diff", *_RENAME_OPTIONS, self._resolve(base_oid), "HEAD", "--")
+        return parse_changes(self._git(*args).stdout)
+
+    def branch_rename_deltas(
+        self, base_oid: str, limit: int
+    ) -> list[tuple[PathChange, ...]]:
+        """Read individual branch transitions when the first-parent chain fits.
+
+        Fall back to the net tree change if the base is outside that chain or
+        the history window cannot reach it.
+        """
+        base = self._resolve(base_oid)
+        if base == self.head():
+            return []
+        records = self._history_records(
+            "HEAD", limit, _RENAME_OPTIONS, exclude_base=base
+        )
+        if records:
+            boundary = self._git(
+                "rev-parse",
+                "--verify",
+                "--quiet",
+                records[-1][0] + "^1",
+                allow_missing=True,
+            )
+            if (
+                boundary.returncode == 0
+                and boundary.stdout.decode("ascii").strip() == base
+            ):
+                return [parse_changes(names) for _, names in records]
+        return [self.branch_path_changes(base)]
+
     def history(self, revision: str, limit: int) -> list[Commit]:
         """Read newest first, measuring each change against its first parent."""
+        return [
+            Commit(oid, frozenset(_paths(names)))
+            for oid, names in self._history_records(revision, limit, _DIFF_OPTIONS)
+        ]
+
+    def rename_history(self, revision: str, limit: int) -> list[ChangeCommit]:
+        """Read first-parent path changes, detecting only byte-identical moves."""
+        return [
+            ChangeCommit(oid, parse_changes(names))
+            for oid, names in self._history_records(revision, limit, _RENAME_OPTIONS)
+        ]
+
+    def _history_records(
+        self,
+        revision: str,
+        limit: int,
+        options: tuple[str, ...],
+        *,
+        exclude_base: str | None = None,
+    ) -> list[tuple[str, bytes]]:
         if not 1 <= limit <= 2**31 - 1:
             raise GitError("The history limit must be between 1 and 2147483647.")
         raw = self._git(
@@ -164,16 +231,17 @@ class Repository:
             "--no-decorate",
             "--no-notes",
             "--no-show-signature",
-            *_DIFF_OPTIONS,
+            *options,
             self._resolve(revision),
+            *(["^" + self._resolve(exclude_base)] if exclude_base else []),
             "--",
         ).stdout
         if not raw:
             return []
         # A NUL at the start of each header meets the preceding record's terminator.
         # Git separates that header from the first path with a NUL and a newline.
-        commits: list[Commit] = []
+        records: list[tuple[str, bytes]] = []
         for record in raw[1:-1].split(b"\0\0"):
             oid, _, names = record.partition(b"\0\n")
-            commits.append(Commit(oid.decode("ascii"), frozenset(_paths(names))))
-        return commits
+            records.append((oid.decode("ascii"), names))
+        return records

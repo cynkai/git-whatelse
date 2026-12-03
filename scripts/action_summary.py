@@ -26,7 +26,11 @@ class Suggestion(SuggestionOptions):
     evidence: list[str]
 
 
-class Review(TypedDict):
+class ReviewOptions(TypedDict, total=False):
+    previous_paths: dict[str, list[str]]
+
+
+class Review(ReviewOptions):
     changed: list[str]
     eligible_commits: int
     shallow: bool
@@ -93,6 +97,10 @@ def render(review: Review, url: str) -> str:
         )
     if review["shallow"]:
         lines.append("Shallow clone. The available history limits the evidence.")
+    for path, previous in sorted(review.get("previous_paths", {}).items()):
+        if previous:
+            earlier = ", ".join(code(name) for name in previous)
+            lines.append(f"Earlier paths for {code(path)} included {earlier}.")
     return "\n".join(lines) + "\n"
 
 
@@ -107,12 +115,15 @@ def main() -> int:
         )
         launcher = Path(__file__).resolve().parents[1] / "git-whatelse"
         command = [sys.executable, "-I", str(launcher), "--json", f"--base={base}"]
-        broader = os.environ.get("WHATELSE_BROADER", "false")
-        if broader not in ("true", "false"):
-            message = "The broader input must be true or false."
-            raise ValueError(message)
-        if broader == "true":
-            command.append("--broader")
+        for flag in ("broader", "follow-renames"):
+            value = os.environ.get(
+                "WHATELSE_" + flag.upper().replace("-", "_"), "false"
+            )
+            if value not in ("true", "false"):
+                message = f"The {flag} input must be true or false."
+                raise ValueError(message)
+            if value == "true":
+                command.append(f"--{flag}")
         for option in (
             "history",
             "top",

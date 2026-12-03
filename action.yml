@@ -9,6 +9,10 @@ inputs:
     description: Fill remaining slots with broader evidence-qualified suggestions
     required: false
     default: 'false'
+  follow-renames:
+    description: Follow exact-content file renames through earlier history
+    required: false
+    default: 'false'
   history:
     description: Maximum first-parent commits to inspect (CLI default 500)
     required: false
@@ -35,6 +39,7 @@ runs:
       env:
         WHATELSE_BASE: ${{ inputs.base }}
         WHATELSE_BROADER: ${{ inputs.broader }}
+        WHATELSE_FOLLOW_RENAMES: ${{ inputs.follow-renames }}
         WHATELSE_HISTORY: ${{ inputs.history }}
         WHATELSE_TOP: ${{ inputs.top }}
         WHATELSE_MIN_SUPPORT: ${{ inputs.min-support }}

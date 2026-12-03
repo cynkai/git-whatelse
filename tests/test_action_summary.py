@@ -171,3 +171,79 @@ class ActionSummaryTests(unittest.TestCase):
         )
         self.assertIn("No changes since the merge base.", content)
         self.assertIn("Shallow clone.", content)
+
+    def test_previous_paths_are_escaped_and_optional(self) -> None:
+        old = "</code>[old](https://other.invalid)\n<script>"
+        content = render(
+            {
+                "changed": ["new.py"],
+                "eligible_commits": 10,
+                "shallow": False,
+                "suggestions": [],
+                "previous_paths": {"new.py": [old]},
+            },
+            "https://github.com/owner/repo",
+        )
+        self.assertIn(
+            f"Earlier paths for {code('new.py')} included {code(old)}.", content
+        )
+        self.assertNotIn("<script>", content)
+        self.assertNotIn("[old]", content)
+
+    def test_follow_renames_input_is_boolean(self) -> None:
+        with TemporaryDirectory() as temporary:
+            summary = Path(temporary) / "summary.md"
+            summary.write_text("existing\n")
+            env = demo_environment()
+            env.update(
+                WHATELSE_BASE="HEAD",
+                WHATELSE_FOLLOW_RENAMES="true --top=99",
+                GITHUB_SERVER_URL="https://github.com",
+                GITHUB_REPOSITORY="example/project",
+                GITHUB_STEP_SUMMARY=str(summary),
+            )
+            result = subprocess.run(
+                [sys.executable, "-I", str(SCRIPT)],
+                env=env,
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("follow-renames input must be true or false", result.stderr)
+            self.assertEqual(summary.read_text(), "existing\n")
+
+    def test_action_recovers_evidence_after_a_branch_rename(self) -> None:
+        with demo_repository() as root, TemporaryDirectory() as temporary:
+            env = demo_environment()
+            base = subprocess.check_output(
+                ["git", "rev-parse", "HEAD"], cwd=root, env=env, text=True
+            ).strip()
+            for args in (
+                ("restore", "--staged", "--worktree", "src/parser.py"),
+                ("mv", "src/parser.py", "src/flags.py"),
+                ("commit", "-qm", "Move parser"),
+            ):
+                subprocess.run(["git", *args], cwd=root, env=env, check=True)
+            summary = Path(temporary) / "summary.md"
+            env.update(
+                WHATELSE_BASE=base,
+                WHATELSE_FOLLOW_RENAMES="true",
+                GITHUB_SERVER_URL="https://github.com",
+                GITHUB_REPOSITORY="example/project",
+                GITHUB_STEP_SUMMARY=str(summary),
+            )
+            result = subprocess.run(
+                [sys.executable, "-I", str(SCRIPT)],
+                cwd=root,
+                env=env,
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            content = summary.read_text()
+            self.assertIn("4/5 commits (80%)", content)
+            self.assertIn(code("src/flags.py"), content)
+            self.assertIn(code("src/parser.py"), content)
+            self.assertIn(code("tests/test_parser.py"), content)

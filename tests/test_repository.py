@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from whatelse.git_changes import PathChange
 from whatelse.repository import GitError, Repository
 
 
@@ -162,6 +163,9 @@ class RepositoryTests(unittest.TestCase):
         self.repo.tracked()
         self.repo.branch_changes(tip)
         self.repo.history(tip, 10)
+        self.repo.staged_changes()
+        self.repo.branch_path_changes(tip)
+        self.repo.rename_history(tip, 10)
 
         self.assertEqual((index.read_bytes(), index.stat().st_mtime_ns), before)
         self.assertFalse(marker.exists())
@@ -189,6 +193,145 @@ class RepositoryTests(unittest.TestCase):
         history = Repository.discover(self.root).history("HEAD", 10)
         self.assertEqual([(c.oid, c.paths) for c in history], [(tip, {"b" * 64})])
         self.assertEqual(len(tip), 64)
+        self.assertEqual(
+            Repository.discover(self.root).rename_history("HEAD", 10)[0].oid, tip
+        )
+
+    def test_exact_rename_chain_and_empty_history_commits(self) -> None:
+        self.commit("original")
+        self.git("mv", "original", "middle")
+        middle = self.commit()
+        self.git("mv", "middle", "final")
+        final = self.commit()
+        empty = self.commit()
+        self.assertEqual(
+            [(c.oid, c.changes) for c in self.repo.rename_history("HEAD", 10)],
+            [
+                (empty, ()),
+                (final, (PathChange("R", "final", "middle"),)),
+                (middle, (PathChange("R", "middle", "original"),)),
+            ],
+        )
+        self.assertEqual(self.repo.rename_history("HEAD", 1)[0].oid, empty)
+
+    def test_rename_merge_is_relative_to_first_parent(self) -> None:
+        base = self.commit("old")
+        self.git("switch", "-qc", "feature")
+        self.git("mv", "old", "middle")
+        self.commit()
+        self.git("mv", "middle", "new")
+        self.commit()
+        self.git("switch", "-q", "main")
+        self.git("merge", "--no-ff", "-qm", "merge moves", "feature")
+        merge = self.repo.head()
+        expected = (PathChange("R", "new", "old"),)
+        self.assertEqual(
+            [(c.oid, c.changes) for c in self.repo.rename_history("HEAD", 20)],
+            [(merge, expected)],
+        )
+        self.assertEqual(self.repo.branch_path_changes(base), expected)
+
+    def test_copy_config_and_edited_moves_do_not_create_exact_renames(self) -> None:
+        self.commit("original", "edited")
+        (self.root / "edited").write_bytes(b"distinct original contents\n")
+        self.commit()
+        (self.root / "copied").write_bytes((self.root / "original").read_bytes())
+        self.git("mv", "edited", "moved")
+        (self.root / "moved").write_bytes(b"entirely different contents\n")
+        self.git("add", ".")
+        self.git("config", "diff.renames", "copies")
+        self.assertEqual(
+            set(self.repo.staged_changes()),
+            {
+                PathChange("A", "copied"),
+                PathChange("D", "edited"),
+                PathChange("A", "moved"),
+            },
+        )
+
+    def test_branch_deltas_keep_rename_then_edit_and_recreated_path(self) -> None:
+        base = self.commit("old", "reused")
+        self.git("mv", "old", "new")
+        self.commit()
+        self.commit("new")
+        self.git("rm", "reused")
+        self.commit()
+        self.commit("reused")
+        self.assertEqual(
+            self.repo.branch_rename_deltas(base, 4),
+            [
+                (PathChange("A", "reused"),),
+                (PathChange("D", "reused"),),
+                (PathChange("M", "new"),),
+                (PathChange("R", "new", "old"),),
+            ],
+        )
+        self.assertEqual(self.repo.branch_rename_deltas("HEAD", 4), [])
+        self.assertEqual(
+            self.repo.branch_rename_deltas(base, 3),
+            [self.repo.branch_path_changes(base)],
+        )
+
+    def test_branch_deltas_fall_back_for_second_parent_base(self) -> None:
+        self.commit("initial")
+        self.git("switch", "-qc", "feature")
+        base = self.commit("side")
+        self.git("switch", "-q", "main")
+        self.commit("main")
+        self.git("merge", "--no-ff", "-qm", "merge", "feature")
+        self.assertEqual(
+            self.repo.branch_rename_deltas(base, 10),
+            [self.repo.branch_path_changes(base)],
+        )
+
+    def test_staged_change_metadata_before_first_commit(self) -> None:
+        (self.root / "new").write_bytes(b"new file")
+        self.git("add", ".")
+        self.assertEqual(self.repo.staged_changes(), (PathChange("A", "new"),))
+
+    def test_rename_history_omits_shallow_boundary(self) -> None:
+        base = self.commit("original")
+        self.git("mv", "original", "middle")
+        self.commit()
+        self.git("mv", "middle", "final")
+        tip = self.commit()
+        dest = Path(self.temp.name, "shallow")
+        self.git("clone", "-q", "--depth=2", self.root.resolve().as_uri(), str(dest))
+        self.assertEqual(
+            [
+                (c.oid, c.changes)
+                for c in Repository.discover(dest).rename_history("HEAD", 100)
+            ],
+            [(tip, (PathChange("R", "final", "middle"),))],
+        )
+        self.git("-C", str(dest), "fetch", "-q", "--depth=1", "origin", base)
+        shallow = Repository.discover(dest)
+        self.assertEqual(
+            shallow.branch_rename_deltas(base, 10),
+            [shallow.branch_path_changes(base)],
+        )
+
+    @unittest.skipIf(os.name == "nt", "NTFS forbids newline and tab in names")
+    def test_rename_metadata_preserves_unusual_paths_and_subdirectory_context(
+        self,
+    ) -> None:
+        original = "\noriginal\t"
+        destination = "nested/renamed\n"
+        self.commit(original)
+        (self.root / "nested").mkdir()
+        self.git("mv", original, destination)
+        self.git("config", "diff.relative", "true")
+        self.git("config", "color.ui", "always")
+        self.git("config", "diff.renames", "copies")
+        repo = Repository.discover(self.root / "nested")
+        self.assertEqual(
+            repo.staged_changes(), (PathChange("R", destination, original),)
+        )
+        tip = self.commit()
+        self.assertEqual(
+            [(c.oid, c.changes) for c in repo.rename_history("HEAD", 10)],
+            [(tip, (PathChange("R", destination, original),))],
+        )
 
     def test_outside_work_tree_reports_git_error(self) -> None:
         with self.assertRaises(GitError):

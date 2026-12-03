@@ -13,6 +13,12 @@ from heapq import nsmallest
 class Commit:
     oid: str
     paths: frozenset[str]
+    total_edits: int | None = None
+
+    @property
+    def edit_count(self) -> int:
+        """Include paths outside the active set when history is projected."""
+        return len(self.paths) if self.total_edits is None else self.total_edits
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,7 +101,7 @@ class _History:
         self.total = 0
 
     def add(self, commit: Commit) -> None:
-        if 0 < len(commit.paths) <= self.settings.max_files:
+        if 0 < commit.edit_count <= self.settings.max_files:
             self.total += 1
             for path in commit.paths:
                 self.by_path[path].append(commit)
