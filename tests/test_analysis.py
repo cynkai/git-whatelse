@@ -23,6 +23,79 @@ def history_of(*rows: str) -> list[Commit]:
 
 
 class RankingTests(unittest.TestCase):
+    def test_inclusions_backfill_top_without_changing_triggers_or_evidence(
+        self,
+    ) -> None:
+        history = history_of(
+            *("src/input generated/a tests/keep docs/guide",) * 3,
+            "noise",
+            "generated/other",
+            "src/input generated/bulk-a generated/bulk-b tests/keep docs/guide",
+        )
+        settings = Settings(max_files=4)
+        original = rank(history, {"src/input"}, None, settings)
+        focused = rank(
+            history,
+            {"src/input"},
+            None,
+            replace(
+                settings,
+                top=1,
+                include_suggestions=("tests/**", "docs/**"),
+                exclude_suggestions=("docs/**",),
+            ),
+        )
+
+        self.assertEqual(
+            [row.path for row in original], ["docs/guide", "generated/a", "tests/keep"]
+        )
+        self.assertEqual(focused, original[2:])
+        self.assertEqual(focused[0].eligible_commits, 5)
+        self.assertEqual(focused[0].evidence, tuple(row.oid for row in history[:3]))
+        allowed = rank(
+            history,
+            {"src/input"},
+            None,
+            replace(settings, include_suggestions=("tests/**", "docs/**")),
+        )
+        self.assertEqual([row.path for row in allowed], ["docs/guide", "tests/keep"])
+        self.assertEqual(
+            rank(
+                history,
+                {"src/input"},
+                None,
+                replace(settings, include_suggestions=("missing/**",)),
+            ),
+            [],
+        )
+
+    def test_inclusions_backfill_broader_slots(self) -> None:
+        history = history_of(
+            "src strong outside keep",
+            "src strong outside keep",
+            "src strong",
+            "src",
+            "outside",
+            "noise",
+            "noise",
+            "noise",
+        )
+        settings = Settings(broader=True, top=2)
+        original = rank(history, {"src"}, None, settings)
+        allowed = rank(
+            history,
+            {"src"},
+            None,
+            replace(settings, include_suggestions=("strong", "keep")),
+        )
+
+        self.assertEqual([row.path for row in original], ["strong", "outside"])
+        self.assertEqual(
+            [(row.path, row.broader) for row in allowed],
+            [("strong", False), ("keep", True)],
+        )
+        self.assertEqual(allowed[0], original[0])
+
     def test_focus_keeps_all_changed_paths_unavailable_and_history_intact(self) -> None:
         history = history_of("a b candidate", "a b candidate", "a b candidate", "noise")
         settings = Settings()
@@ -227,6 +300,56 @@ class RankingTests(unittest.TestCase):
 
 
 class ExplanationTests(unittest.TestCase):
+    def test_outside_inclusions_is_preflight_after_exclusion(self) -> None:
+        history = history_of("a candidate", "a candidate", "a candidate", "noise")
+        settings = Settings(include_suggestions=("tests/**",))
+        self.assertEqual(
+            explain(
+                history,
+                {"a"},
+                {"candidate"},
+                settings,
+                "candidate",
+                include_triggers=True,
+            ),
+            Explanation("outside_inclusions"),
+        )
+        self.assertEqual(
+            explain(
+                history,
+                {"a"},
+                {"candidate"},
+                replace(settings, exclude_suggestions=("candidate",)),
+                "candidate",
+                include_triggers=True,
+            ),
+            Explanation("excluded", matched_patterns=("candidate",)),
+        )
+        self.assertEqual(
+            explain(history, {"a"}, set(), settings, "candidate"),
+            Explanation("untracked"),
+        )
+        self.assertEqual(
+            explain(history, {"a"}, {"a"}, settings, "a"),
+            Explanation("already_changed"),
+        )
+        self.assertEqual(
+            explain(
+                history, {"a"}, {"candidate"}, settings, "candidate", triggers=set()
+            ),
+            Explanation("no_matching_changes"),
+        )
+        allowed = explain(
+            history,
+            {"a"},
+            {"candidate"},
+            replace(settings, include_suggestions=("candidate",)),
+            "candidate",
+            include_triggers=True,
+        )
+        self.assertEqual(allowed.status, "recommended")
+        self.assertIsNotNone(allowed.trigger_details)
+
     def test_all_trigger_details_report_competing_outcomes_and_preserve_winner(
         self,
     ) -> None:
@@ -815,6 +938,69 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(new_trials[0].frequency, ("tests/alt",))
         self.assertEqual(filtered.hits, original.hits - 1)
         self.assertLess(filtered.frequency_hits, original.frequency_hits)
+
+    def test_inclusions_backfill_both_predictors_without_resampling(self) -> None:
+        history = history_of(
+            "generated/a visible",
+            *("generated/a visible tests/alt",) * 3,
+            "noise",
+            "noise2",
+        )
+        settings = Settings(top=1)
+        original = replay(
+            history, settings, 3, details=True, focus_patterns=("visible",)
+        )
+        filtered = replay(
+            history,
+            replace(settings, include_suggestions=("tests/**",)),
+            3,
+            details=True,
+            focus_patterns=("visible",),
+        )
+        assert original.details is not None and filtered.details is not None
+        self.assertEqual(filtered.trials, original.trials)
+        self.assertEqual(original.details[0].suggestions, ("generated/a",))
+        self.assertEqual(original.details[0].frequency, ("generated/a",))
+        self.assertEqual(filtered.details[0].suggestions, ("tests/alt",))
+        self.assertEqual(filtered.details[0].frequency, ("tests/alt",))
+        self.assertEqual(filtered.excluded_hidden, 0)
+        self.assertEqual(
+            filtered.outside_inclusions_hidden,
+            sum(row.hidden_outside_inclusions for row in filtered.details),
+        )
+        self.assertTrue(filtered.details[0].hidden_outside_inclusions)
+        for before, after in zip(original.details, filtered.details, strict=True):
+            self.assertEqual(
+                replace(
+                    after,
+                    suggestions=before.suggestions,
+                    frequency=before.frequency,
+                    hidden_outside_inclusions=False,
+                ),
+                before,
+            )
+        self.assertEqual(replay([], settings, 1).outside_inclusions_hidden, 0)
+
+    def test_new_hidden_paths_count_outside_inclusions_independently_of_exclusions(
+        self,
+    ) -> None:
+        history = history_of("generated/a visible", "noise")
+        result = replay(
+            history,
+            Settings(
+                include_suggestions=("tests/**",), exclude_suggestions=("generated/**",)
+            ),
+            1,
+            details=True,
+        )
+        self.assertEqual(
+            (result.trials, result.outside_inclusions_hidden, result.excluded_hidden),
+            (1, 1, 1),
+        )
+        assert result.details is not None
+        self.assertTrue(result.details[0].hidden_outside_inclusions)
+        self.assertTrue(result.details[0].hidden_excluded)
+        self.assertFalse(result.details[0].seen_in_history)
 
     def test_a_first_seen_hidden_path_is_still_counted_as_excluded(self) -> None:
         history = history_of("generated/a visible", "noise")

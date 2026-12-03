@@ -69,6 +69,7 @@ def _metrics(replay: Replay, rows: tuple[ReplayTrial, ...], name: str) -> Replay
         replay.frequency_covered,
         replay.excluded_hidden,
         replay.untracked_hidden,
+        replay.outside_inclusions_hidden,
     )
     observed = (
         len(rows),
@@ -78,6 +79,7 @@ def _metrics(replay: Replay, rows: tuple[ReplayTrial, ...], name: str) -> Replay
         metrics.frequency_covered,
         sum(row.hidden_excluded for row in rows),
         sum(row.hidden_tracked is False for row in rows),
+        sum(row.hidden_outside_inclusions for row in rows),
     )
     if reported != observed:
         raise ReplayComparisonError(

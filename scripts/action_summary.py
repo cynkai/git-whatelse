@@ -63,22 +63,24 @@ def main() -> int:
             raise ValueError(message)
         if use_config == "false":
             command.append("--no-config")
-        excluded = os.environ.get("WHATELSE_EXCLUDE_SUGGESTIONS", "")
-        if excluded:
-            patterns = json.loads(excluded)
+        for action, clear in (("exclude", "exclusions"), ("include", "inclusions")):
+            value = os.environ.get(f"WHATELSE_{action.upper()}_SUGGESTIONS", "")
+            if not value:
+                continue
+            patterns = json.loads(value)
             if not isinstance(patterns, list) or not all(
                 isinstance(pattern, str) for pattern in patterns
             ):
                 message = (
-                    "The exclude-suggestions input must be a JSON array of strings."
+                    f"The {action}-suggestions input must be a JSON array of strings."
                 )
                 raise ValueError(message)
             if patterns:
                 command.extend(
-                    f"--exclude-suggestion={pattern}" for pattern in patterns
+                    f"--{action}-suggestion={pattern}" for pattern in patterns
                 )
             else:
-                command.append("--clear-exclusions")
+                command.append(f"--clear-{clear}")
         focus = os.environ.get("WHATELSE_FOCUS", "")
         if focus:
             patterns = json.loads(focus)

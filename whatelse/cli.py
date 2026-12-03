@@ -151,6 +151,9 @@ def print_explanation(
     aliases = snapshot.aliases_for(shown_paths)
     eligible = snapshot.eligible_count(settings.max_files)
     if as_json:
+        report_settings = asdict(settings)
+        if not settings.include_suggestions:
+            del report_settings["include_suggestions"]
         report = {
             "path": path,
             "scope": snapshot.scope,
@@ -158,7 +161,7 @@ def print_explanation(
             "shallow": snapshot.shallow,
             "eligible_commits": eligible,
             "changed": sorted(snapshot.changed),
-            "settings": asdict(settings),
+            "settings": report_settings,
             **asdict(result),
         }
         if not all_triggers:
@@ -181,6 +184,7 @@ def print_explanation(
         "already_changed": "the path is already part of the reviewed change",
         "untracked": "the path is outside the tracked files in this review",
         "excluded": "suggestion rules exclude the path",
+        "outside_inclusions": "the path falls outside the included suggestion patterns",
         "no_cochanges": (
             "the eligible history has no joint edits with the focused paths"
             if focus_patterns
@@ -220,6 +224,11 @@ def print_explanation(
         print(
             "  Matching patterns: "
             + ", ".join(visible(item) for item in result.matched_patterns)
+        )
+    if result.status == "outside_inclusions":
+        print(
+            "  Included suggestion patterns  "
+            + ", ".join(visible(item) for item in settings.include_suggestions)
         )
     if result.trigger_details:
         show_trigger_details(result.trigger_details)
@@ -305,6 +314,21 @@ def make_parser() -> argparse.ArgumentParser:
         action="store_const",
         const=(),
         help="run without the policy's suggestion exclusions",
+    )
+    include = parser.add_mutually_exclusive_group()
+    include.add_argument(
+        "--include-suggestion",
+        dest="include_suggestions",
+        action="append",
+        metavar="PATTERN",
+        help="only suggest matching paths. Repeat to replace the policy's pattern list.",
+    )
+    include.add_argument(
+        "--clear-inclusions",
+        dest="include_suggestions",
+        action="store_const",
+        const=(),
+        help="run without the policy's suggestion allowlist",
     )
     parser.add_argument(
         "--history",
@@ -467,15 +491,21 @@ def validate_flags(parser: argparse.ArgumentParser, args: argparse.Namespace) ->
         not math.isfinite(args.min_lift) or args.min_lift <= 0
     ):
         parser.error("--min-lift must be positive and finite")
-    if args.exclude_suggestions is not None:
-        try:
-            args.exclude_suggestions = validate_patterns(args.exclude_suggestions)
-        except PathPatternError as error:
-            parser.error(f"--exclude-suggestion {error}")
+    for name, option in (
+        ("exclude_suggestions", "--exclude-suggestion"),
+        ("include_suggestions", "--include-suggestion"),
+    ):
+        if (patterns := getattr(args, name)) is not None:
+            try:
+                setattr(args, name, validate_patterns(patterns))
+            except PathPatternError as error:
+                parser.error(f"{option} {error}")
 
 
 def show_config(policy: Policy, source: str | None, *, as_json: bool) -> None:
     settings = {key.replace("_", "-"): value for key, value in asdict(policy).items()}
+    if not policy.include_suggestions:
+        del settings["include-suggestions"]
     if as_json:
         print(json.dumps({"source": source, "settings": settings}, indent=2))
     else:
@@ -568,6 +598,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 args.repository_url,
                 policy_source=source,
                 exclude_suggestions=policy.exclude_suggestions,
+                include_suggestions=policy.include_suggestions,
             )
             stream = getattr(sys.stdout, "buffer", None)
             if stream is None:
@@ -589,6 +620,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             report["policy_source"] = source
         if policy.exclude_suggestions:
             report["exclude_suggestions"] = policy.exclude_suggestions
+        if policy.include_suggestions:
+            report["include_suggestions"] = policy.include_suggestions
         print(json.dumps(report, indent=2))
     else:
         show_review(result)
@@ -597,5 +630,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         if policy.exclude_suggestions:
             print(
                 f"Suggestion exclusion patterns applied: {len(policy.exclude_suggestions)}"
+            )
+        if policy.include_suggestions:
+            print(
+                f"Suggestion inclusion patterns applied  {len(policy.include_suggestions)}"
             )
     return 0

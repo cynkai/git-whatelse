@@ -83,10 +83,11 @@ jobs:
           WHATELSE_TEST_BASE: ${{ steps.fixture.outputs.base }}
         run: |
           set -euo pipefail
-          git whatelse --base="$WHATELSE_TEST_BASE" --focus .whatelse-ci/moved.txt --json | python3 -c '
+          git whatelse --base="$WHATELSE_TEST_BASE" --focus .whatelse-ci/moved.txt --include-suggestion ".whatelse-ci/*.txt" --json | python3 -c '
           import json, sys
           report = json.load(sys.stdin)
           assert report["exclude_suggestions"] == ["**/*.lock"]
+          assert report["include_suggestions"] == [".whatelse-ci/*.txt"]
           assert report["focus_paths"] == [".whatelse-ci/moved.txt"]
           paths = [item["path"] for item in report["suggestions"]]
           assert ".whatelse-ci/test.txt" in paths
@@ -111,3 +112,4 @@ jobs:
         with:
           base: ${{ steps.fixture.outputs.base }}
           focus: '[".whatelse-ci/moved.txt"]'
+          include-suggestions: '[".whatelse-ci/*.txt"]'

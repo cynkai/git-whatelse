@@ -22,6 +22,7 @@ def _report(rows: tuple[ReplayTrial, ...]) -> Replay:
         details=rows,
         excluded_hidden=sum(row.hidden_excluded for row in rows),
         untracked_hidden=sum(row.hidden_tracked is False for row in rows),
+        outside_inclusions_hidden=sum(row.hidden_outside_inclusions for row in rows),
     )
 
 
@@ -133,6 +134,8 @@ class ReplayComparisonTests(unittest.TestCase):
             compare_replays(replace(left, trials=3), right)
         with self.assertRaisesRegex(ReplayComparisonError, "variant replay totals"):
             compare_replays(left, replace(right, frequency_hits=0))
+        with self.assertRaisesRegex(ReplayComparisonError, "variant replay totals"):
+            compare_replays(left, replace(right, outside_inclusions_hidden=1))
 
     def test_zero_trials_with_details_remain_comparable(self) -> None:
         empty = _report(())

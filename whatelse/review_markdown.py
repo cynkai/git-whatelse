@@ -48,6 +48,7 @@ def render_review_markdown(
     *,
     policy_source: str | None = None,
     exclude_suggestions: tuple[str, ...] = (),
+    include_suggestions: tuple[str, ...] = (),
 ) -> str:
     """Render paths, co-change evidence and the scope of an existing review."""
     if url is not None:
@@ -67,6 +68,11 @@ def render_review_markdown(
     ]
     if policy_source is not None:
         lines.extend([f"Settings from {code(policy_source)}.", ""])
+    if include_suggestions:
+        noun = "pattern" if len(include_suggestions) == 1 else "patterns"
+        lines.extend(
+            [f"Including suggestions matching {len(include_suggestions)} {noun}.", ""]
+        )
     if exclude_suggestions:
         noun = "pattern" if len(exclude_suggestions) == 1 else "patterns"
         lines.extend(

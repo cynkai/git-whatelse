@@ -924,6 +924,123 @@ class CliTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertNotIn("policy_source", json.loads(result.stdout))
 
+    def test_review_inclusions_inherit_replace_and_clear(self) -> None:
+        with demo_repository() as root:
+            (root / ".whatelse.json").write_text(
+                '{"include-suggestions":["docs/**"]}', encoding="utf-8"
+            )
+            flags = ("--include-suggestion", "tests/**")
+            inherited = cli(root, "--json")
+            overridden = cli(root, *flags, "--json")
+            cleared = cli(root, "--clear-inclusions", "--json")
+            config = cli(root, "config", "--json")
+            markdown = cli(root, *flags, "--markdown")
+            outside = cli(
+                root, "explain", "tests/test_parser.py", "--all-triggers", "--json"
+            )
+            excluded = cli(
+                root,
+                "explain",
+                "tests/test_parser.py",
+                "--exclude-suggestion",
+                "tests/**",
+                "--json",
+            )
+        for result in (
+            inherited,
+            overridden,
+            cleared,
+            config,
+            markdown,
+            outside,
+            excluded,
+        ):
+            self.assertEqual(result.returncode, 0, result.stderr)
+        initial = json.loads(inherited.stdout)
+        self.assertEqual(initial["include_suggestions"], ["docs/**"])
+        self.assertEqual(initial["suggestions"], [])
+        self.assertEqual(
+            json.loads(config.stdout)["settings"]["include-suggestions"], ["docs/**"]
+        )
+        focused = json.loads(overridden.stdout)
+        unscoped = json.loads(cleared.stdout)
+        self.assertNotIn("include_suggestions", unscoped)
+        self.assertEqual(focused["include_suggestions"], ["tests/**"])
+        self.assertEqual(focused["suggestions"], unscoped["suggestions"])
+        self.assertEqual(focused["suggestions"][0]["path"], "tests/test_parser.py")
+        self.assertIn("Including suggestions matching 1 pattern.", markdown.stdout)
+        blocked = json.loads(outside.stdout)
+        self.assertEqual(blocked["status"], "outside_inclusions")
+        self.assertEqual(blocked["settings"]["include_suggestions"], ["docs/**"])
+        self.assertEqual(blocked["trigger_details"], [])
+        self.assertEqual(json.loads(excluded.stdout)["status"], "excluded")
+
+    def test_replay_inclusions_preserve_sample_and_show_effective_comparisons(
+        self,
+    ) -> None:
+        with demo_repository() as root:
+            (root / "add.json").write_text(
+                '{"include-suggestions":["tests/**"]}', encoding="utf-8"
+            )
+            (root / "clear.json").write_text(
+                '{"include-suggestions":[]}', encoding="utf-8"
+            )
+            (root / "keep.json").write_text('{"top":1}', encoding="utf-8")
+            args = ("replay", "--no-config", "--broader", "--json", "--details")
+            use_tests = ("--include-suggestion", "tests/**")
+            baseline = cli(root, *args)
+            allowed = cli(root, *args, *use_tests)
+            builtin = cli(root, *args, *use_tests, "--compare", "broader")
+            paired = cli(root, *args, "--compare-policy", "add.json")
+            matrix = cli(
+                root,
+                *args,
+                *use_tests,
+                "--compare-policy",
+                "clear.json",
+                "--compare-policy",
+                "keep.json",
+            )
+        for result in (baseline, allowed, builtin, paired, matrix):
+            self.assertEqual(result.returncode, 0, result.stderr)
+        before, scoped, feature, comparison, batch = [
+            json.loads(result.stdout)
+            for result in (baseline, allowed, builtin, paired, matrix)
+        ]
+        self.assertEqual(before["trials"], scoped["trials"])
+        self.assertNotIn("outside_inclusions_hidden", before)
+        self.assertEqual(
+            scoped["outside_inclusions_hidden"],
+            sum(not row["hidden"].startswith("tests/") for row in before["details"]),
+        )
+        self.assertEqual(feature["include_suggestions"], ["tests/**"])
+        self.assertEqual(comparison["baseline_settings"]["include_suggestions"], [])
+        self.assertEqual(
+            comparison["variant_settings"]["include_suggestions"], ["tests/**"]
+        )
+        for old, new, pair in zip(
+            before["details"], scoped["details"], comparison["details"], strict=True
+        ):
+            self.assertEqual(old["oid"], new["oid"])
+            self.assertEqual(old["hidden"], new["hidden"])
+            self.assertNotIn("hidden_outside_inclusions", old)
+            self.assertEqual(
+                new["hidden_outside_inclusions"], not new["hidden"].startswith("tests/")
+            )
+            for mode in ("suggestions", "frequency"):
+                self.assertTrue(all(path.startswith("tests/") for path in new[mode]))
+                self.assertEqual(pair[f"variant_{mode}"], new[mode])
+        self.assertEqual(
+            batch["baseline_settings"]["include_suggestions"], ["tests/**"]
+        )
+        self.assertEqual(
+            [
+                entry["variant_settings"]["include_suggestions"]
+                for entry in batch["candidates"]
+            ],
+            [[], ["tests/**"]],
+        )
+
     def test_review_follows_committed_moves_of_trigger_and_companion(self) -> None:
         with demo_repository() as root:
             git(root, "restore", "--staged", "--worktree", "src/parser.py")
@@ -1111,6 +1228,11 @@ class CliTests(unittest.TestCase):
                 ),
                 (("replay", "--skip-trials", "-1"), "--skip-trials requires"),
                 (("--exclude-suggestion", "../*"), "--exclude-suggestion"),
+                (("--include-suggestion", "../*"), "--include-suggestion"),
+                (
+                    ("--include-suggestion", "tests/**", "--clear-inclusions"),
+                    "not allowed with argument",
+                ),
                 (("demo", "--follow-renames"), "--follow-renames applies"),
                 (("--top", "0"), "must be positive"),
                 (("--min-lift", "inf"), "finite"),

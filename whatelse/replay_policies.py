@@ -56,6 +56,10 @@ def print_comparisons(result: PolicyComparisons, options: ReplayOptions) -> None
     policy = result.policies[0]
     comparison = result.comparisons[0]
     if options.as_json:
+        settings = [asdict(item.settings()) for item in result.policies]
+        if not any(item.include_suggestions for item in result.policies):
+            for item in settings:
+                del item["include_suggestions"]
         context = {
             "history_tip": result.history_tip,
             "shallow": result.shallow,
@@ -66,9 +70,9 @@ def print_comparisons(result: PolicyComparisons, options: ReplayOptions) -> None
         }
         if len(options.compare_policies) > 1:
             candidates = []
-            for path, candidate_policy, profile, compared in zip(
+            for path, candidate_settings, profile, compared in zip(
                 options.compare_policies,
-                result.policies[1:],
+                settings[1:],
                 result.profiles[1:],
                 result.comparisons,
                 strict=True,
@@ -81,7 +85,7 @@ def print_comparisons(result: PolicyComparisons, options: ReplayOptions) -> None
                 candidate = {
                     "comparison_policy": str(path),
                     "variant_profile": asdict(profile),
-                    "variant_settings": asdict(candidate_policy.settings()),
+                    "variant_settings": candidate_settings,
                     "variant": asdict(compared.variant),
                     "gained": compared.gained,
                     "lost": compared.lost,
@@ -93,7 +97,7 @@ def print_comparisons(result: PolicyComparisons, options: ReplayOptions) -> None
             report = dict(
                 compare="policies",
                 baseline_profile=asdict(result.profiles[0]),
-                baseline_settings=asdict(policy.settings()),
+                baseline_settings=settings[0],
                 baseline=asdict(comparison.baseline),
                 trials=comparison.trials,
                 **context,
@@ -119,13 +123,15 @@ def print_comparisons(result: PolicyComparisons, options: ReplayOptions) -> None
                     compare="policy",
                     comparison_policy=str(options.compare_policies[0]),
                     history_limit=policy.history,
-                    baseline_settings=asdict(policy.settings()),
-                    variant_settings=asdict(result.policies[1].settings()),
+                    baseline_settings=settings[0],
+                    variant_settings=settings[1],
                 )
             else:
                 report["top"] = policy.top
                 if policy.exclude_suggestions:
                     report["exclude_suggestions"] = policy.exclude_suggestions
+                if policy.include_suggestions:
+                    report["include_suggestions"] = policy.include_suggestions
         if options.focus_patterns:
             report["focus_patterns"] = list(options.focus_patterns)
         print(json.dumps(report, indent=2))
