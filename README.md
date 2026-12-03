@@ -11,7 +11,7 @@
 Download the single-file CLI and run the built-in example. You need Python 3.10+ and Git 2.31+. The demo creates its own temporary repository and cleans it up when it finishes.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.6.0/git-whatelse.pyz
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.7.0/git-whatelse.pyz
 python3 git-whatelse.pyz demo
 ```
 
@@ -30,7 +30,7 @@ On your own repository, the evidence IDs open with `git show <id>`. The CLI read
 Install the Git subcommand with [uv](https://docs.astral.sh/uv/) or `pipx`. Git finds the installed `git-whatelse` executable on your PATH.
 
 ```sh
-uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.6.0'
+uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.7.0'
 ```
 
 | From a working tree | What you get |
@@ -42,6 +42,7 @@ uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.6.0'
 | `git whatelse --exclude-suggestion 'yarn.lock'` | Fill recommendation slots with other candidates |
 | `git whatelse --base origin/main` | Review of committed changes since the merge base, using history up to that base |
 | `git whatelse --json` | Paths, counts, scores and full evidence IDs |
+| `git whatelse explain PATH` | See why one path was suggested or omitted |
 | `git whatelse replay --broader --details --json` | Compare each hidden file with both co-change and frequency predictions |
 | `git whatelse replay --revision REF --lookback 150` | Reproduce a run with a fixed history window per trial |
 | `git whatelse config` | Show the effective settings and where they came from |
@@ -125,6 +126,29 @@ git whatelse --worktree --history 420
 git whatelse --worktree --history 420 --follow-renames
 ```
 
+## Explain a path
+
+Run `git whatelse explain PATH` after staging a change. Add `--worktree` or `--base REF` to inspect the same scope as a regular review. Use Git paths relative to the repository root, even from a subdirectory. A leading `./` is optional, wildcard characters are literal, and `--` lets you pass a path beginning with a dash.
+
+The result distinguishes a recommended file from one that falls below the thresholds, qualifies beyond the result limit, matches an exclusion, or is already part of the change. It also reports untracked paths, an empty change and zero joint changes in the eligible history. When there is scored evidence, the CLI gives the observed counts and commit IDs. For a threshold miss involving several changed paths, it shows the pair that missed the fewest primary thresholds, with the usual score ordering as a tie-break.
+
+```sh
+git whatelse explain tests/test_parser.py
+git whatelse explain --base origin/main tests/test_parser.py --json
+```
+
+At a pinned Pallets Click revision, an edit to `src/click/testing.py` leaves `tests/test_testing.py` outside the recommendations. Explanation shows 16 joint changes out of 29, or 55.2% confidence, below the default 60% minimum. With `--min-confidence 0.55`, the same candidate is recommended. A different case occurs with `knip.config.js` in the [Prettier example](#exclude-paths-from-suggestions). With the default settings it qualifies and falls outside the top three. Setting `--top 4` includes it. [Pinned Click revision](https://github.com/pallets/click/commit/08b803cf32ceb2ae6a772c62d5da42757a897d44)
+
+Reproduce the Click case in a disposable checkout.
+
+```sh
+git clone https://github.com/pallets/click.git click-explain-demo
+cd click-explain-demo
+git switch --detach 08b803cf32ceb2ae6a772c62d5da42757a897d44
+printf '\n# git-whatelse explanation trial\n' >> src/click/testing.py
+git whatelse explain tests/test_testing.py --worktree --no-config
+```
+
 ## Does it work in your repository?
 
 `replay` hides one file in each of the latest eligible multi-file commits and predicts it using only earlier first-parent history. A commit ID selects the hidden file deterministically. A trial with a new path or zero suggestions still counts. The frequency baseline picks the most frequently changed earlier files outside the visible set. Both methods use the same trials and suggestion limit. Replay's candidate pool includes previously observed paths, including paths later deleted.
@@ -174,7 +198,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: cynkai/git-whatelse@v0.6.0
+      - uses: cynkai/git-whatelse@v0.7.0
 ```
 
 Set `broader: 'true'` under the action's `with` block to include broader suggestions or `follow-renames: 'true'` to trace file moves. Use the target branch's [shared policy](#share-settings-with-your-team) for the whole team, or pass `history`, `top`, `min-support`, `min-confidence`, `min-lift` and `max-files` for a workflow override. For a manual workflow, set `base` to a locally available ref or commit.

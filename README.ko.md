@@ -9,7 +9,7 @@
 Python 3.10 이상과 Git 2.31 이상이 필요합니다. 데모는 임시 저장소를 만들고 실행 후 정리합니다.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.6.0/git-whatelse.pyz
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.7.0/git-whatelse.pyz
 python3 git-whatelse.pyz demo
 ```
 
@@ -18,7 +18,7 @@ python3 git-whatelse.pyz demo
 ## 내 저장소에서 사용하기
 
 ```sh
-uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.6.0'
+uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.7.0'
 git whatelse                        # 스테이징한 변경 검토
 git whatelse --worktree             # 스테이징 전 변경과 새 파일까지 검토
 git whatelse --worktree --broader   # 빈 추천 자리에 근거가 있는 후보 추가
@@ -61,3 +61,7 @@ PR에서는 작업 요약에서 근거 커밋을 바로 열 수 있고, Action �
 ## 동일한 조건으로 추천 평가하기
 
 `replay --revision REF --history 1200 --lookback 150 --trials 60`은 체크아웃을 바꾸지 않고 지정한 리비전에서 평가합니다. 회차마다 바로 앞 첫 부모 커밋 150개를 사용합니다. `--skip-trials 60`을 더하면 최신 60회 다음 구간을 평가할 수 있습니다. `--details --json`으로 회차별 학습 구간과 점수에 쓰인 커밋 수를 확인할 수 있습니다. [재현 명령과 공개 데이터](docs/benchmark.md)
+
+## 특정 파일의 추천 이유 확인하기
+
+`git whatelse explain tests/test_parser.py --worktree`로 파일 하나를 확인할 수 있습니다. 기준 미달, 추천 개수 제한, 제외 패턴, 이미 수정 중인 파일 등을 구분하고, 이력이 있으면 공동 변경 횟수와 근거 커밋을 보여줍니다. 경로는 저장소 루트 기준이며 `--base REF`와 `--json`도 사용할 수 있습니다. [Click과 Prettier 재현 예시](README.md#explain-a-path)

@@ -73,6 +73,16 @@ class CliTests(unittest.TestCase):
             git(root, "rm", "--quiet", "tests/test_parser.py")
 
             result = cli(root, "--base", "main", "--min-confidence", ".79", "--json")
+            explained = cli(
+                root,
+                "explain",
+                "tests/test_parser.py",
+                "--base",
+                "main",
+                "--min-confidence",
+                ".79",
+                "--json",
+            )
 
         self.assertEqual(result.returncode, 0, result.stderr)
         report = json.loads(result.stdout)
@@ -82,6 +92,94 @@ class CliTests(unittest.TestCase):
             [s["path"] for s in report["suggestions"]], ["tests/test_parser.py"]
         )
         self.assertEqual(report["suggestions"][0]["trigger_commits"], 5)
+        self.assertEqual(explained.returncode, 0, explained.stderr)
+        explanation = json.loads(explained.stdout)
+        self.assertEqual(explanation["status"], "recommended")
+        self.assertEqual(explanation["history_tip"], base)
+        self.assertEqual(explanation["suggestion"], report["suggestions"][0])
+
+    def test_explain_reports_thresholds_and_matches_review(self) -> None:
+        with demo_repository() as root:
+            review = cli(root, "--json")
+            included = cli(root, "explain", "tests/test_parser.py", "--json")
+            rejected = cli(
+                root / "src",
+                "explain",
+                "--min-confidence",
+                "0.9",
+                "--json",
+                "./tests/test_parser.py",
+                extra_env={"GIT_CEILING_DIRECTORIES": str(root.parent.resolve())},
+            )
+        for result in (review, included, rejected):
+            self.assertEqual(result.returncode, 0, result.stderr)
+        available = json.loads(included.stdout)
+        unavailable = json.loads(rejected.stdout)
+        self.assertEqual(available["rank"], 1)
+        self.assertEqual(available["status"], "recommended")
+        self.assertEqual(
+            available["suggestion"], json.loads(review.stdout)["suggestions"][0]
+        )
+        self.assertEqual(unavailable["status"], "below_threshold")
+        self.assertEqual(unavailable["path"], "tests/test_parser.py")
+        self.assertEqual(unavailable["failed_thresholds"], ["min-confidence"])
+        self.assertEqual(
+            unavailable["suggestion"]["evidence"], available["suggestion"]["evidence"]
+        )
+        self.assertEqual(unavailable["settings"]["min_confidence"], 0.9)
+
+    def test_explain_excluded_current_name_retains_rename_provenance(self) -> None:
+        with demo_repository() as root:
+            git(root, "restore", "--staged", "--worktree", "src/parser.py")
+            git(root, "mv", "tests/test_parser.py", "tests/test_flags.py")
+            git(root, "commit", "-qm", "Move tests")
+            with (root / "src/parser.py").open("a", encoding="utf-8") as source:
+                source.write("\n# Edit only in the worktree\n")
+            (root / ".whatelse.json").write_text(
+                '{"exclude-suggestions": ["tests/**"], "follow-renames": true}',
+                encoding="utf-8",
+            )
+            result = cli(root, "explain", "--worktree", "tests/test_flags.py", "--json")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["status"], "excluded")
+        self.assertEqual(report["policy_source"], ".whatelse.json")
+        self.assertEqual(report["matched_patterns"], ["tests/**"])
+        self.assertEqual(
+            report["previous_paths"], {"tests/test_flags.py": ["tests/test_parser.py"]}
+        )
+
+    def test_explain_literal_path_and_inactive_scope(self) -> None:
+        with demo_repository() as root:
+            strange_path = "-note[1]"
+            (root / strange_path).write_text("literal", encoding="utf-8")
+            untracked = cli(root, "explain", "--json", "--", strange_path)
+            changed = cli(root, "explain", "src/parser.py", "--json")
+            git(root, "restore", "--staged", "src/parser.py")
+            empty = cli(root, "explain", "tests/test_parser.py", "--json")
+
+        for result in (untracked, changed, empty):
+            self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(untracked.stdout)["path"], strange_path)
+        self.assertEqual(json.loads(untracked.stdout)["status"], "untracked")
+        self.assertEqual(json.loads(changed.stdout)["status"], "already_changed")
+        self.assertEqual(json.loads(empty.stdout)["status"], "no_changes")
+
+    def test_explain_text_works_with_legacy_korean_stdout_encoding(self) -> None:
+        with demo_repository() as root:
+            env = demo_environment()
+            env["PYTHONIOENCODING"] = "cp949"
+            result = subprocess.run(
+                [sys.executable, str(LAUNCHER), "explain", "tests/test_parser.py"],
+                cwd=root,
+                env=env,
+                capture_output=True,
+                check=False,
+            )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(b"recommended at position 1", result.stdout)
 
     def test_replay_counts_silence_in_the_denominator(self) -> None:
         with demo_repository() as root:
@@ -428,6 +526,8 @@ class CliTests(unittest.TestCase):
                 (("replay", "--base", "main"), "--base applies"),
                 (("--trials", "1"), "--trials requires"),
                 (("replay", "--details"), "--details requires"),
+                (("explain",), "explain requires"),
+                (("explain", "../file"), "literal repository-relative"),
                 (("review", "--revision", "HEAD"), "--revision applies"),
                 (("replay", "--lookback", "0"), "--lookback requires"),
                 (("replay", "--skip-trials", "-1"), "--skip-trials requires"),

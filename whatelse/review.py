@@ -1,0 +1,108 @@
+"""Collect the same repository snapshot for review and explanation."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from .analysis import Commit, Settings, Suggestion, rank
+from .lineage import project_history
+from .repository import Repository
+
+
+@dataclass(frozen=True, slots=True)
+class Review:
+    scope: str
+    history_tip: str | None
+    eligible_commits: int
+    shallow: bool
+    changed: list[str]
+    suggestions: list[Suggestion]
+    previous_paths: dict[str, list[str]] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ReviewSnapshot:
+    scope: str
+    history_tip: str | None
+    shallow: bool
+    changed: set[str]
+    candidates: set[str]
+    history: list[Commit]
+    previous_paths: dict[str, list[str]] | None
+
+    def eligible_count(self, max_files: int) -> int:
+        return sum(0 < commit.edit_count <= max_files for commit in self.history)
+
+    def aliases_for(self, paths: set[str]) -> dict[str, list[str]] | None:
+        if self.previous_paths is None:
+            return None
+        return {
+            path: self.previous_paths[path]
+            for path in sorted(paths & self.previous_paths.keys())
+        }
+
+
+def collect_review(
+    repo: Repository,
+    limit: int,
+    base: str | None,
+    *,
+    worktree: bool = False,
+    follow_renames: bool = False,
+) -> ReviewSnapshot:
+    if base is None:
+        tip = repo.head()
+        changed = repo.worktree() if worktree else repo.staged()
+        candidates = repo.tracked()
+        scope = "worktree" if worktree else "staged"
+    else:
+        tip = repo.merge_base(base)
+        changed = repo.branch_changes(tip)
+        candidates = repo.head_paths()
+        scope = "branch"
+
+    previous_paths: dict[str, list[str]] | None = {} if follow_renames else None
+    if follow_renames and tip:
+        delta = repo.staged_changes() if base is None else repo.branch_path_changes(tip)
+        bridge = repo.branch_rename_deltas(tip, limit) if base is not None else None
+        projected = project_history(
+            repo.rename_history(tip, limit),
+            candidates,
+            delta,
+            branch_deltas=bridge,
+        )
+        history = projected.commits
+        previous_paths = projected.previous_paths
+    else:
+        history = repo.history(tip, limit) if tip else []
+
+    return ReviewSnapshot(
+        scope, tip, repo.shallow(), changed, candidates, history, previous_paths
+    )
+
+
+def inspect_diff(
+    repo: Repository,
+    settings: Settings,
+    limit: int,
+    base: str | None,
+    *,
+    worktree: bool = False,
+    follow_renames: bool = False,
+) -> Review:
+    snapshot = collect_review(
+        repo, limit, base, worktree=worktree, follow_renames=follow_renames
+    )
+    suggestions = rank(
+        snapshot.history, snapshot.changed, snapshot.candidates, settings
+    )
+    displayed = snapshot.changed | {item.path for item in suggestions}
+    return Review(
+        snapshot.scope,
+        snapshot.history_tip,
+        snapshot.eligible_count(settings.max_files),
+        snapshot.shallow,
+        sorted(snapshot.changed),
+        suggestions,
+        snapshot.aliases_for(displayed),
+    )
