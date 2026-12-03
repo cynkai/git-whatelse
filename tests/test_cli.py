@@ -320,6 +320,55 @@ class CliTests(unittest.TestCase):
         self.assertNotIn("untracked_hidden", first)
         self.assertNotIn("hidden_tracked", first["details"][0])
 
+    def test_rename_replay_is_explicit_and_keeps_later_moves_out(self) -> None:
+        with demo_repository() as root:
+            git(root, "restore", "--staged", "--worktree", "src/parser.py")
+            git(root, "mv", "tests/test_parser.py", "tests/test_flags.py")
+            git(root, "commit", "-qm", "Move tests without editing them")
+            (root / ".whatelse.json").write_text(
+                '{"follow-renames": true}', encoding="utf-8"
+            )
+            git(root, "add", ".whatelse.json")
+            git(root, "commit", "-qm", "Enable rename following in reviews")
+            for path in ("src/parser.py", "tests/test_flags.py"):
+                with (root / path).open("a", encoding="utf-8") as file:
+                    file.write("\n# Change parser and test\n")
+            git(root, "commit", "-qam", "Edit both files after move")
+            pinned = git(root, "rev-parse", "HEAD")
+            git(root, "mv", "tests/test_flags.py", "tests/test_after_trial.py")
+            git(root, "commit", "-qm", "Rename again after the trial")
+
+            args = (
+                "replay",
+                "--lookback",
+                "10",
+                "--trials",
+                "1",
+                "--details",
+                "--json",
+            )
+            plain = cli(root, *args, "--tracked-only", "--revision", pinned)
+            followed = cli(root, *args, "--follow-renames", "--revision", pinned)
+            after = cli(root, *args, "--follow-renames", "--skip-trials", "1")
+
+        for result in (plain, followed, after):
+            self.assertEqual(result.returncode, 0, result.stderr)
+        original = json.loads(plain.stdout)
+        report = json.loads(followed.stdout)
+        latest = json.loads(after.stdout)
+        self.assertEqual(original["hits"], 0)
+        self.assertNotIn("follow_renames", original)
+        self.assertTrue(report["follow_renames"])
+        self.assertTrue(report["tracked_only"])
+        self.assertEqual(report["hits"], 1)
+        self.assertEqual(report["history_tip"], pinned)
+        self.assertEqual(latest["details"], report["details"])
+        trial = report["details"][0]
+        self.assertEqual(trial["hidden"], original["details"][0]["hidden"])
+        self.assertIn(trial["hidden"], trial["suggestions"])
+        self.assertEqual(trial["training_commits"], 10)
+        self.assertEqual(trial["eligible_training_commits"], 9)
+
     def test_policy_exclusions_can_be_replaced_or_cleared(self) -> None:
         with demo_repository() as root:
             (root / ".whatelse.json").write_text(
@@ -602,7 +651,7 @@ class CliTests(unittest.TestCase):
                 (("review", "--tracked-only"), "--tracked-only applies"),
                 (("replay", "--skip-trials", "-1"), "--skip-trials requires"),
                 (("--exclude-suggestion", "../*"), "--exclude-suggestion"),
-                (("replay", "--follow-renames"), "--follow-renames applies"),
+                (("demo", "--follow-renames"), "--follow-renames applies"),
                 (("--top", "0"), "must be positive"),
                 (("--min-lift", "inf"), "finite"),
                 (("--min-confidence", "nan"), "between 0 and 1"),

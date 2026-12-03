@@ -11,7 +11,7 @@
 Download the single-file CLI and run the built-in example. You need Python 3.10+ and Git 2.31+. The demo creates its own temporary repository and cleans it up when it finishes.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.8.0/git-whatelse.pyz
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.9.0/git-whatelse.pyz
 python3 git-whatelse.pyz demo
 ```
 
@@ -30,7 +30,7 @@ On your own repository, the evidence IDs open with `git show <id>`. The CLI read
 Install the Git subcommand with [uv](https://docs.astral.sh/uv/) or `pipx`. Git finds the installed `git-whatelse` executable on your PATH.
 
 ```sh
-uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.8.0'
+uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.9.0'
 ```
 
 | From a working tree | What you get |
@@ -46,6 +46,7 @@ uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.8.0'
 | `git whatelse replay --broader --details --json` | Compare each hidden file with both co-change and frequency predictions |
 | `git whatelse replay --revision REF --lookback 150` | Reproduce a run with a fixed history window per trial |
 | `git whatelse replay --tracked-only` | Limit candidates to paths tracked before each held-out change |
+| `git whatelse replay --follow-renames` | Evaluate using exact moves recorded before each trial |
 | `git whatelse config` | Show the effective settings and where they came from |
 | `git whatelse --help` | Thresholds and history-window options |
 
@@ -71,7 +72,7 @@ Commit a `.whatelse.json` file at the repository root. Set the options your team
 
 Explicit command-line flags and Action inputs override the file. Omitted keys use the built-in values. Use `--no-broader` or `--no-follow-renames` to turn a feature off for one run. Use `--no-config` to start from the built-in settings. The equivalent Action input is `use-config: 'false'`.
 
-Local review and replay read the working-tree file so you can try new settings before committing. Replay uses the ranking thresholds and `broader`, with path-based trials. The demo uses its own defaults. Branch review and the GitHub Action read the file committed at the target ref supplied as `--base`. Co-change evidence still comes from the merge base and earlier commits. The PR can propose changes to the settings for future reviews.
+Local review and replay read the working-tree file so you can try new settings before committing. Replay uses the ranking thresholds and `broader`. Pass `--follow-renames` explicitly to enable rename-aware replay. The demo uses its own defaults. Branch review and the GitHub Action read the file committed at the target ref supplied as `--base`. Co-change evidence still comes from the merge base and earlier commits. The PR can propose changes to the settings for future reviews.
 
 Use `git whatelse config --json` to inspect the effective settings, or add `--base origin/main` to see what a branch review would use. The file must be a UTF-8 JSON object up to 64 KiB. Unknown keys, duplicate keys and invalid values produce an error naming the source.
 
@@ -112,7 +113,7 @@ For an early review before staging, `--worktree` combines the index and working 
 
 Use `--follow-renames` with staged, working-tree or branch review. It follows the exact-content moves recognized by Git, uses current names in suggestions, and lists earlier paths near the evidence. A historical move contributes a path transition. Its accompanying edits can contribute evidence. When a path is added again, it starts a new lifetime.
 
-Branch review traces exact moves through first-parent commits back to the merge base within the `--history` limit. For a base outside that chain or beyond the limit, it uses the exact moves in the base-to-HEAD diff. Branch commits establish path lineage, while evidence still comes from the base and its ancestors. Worktree review uses committed and staged moves. Stage an untracked destination to connect a pending move. Copies and moves with simultaneous content edits can start a fresh history. Exact matching can be ambiguous when multiple paths have identical content. Replay continues to measure the existing path-based rules. [Git rename detection](https://git-scm.com/docs/git-diff#Documentation/git-diff.txt---find-renamesltngt)
+Branch review traces exact moves through first-parent commits back to the merge base within the `--history` limit. For a base outside that chain or beyond the limit, it uses the exact moves in the base-to-HEAD diff. Branch commits establish path lineage, while evidence still comes from the base and its ancestors. Worktree review uses committed and staged moves. Stage an untracked destination to connect a pending move. Copies and moves with simultaneous content edits can start a fresh history. Exact matching can be ambiguous when multiple paths have identical content. Replay can evaluate this policy by adding `--follow-renames`. [Git rename detection](https://git-scm.com/docs/git-diff#Documentation/git-diff.txt---find-renamesltngt)
 
 At PyPA Packaging’s pinned source-layout migration, manually editing `src/packaging/version.py` produced zero suggestions in ordinary review. With `--follow-renames`, the tool found `tests/test_version.py` in 15 of 25 earlier edits. An edit to `src/packaging/tags.py` similarly recovered `tests/test_tags.py` with 29 of 40. These are simulated edits at a real migration. [Migration commit](https://github.com/pypa/packaging/commit/df5f9dcbbfe797bbf23691c370348b18531ad7bd)
 
@@ -173,6 +174,8 @@ With a fixed window, detailed JSON reports `training_commits` and `eligible_trai
 
 Add `--tracked-only` to use a candidate pool closer to a live review. Both co-change and frequency ranking can then suggest only paths tracked in the held-out commit's first parent. Replay still uses the same hidden path, historical counts and sample of commits. If the hidden path was absent from the parent, the trial remains a miss and is counted in `untracked_hidden`. With `--details --json`, each trial also reports `hidden_tracked`.
 
+Add `--follow-renames` to evaluate exact moves. This implies `--tracked-only` and uses the same held-out commits and hidden paths. Each training window is projected onto the paths in that trial's first parent, using only moves in its earlier training records. A move-only record supplies path history, while its other edits can contribute to scoring. Detailed JSON reports the number of eligible projected commits. [Replay a PyPA Packaging move](docs/benchmark.md#evaluate-exact-renames)
+
 On a separate benchmark with 420 trials across seven public repositories, `--broader` recovered 186 hidden files in the top three, up from 119 with the default. It displayed 754 candidates across those trials, up from 274. [Results, pinned revisions and reproduction](docs/benchmark.md)
 
 Reproduce the first table in a fresh checkout with the CLI installed.
@@ -201,7 +204,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: cynkai/git-whatelse@v0.8.0
+      - uses: cynkai/git-whatelse@v0.9.0
 ```
 
 Set `broader: 'true'` under the action's `with` block to include broader suggestions or `follow-renames: 'true'` to trace file moves. Use the target branch's [shared policy](#share-settings-with-your-team) for the whole team, or pass `history`, `top`, `min-support`, `min-confidence`, `min-lift` and `max-files` for a workflow override. For a manual workflow, set `base` to a locally available ref or commit.

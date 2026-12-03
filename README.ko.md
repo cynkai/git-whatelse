@@ -9,7 +9,7 @@
 Python 3.10 이상과 Git 2.31 이상이 필요합니다. 데모는 임시 저장소를 만들고 실행 후 정리합니다.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.8.0/git-whatelse.pyz
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.9.0/git-whatelse.pyz
 python3 git-whatelse.pyz demo
 ```
 
@@ -18,7 +18,7 @@ python3 git-whatelse.pyz demo
 ## 내 저장소에서 사용하기
 
 ```sh
-uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.8.0'
+uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.9.0'
 git whatelse                        # 스테이징한 변경 검토
 git whatelse --worktree             # 스테이징 전 변경과 새 파일까지 검토
 git whatelse --worktree --broader   # 빈 추천 자리에 근거가 있는 후보 추가
@@ -69,3 +69,7 @@ PR에서는 작업 요약에서 근거 커밋을 바로 열 수 있고, Action �
 ## 평가 당시 추적 중이던 파일만 추천하기
 
 `git whatelse replay --tracked-only --details --json`은 각 평가 커밋의 첫 부모에 존재한 경로만 두 추천 방식의 후보로 삼습니다. 평가 대상과 가리는 파일은 동일합니다. 첫 부모에 없던 파일을 가린 회차는 미적중으로 집계하고 `untracked_hidden`에 따로 표시합니다. [Click 재현과 전체 비교](docs/benchmark.md#evaluate-with-tracked-candidates)
+
+## 과거 이름 변경을 반영해 평가하기
+
+`git whatelse replay --follow-renames --lookback 150 --details --json`은 각 평가의 학습 구간에서 내용이 동일한 파일 이동을 따라갑니다. 후보는 해당 커밋의 첫 부모에서 추적하던 경로이며, 평가 대상과 가리는 파일은 기존과 같습니다. 이름 변경 반영은 명령에서 직접 켤 수 있습니다. [Packaging 사례와 공개 벤치마크](docs/benchmark.md#evaluate-exact-renames)

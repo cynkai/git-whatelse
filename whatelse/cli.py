@@ -15,6 +15,7 @@ from .demo import demo_environment, demo_repository
 from .path_patterns import PathPatternError, validate_patterns
 from .policy import Policy, PolicyError
 from .policy import parse as parse_policy
+from .rename_replay import replay_with_renames
 from .repository import POLICY_PATH, GitError, Repository
 from .review import Review, ReviewSnapshot, collect_review, inspect_diff
 
@@ -33,6 +34,7 @@ class ReplayOptions:
     lookback: int | None
     skip_trials: int
     tracked_only: bool
+    follow_renames: bool
     details: bool
     as_json: bool
 
@@ -227,7 +229,7 @@ def make_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--follow-renames",
         action=argparse.BooleanOptionalAction,
-        help="use earlier paths across exact Git renames when reviewing a change",
+        help="use earlier paths across exact Git renames in review or replay",
     )
     parser.add_argument(
         "--json", action="store_true", help="emit a machine-readable report"
@@ -341,12 +343,8 @@ def validate_flags(parser: argparse.ArgumentParser, args: argparse.Namespace) ->
         parser.error("--base applies to review mode, explain and config")
     if args.worktree and args.mode not in ("review", "explain"):
         parser.error("--worktree applies to review mode and explain")
-    if args.follow_renames is not None and args.mode not in (
-        "review",
-        "config",
-        "explain",
-    ):
-        parser.error("--follow-renames applies to review mode, explain and config")
+    if args.follow_renames is not None and args.mode == "demo":
+        parser.error("--follow-renames applies to review, explain, replay and config")
     if args.trials is not None and (args.mode != "replay" or args.trials < 1):
         parser.error("--trials requires replay mode and a positive integer")
     if args.revision is not None and args.mode != "replay":
@@ -429,7 +427,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                         trials=args.trials or 30,
                         lookback=args.lookback,
                         skip_trials=args.skip_trials or 0,
-                        tracked_only=args.tracked_only,
+                        tracked_only=args.tracked_only or args.follow_renames is True,
+                        follow_renames=args.follow_renames is True,
                         details=args.details,
                         as_json=args.json,
                     ),
@@ -489,36 +488,56 @@ def print_replay(
         if options.revision is None
         else repo.resolve_revision(options.revision)
     )
-    tracked_at_tip: set[str] | None = None
-    if options.tracked_only:
-        history = repo.lifecycle_history(tip, policy.history) if tip else []
-        tracked_at_tip = repo.tree_paths(tip) if tip else set()
+    tracked = repo.tree_paths(tip) if tip and options.tracked_only else set()
+    settings = policy.settings()
+    if options.follow_renames:
+        rename_history = repo.rename_history(tip, policy.history) if tip else []
+        score = replay_with_renames(
+            rename_history,
+            settings,
+            options.trials,
+            tracked_at_tip=tracked,
+            details=options.details,
+            lookback=options.lookback,
+            skip_trials=options.skip_trials,
+        )
+        history_commits = len(rename_history)
     else:
-        history = repo.history(tip, policy.history) if tip else []
-    score = replay(
-        history,
-        policy.settings(),
-        options.trials,
-        details=options.details,
-        lookback=options.lookback,
-        skip_trials=options.skip_trials,
-        tracked_at_tip=tracked_at_tip,
-    )
+        if tip is None:
+            history = []
+        elif options.tracked_only:
+            history = repo.lifecycle_history(tip, policy.history)
+        else:
+            history = repo.history(tip, policy.history)
+        score = replay(
+            history,
+            settings,
+            options.trials,
+            details=options.details,
+            lookback=options.lookback,
+            skip_trials=options.skip_trials,
+            tracked_at_tip=tracked if options.tracked_only else None,
+        )
+        history_commits = len(history)
     shallow = repo.shallow()
     if options.as_json:
         report = asdict(score)
-        if options.lookback is not None or options.skip_trials:
+        if (
+            options.lookback is not None
+            or options.skip_trials
+            or options.follow_renames
+        ):
             report.update(
                 lookback=options.lookback,
                 skip_trials=options.skip_trials,
                 requested_trials=options.trials,
-                history_commits=len(history),
+                history_commits=history_commits,
             )
         if not options.details:
             del report["details"]
         else:
             for trial in report["details"]:
-                if options.lookback is None:
+                if options.lookback is None and not options.follow_renames:
                     del trial["training_commits"]
                     del trial["eligible_training_commits"]
                 if not policy.exclude_suggestions:
@@ -537,6 +556,8 @@ def print_replay(
             report["tracked_only"] = True
         else:
             del report["untracked_hidden"]
+        if options.follow_renames:
+            report["follow_renames"] = True
         print(
             json.dumps(
                 {"history_tip": tip, "shallow": shallow, "top": policy.top, **report},
@@ -544,6 +565,8 @@ def print_replay(
             )
         )
     else:
+        if options.follow_renames:
+            print("Training follows exact renames recorded before each trial.")
         if options.tracked_only:
             print("Suggestions use paths tracked just before each trial.")
             print(
@@ -556,10 +579,12 @@ def print_replay(
         if options.skip_trials:
             print(f"Eligible-trial offset is {options.skip_trials}.")
         if score.trials < options.trials and (
-            options.lookback is not None or options.skip_trials
+            options.lookback is not None
+            or options.skip_trials
+            or options.follow_renames
         ):
             print(
-                f"Ran {score.trials} of {options.trials} requested trials from {len(history)} history commits."
+                f"Ran {score.trials} of {options.trials} requested trials from {history_commits} history commits."
             )
         show_replay(score, policy.top)
         if shallow:

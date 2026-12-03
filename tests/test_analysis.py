@@ -679,3 +679,124 @@ class ReplayTests(unittest.TestCase):
             (result.trials, result.covered, result.frequency_covered), (1, 0, 0)
         )
         self.assertEqual((result.excluded_hidden, result.untracked_hidden), (1, 1))
+
+    def test_projector_gets_only_earlier_window_and_exact_immutable_parent(
+        self,
+    ) -> None:
+        history = history_of("future old", "a z", "a other", "aux", "legacy", "expired")
+        history[0] = replace(
+            history[0], additions=frozenset({"future"}), removals=frozenset({"old"})
+        )
+        history[1] = replace(history[1], additions=frozenset({"z"}))
+        history[2] = replace(history[2], additions=frozenset({"other"}))
+        tip = {"a", "future", "z", "other", "aux"}
+        calls: list[tuple[int, int, frozenset[str]]] = []
+
+        def identity_projector(
+            start: int, stop: int, parent: frozenset[str]
+        ) -> list[Commit]:
+            self.assertIsInstance(parent, frozenset)
+            calls.append((start, stop, parent))
+            return history[start:stop]
+
+        original = replay(
+            history,
+            Settings(),
+            2,
+            details=True,
+            lookback=2,
+            skip_trials=1,
+            tracked_at_tip=tip,
+        )
+        projected = replay(
+            history,
+            Settings(),
+            2,
+            details=True,
+            lookback=2,
+            skip_trials=1,
+            tracked_at_tip=tip,
+            project_training=identity_projector,
+        )
+
+        self.assertEqual(
+            calls,
+            [
+                (3, 5, frozenset({"a", "old", "aux"})),
+                (2, 4, frozenset({"a", "old", "aux", "other"})),
+            ],
+        )
+        self.assertEqual(projected, original)
+        self.assertEqual(tip, {"a", "future", "z", "other", "aux"})
+
+    def test_projected_rows_supply_both_predictions_and_history_diagnostics(
+        self,
+    ) -> None:
+        history = history_of(
+            "a visible",
+            "a legacy",
+            *("legacy visible",) * 3,
+            "outside",
+            "outside",
+        )
+        history[1] = replace(
+            history[1], additions=frozenset({"a"}), removals=frozenset({"legacy"})
+        )
+        tip = {"a", "visible", "outside"}
+        settings = Settings(top=1)
+
+        def canonicalize(start: int, stop: int, parent: frozenset[str]) -> list[Commit]:
+            self.assertEqual((start, stop), (1, 7))
+            return [
+                replace(
+                    commit,
+                    paths=frozenset(
+                        "a" if path == "legacy" else path for path in commit.paths
+                    ),
+                    total_edits=commit.edit_count,
+                )
+                for commit in history[start:stop]
+            ]
+
+        unprojected = replay(history, settings, 1, details=True, tracked_at_tip=tip)
+        projected = replay(
+            history,
+            settings,
+            1,
+            details=True,
+            tracked_at_tip=tip,
+            project_training=canonicalize,
+        )
+        empty = replay(
+            history,
+            settings,
+            1,
+            details=True,
+            tracked_at_tip=tip,
+            project_training=lambda *_: [],
+        )
+
+        assert unprojected.details is not None
+        assert projected.details is not None and empty.details is not None
+        self.assertEqual(unprojected.details[0].suggestions, ())
+        self.assertEqual(unprojected.details[0].frequency, ("outside",))
+        row = projected.details[0]
+        self.assertEqual(row.hidden, "a")
+        self.assertEqual(row.suggestions, ("a",))
+        self.assertEqual(row.frequency, ("a",))
+        self.assertTrue(row.hidden_tracked)
+        self.assertTrue(row.seen_in_history)
+        self.assertEqual((row.training_commits, row.eligible_training_commits), (6, 6))
+        omitted = empty.details[0]
+        self.assertEqual(omitted.oid, row.oid)
+        self.assertEqual(omitted.hidden, row.hidden)
+        self.assertTrue(omitted.hidden_tracked)
+        self.assertFalse(omitted.seen_in_history)
+        self.assertEqual(
+            (omitted.training_commits, omitted.eligible_training_commits), (6, 0)
+        )
+        self.assertEqual((empty.trials, empty.hits, empty.frequency_hits), (1, 0, 0))
+
+    def test_projector_requires_tip_tree_even_when_no_trials_can_run(self) -> None:
+        with self.assertRaisesRegex(ReplayRangeError, "tracked_at_tip"):
+            replay([], Settings(), 0, project_training=lambda *_: [])
