@@ -138,3 +138,24 @@ git -C click whatelse replay --no-config \
 ```
 
 Use `--focus 'tests/**'` in the same command for the second row. The samples share 23 of their 30 trials. For a paired comparison, choose a shared focus and add an option such as `--compare-policy candidate.json`, with the file path relative to the command's working directory.
+
+## Evaluate a subset of hidden files
+
+On the pinned Click revision, the table compares the baseline with a test-only candidate policy on the newest 30 trials that hide a path under `tests/`. Both use broader suggestions, tracked candidates and a top-three limit.
+
+| Policy | Hidden test in top 3 | Trials with suggestions | Suggestions displayed |
+| --- | ---: | ---: | ---: |
+| Baseline | 12/30 | 29/30 | 84 |
+| Only suggest `tests/**` | 14/30 | 28/30 | 61 |
+
+The test-only policy recovered two additional hidden tests on this sample.
+
+```sh
+printf '%s\n' '{"include-suggestions":["tests/**"]}' > tests-only.json
+git -C click whatelse replay --no-config \
+  --revision 08b803cf32ceb2ae6a772c62d5da42757a897d44 \
+  --history 1200 --lookback 150 --trials 30 --broader --tracked-only \
+  --hidden-path 'tests/**' --compare-policy "$PWD/tests-only.json" --details --json
+```
+
+Add `--focus 'src/click/**'` to require a visible source edit as well. Replay selects the newest trials that satisfy both conditions, using the original hidden path and training window for every trial.

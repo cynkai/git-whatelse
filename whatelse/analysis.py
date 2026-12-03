@@ -499,6 +499,7 @@ def replay(
     lookback: int | None = None,
     skip_trials: int = 0,
     focus_patterns: tuple[str, ...] = (),
+    hidden_path_patterns: tuple[str, ...] = (),
     tracked_at_tip: set[str] | None = None,
     project_training: Callable[[int, int, frozenset[str]], Sequence[Commit]]
     | None = None,
@@ -514,6 +515,8 @@ def replay(
     trials from newest to oldest. Trial details follow that same order.
     With focus_patterns, select trials with matching visible paths after hiding
     the usual path, before counting skipped trials. All raw training rows remain.
+    With hidden_path_patterns, also require the usual hidden path to match at
+    least one pattern. Selection never changes which path is hidden.
     With tracked_at_tip, use the commits' additions and removals to restrict
     candidates to paths tracked immediately before each trial.
     A training projector receives the start and exclusive stop of the earlier
@@ -528,6 +531,7 @@ def replay(
         raise ReplayRangeError("A replay training projector requires tracked_at_tip.")
 
     focus = PathPatterns(focus_patterns)
+    hidden_paths = PathPatterns(hidden_path_patterns)
     selected: dict[int, str] = {}
     for position in range(len(history) - (lookback or 0)):
         if len(selected) >= count:
@@ -535,12 +539,14 @@ def replay(
         commit = history[position]
         if not 2 <= len(commit.paths) <= settings.max_files:
             continue
-        if skip_trials and not focus_patterns:
+        if skip_trials and not focus_patterns and not hidden_path_patterns:
             skip_trials -= 1
             continue
         paths = sorted(commit.paths)
         digest = hashlib.sha256(commit.oid.encode("ascii")).digest()
         hidden = paths[int.from_bytes(digest, "big") % len(paths)]
+        if hidden_path_patterns and not hidden_paths.matches(hidden):
+            continue
         if focus_patterns and not any(
             path != hidden and focus.matches(path) for path in paths
         ):

@@ -18,6 +18,7 @@ class ReplayOptions:
     lookback: int | None
     skip_trials: int
     focus_patterns: tuple[str, ...]
+    hidden_path_patterns: tuple[str, ...]
     tracked_only: bool
     follow_renames: bool
     compare: ReplayAxis | None
@@ -45,10 +46,14 @@ def fraction(numerator: int, denominator: int) -> str:
     )
 
 
-def show_focus(patterns: tuple[str, ...]) -> None:
-    if patterns:
-        labels = ", ".join(ascii(pattern) for pattern in patterns)
-        print(f"Trials are selected by matching visible paths against {labels}.")
+def show_trial_filters(options: ReplayOptions) -> None:
+    for side, patterns in (
+        ("visible", options.focus_patterns),
+        ("hidden", options.hidden_path_patterns),
+    ):
+        if patterns:
+            labels = ", ".join(ascii(pattern) for pattern in patterns)
+            print(f"Trials are selected by matching {side} paths against {labels}.")
 
 
 def print_comparisons(result: PolicyComparisons, options: ReplayOptions) -> None:
@@ -134,9 +139,11 @@ def print_comparisons(result: PolicyComparisons, options: ReplayOptions) -> None
                     report["include_suggestions"] = policy.include_suggestions
         if options.focus_patterns:
             report["focus_patterns"] = list(options.focus_patterns)
+        if options.hidden_path_patterns:
+            report["hidden_path_patterns"] = list(options.hidden_path_patterns)
         print(json.dumps(report, indent=2))
     else:
-        show_focus(options.focus_patterns)
+        show_trial_filters(options)
         if len(options.compare_policies) > 1:
             show_policies(result, options)
         else:

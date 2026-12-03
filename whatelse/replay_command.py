@@ -14,7 +14,7 @@ from .replay_policies import (
     ReplayOptions,
     fraction,
     print_comparisons,
-    show_focus,
+    show_trial_filters,
 )
 from .replay_run import ReplayProfile, comparison_profiles, run_replays
 from .repository import Repository, read_policy_file
@@ -72,6 +72,7 @@ def print_replay(
         lookback=options.lookback,
         skip_trials=options.skip_trials,
         focus_patterns=options.focus_patterns,
+        hidden_path_patterns=options.hidden_path_patterns,
         details=options.details or len(profiles) > 1,
         variant_policies=variants,
     )
@@ -95,12 +96,13 @@ def print_replay(
         )
         return
     score = scores[0]
-    show_sample = bool(
+    show_training = bool(
         options.lookback is not None
-        or options.skip_trials
         or options.follow_renames
         or options.focus_patterns
+        or options.hidden_path_patterns
     )
+    show_sample = show_training or options.skip_trials > 0
     if options.as_json:
         report = asdict(score)
         if show_sample:
@@ -112,15 +114,13 @@ def print_replay(
             )
         if options.focus_patterns:
             report["focus_patterns"] = list(options.focus_patterns)
+        if options.hidden_path_patterns:
+            report["hidden_path_patterns"] = list(options.hidden_path_patterns)
         if not options.details:
             del report["details"]
         else:
             for trial in report["details"]:
-                if (
-                    options.lookback is None
-                    and not options.follow_renames
-                    and not options.focus_patterns
-                ):
+                if not show_training:
                     del trial["training_commits"]
                     del trial["eligible_training_commits"]
                 if not policy.exclude_suggestions:
@@ -154,7 +154,7 @@ def print_replay(
             )
         )
     else:
-        show_focus(options.focus_patterns)
+        show_trial_filters(options)
         if options.follow_renames:
             print("Training follows exact renames recorded before each trial.")
         if options.tracked_only:
