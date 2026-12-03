@@ -18,6 +18,9 @@ inputs:
   exclude-suggestions:
     description: JSON array of excluded suggestion paths or patterns; [] clears base settings
     required: false
+  focus:
+    description: JSON array of repository-relative path patterns for focused reviews
+    required: false
   history:
     description: Maximum first-parent commits to inspect (CLI default 500)
     required: false
@@ -47,6 +50,7 @@ runs:
         WHATELSE_FOLLOW_RENAMES: ${{ inputs.follow-renames }}
         WHATELSE_USE_CONFIG: ${{ inputs.use-config }}
         WHATELSE_EXCLUDE_SUGGESTIONS: ${{ inputs.exclude-suggestions }}
+        WHATELSE_FOCUS: ${{ inputs.focus }}
         WHATELSE_HISTORY: ${{ inputs.history }}
         WHATELSE_TOP: ${{ inputs.top }}
         WHATELSE_MIN_SUPPORT: ${{ inputs.min-support }}

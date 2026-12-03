@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 from .analysis import Commit, Settings, Suggestion, rank
 from .lineage import project_history
+from .path_patterns import PathPatterns
 from .repository import Repository
 
 
@@ -18,6 +19,8 @@ class Review:
     changed: list[str]
     suggestions: list[Suggestion]
     previous_paths: dict[str, list[str]] | None = None
+    focus_patterns: tuple[str, ...] = ()
+    focus_paths: list[str] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -32,6 +35,12 @@ class ReviewSnapshot:
 
     def eligible_count(self, max_files: int) -> int:
         return sum(0 < commit.edit_count <= max_files for commit in self.history)
+
+    def focused_paths(self, patterns: tuple[str, ...]) -> set[str] | None:
+        if not patterns:
+            return None
+        matcher = PathPatterns(patterns)
+        return {path for path in self.changed if matcher.matches(path)}
 
     def aliases_for(self, paths: set[str]) -> dict[str, list[str]] | None:
         if self.previous_paths is None:
@@ -99,12 +108,18 @@ def inspect_diff(
     *,
     worktree: bool = False,
     follow_renames: bool = False,
+    focus_patterns: tuple[str, ...] = (),
 ) -> Review:
     snapshot = collect_review(
         repo, limit, base, worktree=worktree, follow_renames=follow_renames
     )
+    focused = snapshot.focused_paths(focus_patterns)
     suggestions = rank(
-        snapshot.history, snapshot.changed, snapshot.candidates, settings
+        snapshot.history,
+        snapshot.changed,
+        snapshot.candidates,
+        settings,
+        triggers=focused,
     )
     displayed = snapshot.changed | {item.path for item in suggestions}
     return Review(
@@ -115,4 +130,6 @@ def inspect_diff(
         sorted(snapshot.changed),
         suggestions,
         snapshot.aliases_for(displayed),
+        focus_patterns=focus_patterns,
+        focus_paths=None if focused is None else sorted(focused),
     )

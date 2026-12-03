@@ -16,6 +16,87 @@ SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "action_summary.py"
 
 
 class ActionSummaryTests(unittest.TestCase):
+    def test_action_focus_scopes_changes_and_preserves_summary_on_error(self) -> None:
+        with demo_repository() as root, TemporaryDirectory() as temporary:
+            env = demo_environment()
+            base = subprocess.check_output(
+                ["git", "rev-parse", "HEAD"], cwd=root, env=env, text=True
+            ).strip()
+            (root / "unrelated.txt").write_text("Another changed file\n")
+            for args in (
+                ("add", "unrelated.txt"),
+                ("commit", "-qm", "Change parser and unrelated file"),
+            ):
+                subprocess.run(["git", *args], cwd=root, env=env, check=True)
+            summary = Path(temporary) / "summary.md"
+            env.update(
+                WHATELSE_BASE=base,
+                GITHUB_SERVER_URL="https://github.com",
+                GITHUB_REPOSITORY="example/project",
+                GITHUB_STEP_SUMMARY=str(summary),
+            )
+            unscoped = ""
+            for value, scoped, matches in (
+                ("", False, True),
+                ("[]", False, True),
+                ('["src/**"]', True, True),
+                ('["unmatched/**", "src/**"]', True, True),
+                ('["tests/**"]', True, False),
+                ('["--no-config"]', True, False),
+            ):
+                with self.subTest(focus=value):
+                    summary.write_text("", encoding="utf-8")
+                    result = subprocess.run(
+                        [sys.executable, "-I", str(SCRIPT)],
+                        cwd=root,
+                        env={**env, "WHATELSE_FOCUS": value},
+                        check=False,
+                        capture_output=True,
+                        text=True,
+                    )
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    content = summary.read_text(encoding="utf-8")
+                    self.assertEqual("4/5 commits (80%)" in content, matches)
+                    if not scoped:
+                        if value == "":
+                            unscoped = content
+                        self.assertEqual(content, unscoped)
+                    elif matches:
+                        self.assertIn("2 changed paths", content)
+                        self.assertIn("1 matching changed path.", content)
+                        self.assertIn(code("tests/test_parser.py"), content)
+                    else:
+                        self.assertIn(
+                            "No changed paths match the focus patterns.", content
+                        )
+
+            for value in (
+                '["unterminated',
+                '"src/**"',
+                '{"pattern":"src/**"}',
+                "null",
+                "[1]",
+                "[true]",
+                '["src/**", null]',
+                '[""]',
+                '["!src/**"]',
+                '["/absolute/**"]',
+                '["../outside/**"]',
+            ):
+                with self.subTest(invalid_focus=value):
+                    summary.write_text("existing\n", encoding="utf-8")
+                    result = subprocess.run(
+                        [sys.executable, "-I", str(SCRIPT)],
+                        cwd=root,
+                        env={**env, "WHATELSE_FOCUS": value},
+                        check=False,
+                        capture_output=True,
+                        text=True,
+                    )
+                    self.assertEqual(result.returncode, 2)
+                    self.assertTrue(result.stderr)
+                    self.assertEqual(summary.read_text(encoding="utf-8"), "existing\n")
+
     def test_exclusion_count_is_optional_in_summary(self) -> None:
         base = Review("branch", None, 0, False, [], [])
         self.assertNotIn(
