@@ -11,7 +11,7 @@
 Download the single-file CLI and run the built-in example. You need Python 3.10+ and Git 2.31+. The demo creates its own temporary repository and cleans it up when it finishes.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.16.0/git-whatelse.pyz
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.17.0/git-whatelse.pyz
 python3 git-whatelse.pyz demo
 ```
 
@@ -30,7 +30,7 @@ On your own repository, the evidence IDs open with `git show <id>`. The CLI read
 Install the Git subcommand with [uv](https://docs.astral.sh/uv/) or `pipx`. Git finds the installed `git-whatelse` executable on your PATH.
 
 ```sh
-uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.16.0'
+uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.17.0'
 ```
 
 | From a working tree | What you get |
@@ -165,7 +165,12 @@ The result distinguishes a recommended file from one that falls below the thresh
 ```sh
 git whatelse explain tests/test_parser.py
 git whatelse explain --base origin/main tests/test_parser.py --json
+git whatelse explain tests/test_parser.py --worktree --all-triggers
 ```
+
+Add `--all-triggers` to inspect one row per changed path in the selected review scope. Each row shows whether the pair passed the primary thresholds, qualified through `--broader`, fell below the thresholds, or had no joint changes. The row includes counts and evidence commits when available. It also lists failed primary thresholds for broader or below-threshold pairs. Combine it with `--focus` to inspect only selected changed paths.
+
+With `--json`, the optional `trigger_details` array is in path order. The main verdict and recommendation rank still describe the whole scoped shortlist. A path outside the candidate pool, already changed, or excluded from suggestions has an empty array.
 
 At a pinned Pallets Click revision, an edit to `src/click/testing.py` leaves `tests/test_testing.py` outside the recommendations. Explanation shows 16 joint changes out of 29, or 55.2% confidence, below the default 60% minimum. With `--min-confidence 0.55`, the same candidate is recommended. A different case occurs with `knip.config.js` in the [Prettier example](#exclude-paths-from-suggestions). With the default settings it qualifies and falls outside the top three. Setting `--top 4` includes it. [Pinned Click revision](https://github.com/pallets/click/commit/08b803cf32ceb2ae6a772c62d5da42757a897d44)
 
@@ -178,6 +183,23 @@ git switch --detach 08b803cf32ceb2ae6a772c62d5da42757a897d44
 printf '\n# git-whatelse explanation trial\n' >> src/click/testing.py
 git whatelse explain tests/test_testing.py --worktree --no-config
 ```
+
+In the same checkout, edit three more paths and ask for every pair in the 150-commit window.
+
+```sh
+printf '\n# explanation trial\n' >> docs/testing.md
+printf '\n# explanation trial\n' >> docs/documentation.md
+printf '\n# explanation trial\n' >> src/click/utils.py
+git whatelse explain tests/test_testing.py --worktree --no-config \
+  --history 150 --min-confidence .70 --broader --all-triggers
+```
+
+| Changed path | Joint edits | Pair outcome |
+| --- | ---: | --- |
+| `docs/documentation.md` | 0/8 | No joint changes in the window |
+| `docs/testing.md` | 5/6 | Passes the primary thresholds |
+| `src/click/testing.py` | 6/10 | Qualifies through broader suggestions |
+| `src/click/utils.py` | 2/11 | Falls below the thresholds |
 
 ## Does it work in your repository?
 
@@ -288,7 +310,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: cynkai/git-whatelse@v0.16.0
+      - uses: cynkai/git-whatelse@v0.17.0
 ```
 
 Set `broader: 'true'` under the action's `with` block to include broader suggestions or `follow-renames: 'true'` to trace file moves. Use the target branch's [shared policy](#share-settings-with-your-team) for the whole team, or pass `history`, `top`, `min-support`, `min-confidence`, `min-lift` and `max-files` for a workflow override. For a manual workflow, set `base` to a locally available ref or commit.

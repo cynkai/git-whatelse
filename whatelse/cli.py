@@ -11,7 +11,7 @@ from dataclasses import asdict, dataclass, fields, replace
 from pathlib import Path
 
 from . import __version__
-from .analysis import Settings, explain
+from .analysis import Settings, TriggerExplanation, explain
 from .demo import demo_environment, demo_repository
 from .path_patterns import PathPatternError, validate_patterns
 from .policy import Policy, PolicyError
@@ -105,6 +105,25 @@ def show_review(result: Review) -> None:
         print("Shallow clone: the available history limits the evidence.")
 
 
+def show_trigger_details(details: tuple[TriggerExplanation, ...]) -> None:
+    print("\nEvidence by changed path")
+    for detail in details:
+        pair = detail.suggestion
+        label = f"  {visible(detail.trigger)} [{detail.status.replace('_', ' ')}]"
+        if pair is None:
+            print(f"{label}  0/{detail.trigger_commits} joint edits.")
+        else:
+            print(
+                f"{label}  {pair.together}/{detail.trigger_commits} joint edits "
+                f"({pair.confidence:.1%}), {pair.lift:.2f}x baseline."
+            )
+            print("    Evidence  " + "  ".join(oid[:12] for oid in pair.evidence))
+        if detail.failed_thresholds:
+            print(
+                "    Primary thresholds missed  " + ", ".join(detail.failed_thresholds)
+            )
+
+
 def print_explanation(
     snapshot: ReviewSnapshot,
     settings: Settings,
@@ -113,6 +132,7 @@ def print_explanation(
     *,
     as_json: bool,
     focus_patterns: tuple[str, ...] = (),
+    all_triggers: bool = False,
 ) -> None:
     focus_paths = snapshot.focused_paths(focus_patterns)
     result = explain(
@@ -122,9 +142,13 @@ def print_explanation(
         settings,
         path,
         triggers=focus_paths,
+        include_triggers=all_triggers,
     )
     pair = result.suggestion
-    aliases = snapshot.aliases_for({path, pair.trigger} if pair else {path})
+    shown_paths = {path, pair.trigger} if pair else {path}
+    if result.trigger_details is not None:
+        shown_paths.update(detail.trigger for detail in result.trigger_details)
+    aliases = snapshot.aliases_for(shown_paths)
     eligible = snapshot.eligible_count(settings.max_files)
     if as_json:
         report = {
@@ -137,6 +161,10 @@ def print_explanation(
             "settings": asdict(settings),
             **asdict(result),
         }
+        if not all_triggers:
+            del report["trigger_details"]
+        elif result.trigger_details is None:
+            report["trigger_details"] = []
         if source:
             report["policy_source"] = source
         if aliases is not None:
@@ -193,6 +221,8 @@ def print_explanation(
             "  Matching patterns: "
             + ", ".join(visible(item) for item in result.matched_patterns)
         )
+    if result.trigger_details:
+        show_trigger_details(result.trigger_details)
     if aliases:
         for current, earlier in aliases.items():
             print(
@@ -359,6 +389,11 @@ def make_parser() -> argparse.ArgumentParser:
         help="include hidden paths and per-commit predictions in replay JSON",
     )
     parser.add_argument(
+        "--all-triggers",
+        action="store_true",
+        help="show evidence for every scoped changed path in explain mode",
+    )
+    parser.add_argument(
         "--version", action="version", version=f"%(prog)s {__version__}"
     )
     return parser
@@ -417,6 +452,8 @@ def validate_flags(parser: argparse.ArgumentParser, args: argparse.Namespace) ->
         )
     if args.details and (args.mode != "replay" or not args.json):
         parser.error("--details requires replay mode and --json")
+    if args.all_triggers and args.mode != "explain":
+        parser.error("--all-triggers applies to explain mode")
     if any(
         value is not None and value < 1
         for value in (args.history, args.top, args.min_support, args.max_files)
@@ -513,6 +550,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     source,
                     as_json=args.json,
                     focus_patterns=focus_patterns,
+                    all_triggers=args.all_triggers,
                 )
                 return 0
             result = inspect_diff(

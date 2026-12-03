@@ -9,7 +9,7 @@
 Python 3.10 이상과 Git 2.31 이상이 필요합니다. 데모는 임시 저장소를 만들고 실행 후 정리합니다.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.16.0/git-whatelse.pyz
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.17.0/git-whatelse.pyz
 python3 git-whatelse.pyz demo
 ```
 
@@ -18,7 +18,7 @@ python3 git-whatelse.pyz demo
 ## 내 저장소에서 사용하기
 
 ```sh
-uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.16.0'
+uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.17.0'
 git whatelse                        # 스테이징한 변경 검토
 git whatelse --worktree             # 스테이징 전 변경과 새 파일까지 검토
 git whatelse --worktree --focus 'src/**'  # 소스 변경을 기준으로 추천
@@ -86,6 +86,8 @@ git whatelse --base origin/main --markdown \
 ## 특정 파일의 추천 이유 확인하기
 
 `git whatelse explain tests/test_parser.py --worktree`로 파일 하나를 확인할 수 있습니다. 기준 미달, 추천 개수 제한, 제외 패턴, 이미 수정 중인 파일 등을 구분하고, 이력이 있으면 공동 변경 횟수와 근거 커밋을 보여줍니다. 경로는 저장소 루트 기준이며 `--base REF`와 `--json`도 사용할 수 있습니다. [Click과 Prettier 재현 예시](README.md#explain-a-path)
+
+`--all-triggers`를 더하면 변경 경로마다 후보와 함께 바뀐 횟수, 통과한 기준, 미달한 기본 기준, 근거 커밋을 확인할 수 있습니다. `--focus`를 함께 사용하면 지정한 변경 경로의 근거만 표시합니다. JSON 보고서에는 `trigger_details` 배열이 추가됩니다.
 
 ## 평가 당시 추적 중이던 파일만 추천하기
 

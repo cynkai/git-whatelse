@@ -65,6 +65,17 @@ ExplanationStatus = Literal[
 
 
 @dataclass(frozen=True, slots=True)
+class TriggerExplanation:
+    """One changed path's evidence for the explained candidate."""
+
+    trigger: str
+    status: Literal["primary", "broader", "below_threshold", "no_cochanges"]
+    trigger_commits: int
+    suggestion: Suggestion | None = None
+    failed_thresholds: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class Explanation:
     """The outcome for a single candidate in the current review."""
 
@@ -73,6 +84,7 @@ class Explanation:
     rank: int | None = None
     failed_thresholds: tuple[str, ...] = ()
     matched_patterns: tuple[str, ...] = ()
+    trigger_details: tuple[TriggerExplanation, ...] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -323,28 +335,70 @@ class _History:
         path: str,
         *,
         triggers: set[str] | None = None,
+        include_triggers: bool = False,
     ) -> Explanation:
+        pairs: tuple[Suggestion, ...] | None = None
+        trigger_details: tuple[TriggerExplanation, ...] | None = None
+        if include_triggers:
+            pairs = tuple(
+                self._scored_pairs(
+                    changed, {path}, triggers=triggers, include_failed=True
+                )
+            )
+            by_trigger = {pair.trigger: pair for pair in pairs}
+            trigger_details = tuple(
+                self._trigger_explanation(trigger, by_trigger.get(trigger))
+                for trigger in sorted(changed if triggers is None else triggers)
+            )
         qualifying = self._qualifying(changed, candidates, triggers=triggers)
         for position, suggestion in enumerate(
             qualifying.shortlist(self.settings.top), 1
         ):
             if suggestion.path == path:
-                return Explanation("recommended", suggestion, position)
+                return Explanation(
+                    "recommended", suggestion, position, trigger_details=trigger_details
+                )
         winner = qualifying.primary.get(path) or qualifying.broader.get(path)
         if winner is not None:
-            return Explanation("outside_top", winner)
+            return Explanation("outside_top", winner, trigger_details=trigger_details)
 
         closest = min(
-            self._scored_pairs(changed, {path}, triggers=triggers, include_failed=True),
+            pairs
+            if pairs is not None
+            else self._scored_pairs(
+                changed, {path}, triggers=triggers, include_failed=True
+            ),
             key=lambda item: (len(self._failed_thresholds(item)), _order(item)),
             default=None,
         )
         if closest is None:
-            return Explanation("no_cochanges")
+            return Explanation("no_cochanges", trigger_details=trigger_details)
         return Explanation(
             "below_threshold",
             closest,
             failed_thresholds=self._failed_thresholds(closest),
+            trigger_details=trigger_details,
+        )
+
+    def _trigger_explanation(
+        self, trigger: str, suggestion: Suggestion | None
+    ) -> TriggerExplanation:
+        if suggestion is None:
+            commits = self.by_path.get(trigger)
+            return TriggerExplanation(
+                trigger, "no_cochanges", 0 if commits is None else len(commits)
+            )
+        failed = self._failed_thresholds(suggestion)
+        return TriggerExplanation(
+            trigger,
+            "broader"
+            if suggestion.broader
+            else "below_threshold"
+            if failed
+            else "primary",
+            suggestion.trigger_commits,
+            suggestion,
+            failed,
         )
 
 
@@ -389,6 +443,7 @@ def explain(
     path: str,
     *,
     triggers: set[str] | None = None,
+    include_triggers: bool = False,
 ) -> Explanation:
     """Explain why a path appears or is absent from the current shortlist."""
     if not changed:
@@ -408,7 +463,7 @@ def explain(
     if patterns:
         return Explanation("excluded", matched_patterns=patterns)
     return _index_history(history, settings).explain(
-        changed, candidates, path, triggers=selected
+        changed, candidates, path, triggers=selected, include_triggers=include_triggers
     )
 
 
