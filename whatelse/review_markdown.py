@@ -1,0 +1,108 @@
+"""Render a review as Markdown with optional links to evidence commits."""
+
+from __future__ import annotations
+
+import re
+
+from .review import Review
+
+
+class MarkdownError(ValueError):
+    """A Markdown report contains an invalid repository URL or evidence ID."""
+
+
+def code(value: str) -> str:
+    """Escape punctuation as entities so paths cannot form Markdown or HTML."""
+    visible = value if value.isprintable() else ascii(value)
+    content = "".join(
+        char if char.isalnum() or char == " " else f"&#{ord(char)};" for char in visible
+    )
+    return f"<code>{content}</code>"
+
+
+def normalize_repository_url(url: str) -> str:
+    """Parse an HTTPS repository URL suitable for linking evidence commits."""
+    host_label = r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?"
+    matched = re.fullmatch(
+        rf"https://(?P<host>{host_label}(?:\.{host_label})*\.?)"
+        r"(?::(?P<port>[0-9]+))?/(?P<owner>[A-Za-z0-9_.-]+)/"
+        r"(?P<repo>[A-Za-z0-9_.-]+)/?",
+        url,
+        flags=re.IGNORECASE,
+    )
+    if matched is None:
+        raise MarkdownError(
+            "Expected an HTTPS repository URL ending in /owner/repository."
+        )
+    if matched["owner"] in (".", "..") or matched["repo"] in (".", ".."):
+        raise MarkdownError("Repository URL must name an owner and repository.")
+    port = matched["port"]
+    if port is not None and (len(port) > 5 or not 1 <= int(port) <= 65535):
+        raise MarkdownError("Repository URL port must be between 1 and 65535.")
+    return "https://" + url[len("https://") :].removesuffix("/")
+
+
+def render_review_markdown(
+    review: Review,
+    url: str | None = None,
+    *,
+    policy_source: str | None = None,
+    exclude_suggestions: tuple[str, ...] = (),
+) -> str:
+    """Render paths, co-change evidence and the scope of an existing review."""
+    if url is not None:
+        url = normalize_repository_url(url)
+    noun = "path" if len(review.changed) == 1 else "paths"
+    scope = {"staged": "staged", "worktree": "working-tree"}.get(
+        review.scope, "changed"
+    )
+    lines = [
+        "### Git Whatelse",
+        "",
+        (
+            f"{len(review.changed)} {scope} {noun} · "
+            f"{review.eligible_commits} eligible historical commits"
+        ),
+        "",
+    ]
+    if policy_source is not None:
+        lines.extend([f"Settings from {code(policy_source)}.", ""])
+    if exclude_suggestions:
+        noun = "pattern" if len(exclude_suggestions) == 1 else "patterns"
+        lines.extend(
+            [f"Excluding suggestions matching {len(exclude_suggestions)} {noun}.", ""]
+        )
+    if not review.changed:
+        messages = {
+            "staged": "No staged changes.",
+            "worktree": "No changes in the working tree.",
+            "branch": "No changes since the merge base.",
+        }
+        lines.append(messages.get(review.scope, "No changed paths."))
+    elif not review.suggestions:
+        lines.append("No companion files matched the review settings.")
+    for item in review.suggestions:
+        evidence: list[str] = []
+        for oid in item.evidence:
+            if not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", oid):
+                raise MarkdownError("CLI returned an invalid evidence commit ID.")
+            evidence.append(
+                code(oid) if url is None else f"[{oid[:12]}]({url}/commit/{oid})"
+            )
+        lines.extend(
+            [
+                f"- {code(item.path)} changed with {code(item.trigger)} in "
+                f"{item.together}/{item.trigger_commits} commits "
+                f"({item.confidence:.0%}), {item.lift:.2f}× baseline."
+                + (" Broader suggestion." if item.broader else ""),
+                f"  Evidence {' · '.join(evidence)}",
+                "",
+            ]
+        )
+    if review.shallow:
+        lines.append("Shallow clone. The available history limits the evidence.")
+    for path, previous in sorted((review.previous_paths or {}).items()):
+        if previous:
+            earlier = ", ".join(code(name) for name in previous)
+            lines.append(f"Earlier paths for {code(path)} included {earlier}.")
+    return "\n".join(lines) + "\n"

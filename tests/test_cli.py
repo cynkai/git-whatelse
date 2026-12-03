@@ -28,6 +28,7 @@ def cli(
         check=False,
         capture_output=True,
         text=True,
+        encoding="utf-8" if "--markdown" in args else None,
     )
 
 
@@ -60,6 +61,40 @@ class CliTests(unittest.TestCase):
             (suggestion["together"], suggestion["trigger_commits"]), (4, 5)
         )
         self.assertEqual((suggestion["confidence"], suggestion["lift"]), (0.8, 2.0))
+
+    def test_markdown_shares_review_evidence_with_optional_commit_links(self) -> None:
+        with demo_repository() as root:
+            (root / ".whatelse.json").write_text(
+                '{"exclude-suggestions":["docs/**"]}', encoding="utf-8"
+            )
+            machine = cli(root, "--json")
+            markdown = cli(root, "--markdown")
+            url = "https://git.example.test:8443/team/project"
+            linked = cli(root, "--markdown", "--repository-url", url + "/")
+        for result in (machine, markdown, linked):
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stderr, "")
+        (suggestion,) = json.loads(machine.stdout)["suggestions"]
+        self.assertTrue(markdown.stdout.startswith("### Git Whatelse\n"))
+        self.assertIn("1 staged path", markdown.stdout)
+        self.assertIn("Settings from ", markdown.stdout)
+        self.assertIn("Excluding suggestions matching 1 pattern.", markdown.stdout)
+        self.assertIn("4/5 commits (80%)", markdown.stdout)
+        for oid in suggestion["evidence"]:
+            self.assertIn(f"<code>{oid}</code>", markdown.stdout)
+            self.assertIn(f"[{oid[:12]}]({url}/commit/{oid})", linked.stdout)
+        self.assertNotIn("](", markdown.stdout)
+
+    def test_markdown_demo_and_empty_review(self) -> None:
+        with TemporaryDirectory() as temporary, demo_repository() as root:
+            demo = cli(Path(temporary), "demo", "--markdown")
+            git(root, "restore", "--staged", "--worktree", "src/parser.py")
+            worktree = cli(root, "--worktree", "--markdown")
+        self.assertEqual(demo.returncode, 0, demo.stderr)
+        self.assertTrue(demo.stdout.startswith("### Git Whatelse\n"))
+        self.assertIn("4/5 commits (80%)", demo.stdout)
+        self.assertEqual(worktree.returncode, 0, worktree.stderr)
+        self.assertIn("No changes in the working tree.", worktree.stdout)
 
     def test_branch_uses_merge_base_evidence_and_committed_files(self) -> None:
         with demo_repository() as root:
@@ -972,6 +1007,20 @@ class CliTests(unittest.TestCase):
                 ((), "git whatelse:"),
                 (("replay", "--base", "main"), "--base applies"),
                 (("--trials", "1"), "--trials requires"),
+                (("replay", "--markdown"), "--markdown applies"),
+                (("--markdown", "--json"), "not allowed with argument"),
+                (
+                    ("--repository-url", "https://github.com/owner/repo"),
+                    "--repository-url requires --markdown",
+                ),
+                (
+                    (
+                        "--markdown",
+                        "--repository-url",
+                        "https://user@github.com/owner/repo",
+                    ),
+                    "--repository-url Expected an HTTPS",
+                ),
                 (("replay", "--details"), "--details requires"),
                 (("explain",), "explain requires"),
                 (("explain", "../file"), "literal repository-relative"),
@@ -1025,13 +1074,17 @@ class CliTests(unittest.TestCase):
             options = ("--min-support", "1", "--min-lift", "1")
             terminal = cli(root, *options)
             machine = cli(root, "--json", *options)
+            markdown = cli(root, "--markdown", *options)
         self.assertEqual(terminal.returncode, 0, terminal.stderr)
         self.assertEqual(machine.returncode, 0, machine.stderr)
+        self.assertEqual(markdown.returncode, 0, markdown.stderr)
         self.assertIn(r"suite\nwith\x1bcontrol", terminal.stdout)
         self.assertNotIn("\x1b", terminal.stdout)
         self.assertEqual(
             json.loads(machine.stdout)["suggestions"][0]["path"], candidate
         )
+        self.assertIn("suite&#92;nwith&#92;x1bcontrol", markdown.stdout)
+        self.assertNotIn("\x1b", markdown.stdout)
 
     def test_worktree_finds_unstaged_parser_and_excludes_touched_test(self) -> None:
         with demo_repository() as root:
