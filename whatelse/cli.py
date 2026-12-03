@@ -20,6 +20,11 @@ from .replay_command import ReplayOptions, print_replay
 from .replay_comparison import ReplayComparisonError
 from .repository import POLICY_PATH, GitError, Repository
 from .review import Review, ReviewSnapshot, collect_review, inspect_diff
+from .review_markdown import (
+    MarkdownError,
+    normalize_repository_url,
+    render_review_markdown,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -202,8 +207,17 @@ def make_parser() -> argparse.ArgumentParser:
         action=argparse.BooleanOptionalAction,
         help="use earlier paths across exact Git renames in review or replay",
     )
-    parser.add_argument(
+    output = parser.add_mutually_exclusive_group()
+    output.add_argument(
         "--json", action="store_true", help="emit a machine-readable report"
+    )
+    output.add_argument(
+        "--markdown", action="store_true", help="emit a Markdown review summary"
+    )
+    parser.add_argument(
+        "--repository-url",
+        metavar="URL",
+        help="HTTPS repository web URL used for commit links in Markdown",
     )
     parser.add_argument(
         "--broader",
@@ -333,6 +347,15 @@ def validate_flags(parser: argparse.ArgumentParser, args: argparse.Namespace) ->
         parser.error("--base applies to review mode, explain and config")
     if args.worktree and args.mode not in ("review", "explain"):
         parser.error("--worktree applies to review mode and explain")
+    if args.markdown and args.mode not in ("review", "demo"):
+        parser.error("--markdown applies to review and demo")
+    if args.repository_url is not None:
+        if not args.markdown:
+            parser.error("--repository-url requires --markdown")
+        try:
+            args.repository_url = normalize_repository_url(args.repository_url)
+        except MarkdownError as error:
+            parser.error(f"--repository-url {error}")
     if args.follow_renames is not None and args.mode == "demo":
         parser.error("--follow-renames applies to review, explain, replay and config")
     if args.trials is not None and (args.mode != "replay" or args.trials < 1):
@@ -411,7 +434,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     policy.history,
                     None,
                 )
-            if not args.json:
+            if not args.json and not args.markdown:
                 print("Demo: src/parser.py is staged in a temporary repository.\n")
         else:
             repo = Repository.discover()
@@ -462,7 +485,20 @@ def main(argv: Sequence[str] | None = None) -> int:
                 worktree=args.worktree,
                 follow_renames=policy.follow_renames,
             )
-    except (GitError, PolicyError, ReplayComparisonError) as error:
+        if args.markdown:
+            markdown = render_review_markdown(
+                result,
+                args.repository_url,
+                policy_source=source,
+                exclude_suggestions=policy.exclude_suggestions,
+            )
+            stream = getattr(sys.stdout, "buffer", None)
+            if stream is None:
+                sys.stdout.write(markdown)
+            else:
+                stream.write(markdown.encode("utf-8"))
+            return 0
+    except (GitError, PolicyError, ReplayComparisonError, MarkdownError) as error:
         print(f"git whatelse: {visible(str(error))}", file=sys.stderr)
         return 2
     if args.json:

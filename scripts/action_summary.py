@@ -8,44 +8,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
-from typing import TypedDict
 from urllib.parse import urlsplit
-
-
-class SuggestionOptions(TypedDict, total=False):
-    broader: bool
-
-
-class Suggestion(SuggestionOptions):
-    path: str
-    trigger: str
-    together: int
-    trigger_commits: int
-    confidence: float
-    lift: float
-    evidence: list[str]
-
-
-class ReviewOptions(TypedDict, total=False):
-    previous_paths: dict[str, list[str]]
-    policy_source: str
-    exclude_suggestions: list[str]
-
-
-class Review(ReviewOptions):
-    changed: list[str]
-    eligible_commits: int
-    shallow: bool
-    suggestions: list[Suggestion]
-
-
-def code(value: str) -> str:
-    """Escape punctuation as entities so file names cannot form Markdown or HTML."""
-    visible = value if value.isprintable() else ascii(value)
-    content = "".join(
-        char if char.isalnum() or char == " " else f"&#{ord(char)};" for char in visible
-    )
-    return f"<code>{content}</code>"
 
 
 def repository_url(server: str, repository: str) -> str:
@@ -65,52 +28,6 @@ def repository_url(server: str, repository: str) -> str:
     return f"{parts.scheme}://{parts.netloc}/{repository}"
 
 
-def render(review: Review, url: str) -> str:
-    noun = "path" if len(review["changed"]) == 1 else "paths"
-    lines = [
-        "### Git Whatelse",
-        "",
-        (
-            f"{len(review['changed'])} changed {noun} · "
-            f"{review['eligible_commits']} eligible historical commits"
-        ),
-        "",
-    ]
-    if "policy_source" in review:
-        lines.extend([f"Settings from {code(review['policy_source'])}.", ""])
-    if patterns := review.get("exclude_suggestions"):
-        noun = "pattern" if len(patterns) == 1 else "patterns"
-        lines.extend([f"Excluding suggestions matching {len(patterns)} {noun}.", ""])
-    if not review["changed"]:
-        lines.append("No changes since the merge base.")
-    elif not review["suggestions"]:
-        lines.append("No companion files matched the review settings.")
-    for item in review["suggestions"]:
-        links = []
-        for oid in item["evidence"]:
-            if not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", oid):
-                message = "CLI returned an invalid evidence commit ID."
-                raise ValueError(message)
-            links.append(f"[{oid[:12]}]({url}/commit/{oid})")
-        lines.extend(
-            [
-                f"- {code(item['path'])} changed with {code(item['trigger'])} in "
-                f"{item['together']}/{item['trigger_commits']} commits "
-                f"({item['confidence']:.0%}), {item['lift']:.2f}× baseline."
-                + (" Broader suggestion." if item.get("broader", False) else ""),
-                f"  Evidence {' · '.join(links)}",
-                "",
-            ]
-        )
-    if review["shallow"]:
-        lines.append("Shallow clone. The available history limits the evidence.")
-    for path, previous in sorted(review.get("previous_paths", {}).items()):
-        if previous:
-            earlier = ", ".join(code(name) for name in previous)
-            lines.append(f"Earlier paths for {code(path)} included {earlier}.")
-    return "\n".join(lines) + "\n"
-
-
 def main() -> int:
     try:
         base = os.environ.get("WHATELSE_BASE", "")
@@ -121,7 +38,16 @@ def main() -> int:
             os.environ["GITHUB_SERVER_URL"], os.environ["GITHUB_REPOSITORY"]
         )
         launcher = Path(__file__).resolve().parents[1] / "git-whatelse"
-        command = [sys.executable, "-I", str(launcher), "--json", f"--base={base}"]
+        command = [
+            sys.executable,
+            "-I",
+            "-X",
+            "utf8",
+            str(launcher),
+            "--markdown",
+            f"--repository-url={url}",
+            f"--base={base}",
+        ]
         for flag in ("broader", "follow-renames"):
             value = os.environ.get("WHATELSE_" + flag.upper().replace("-", "_"), "")
             if value not in ("", "true", "false"):
@@ -164,16 +90,16 @@ def main() -> int:
             value = os.environ.get("WHATELSE_" + option.upper().replace("-", "_"), "")
             if value:
                 command.append(f"--{option}={value}")
-        result = subprocess.run(command, capture_output=True, check=False, text=True)
+        result = subprocess.run(
+            command, capture_output=True, check=False, encoding="utf-8"
+        )
         if result.returncode:
             sys.stderr.write(result.stderr)
             return result.returncode
-        review: Review = json.loads(result.stdout)
-        summary = render(review, url)
         with Path(os.environ["GITHUB_STEP_SUMMARY"]).open(
             "a", encoding="utf-8"
         ) as file:
-            file.write(summary)
+            file.write(result.stdout)
     except (OSError, ValueError, KeyError) as error:
         print(f"git whatelse action: {str(error)!a}", file=sys.stderr)
         return 2

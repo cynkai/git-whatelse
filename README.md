@@ -11,7 +11,7 @@
 Download the single-file CLI and run the built-in example. You need Python 3.10+ and Git 2.31+. The demo creates its own temporary repository and cleans it up when it finishes.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.13.0/git-whatelse.pyz
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.14.0/git-whatelse.pyz
 python3 git-whatelse.pyz demo
 ```
 
@@ -30,7 +30,7 @@ On your own repository, the evidence IDs open with `git show <id>`. The CLI read
 Install the Git subcommand with [uv](https://docs.astral.sh/uv/) or `pipx`. Git finds the installed `git-whatelse` executable on your PATH.
 
 ```sh
-uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.13.0'
+uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.14.0'
 ```
 
 | From a working tree | What you get |
@@ -42,6 +42,7 @@ uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.13.0'
 | `git whatelse --exclude-suggestion 'yarn.lock'` | Fill recommendation slots with other candidates |
 | `git whatelse --base origin/main` | Review of committed changes since the merge base, using history up to that base |
 | `git whatelse --json` | Paths, counts, scores and full evidence IDs |
+| `git whatelse --markdown` | Copy a review summary into a pull request or a document |
 | `git whatelse explain PATH` | See why one path was suggested or omitted |
 | `git whatelse replay --broader --details --json` | Compare each hidden file with both co-change and frequency predictions |
 | `git whatelse replay --revision REF --lookback 150` | Reproduce a run with a fixed history window per trial |
@@ -236,9 +237,18 @@ The candidate can set `top`, `min-support`, `min-confidence`, `min-lift`, `broad
 
 Repeat `--compare-policy` to evaluate several files in one run. Each file is applied independently to the shared baseline. With two or more files, JSON contains a `candidates` array in command-line order. Add `--details --json` for each policy's paired predictions. [Policy comparison benchmark](docs/benchmark.md#compare-a-proposed-ranking-policy)
 
+## Share a review as Markdown
+
+```sh
+git whatelse --base origin/main --markdown \
+  --repository-url https://github.com/OWNER/REPO > whatelse-review.md
+```
+
+Use the HTTPS web URL of a GitHub or GitHub Enterprise repository to include clickable commit evidence. Omit `--repository-url` to print full commit IDs you can look up locally. The command writes UTF-8 Markdown to standard output, ready to paste into a pull request or review note. It also works with staged edits and `--worktree`. Run `git whatelse demo --markdown` for an example.
+
 ## Use in a pull request
 
-The GitHub Action writes the review and clickable evidence commits to the workflow run's **job summary**. It needs read access to repository contents. Fetch full history so the action can find the merge base and earlier changes.
+The GitHub Action writes the same Markdown report and clickable evidence commits to the workflow run's **job summary**. It needs read access to repository contents. Fetch full history so the action can find the merge base and earlier changes.
 
 ```yaml
 name: Companion files
@@ -254,7 +264,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: cynkai/git-whatelse@v0.13.0
+      - uses: cynkai/git-whatelse@v0.14.0
 ```
 
 Set `broader: 'true'` under the action's `with` block to include broader suggestions or `follow-renames: 'true'` to trace file moves. Use the target branch's [shared policy](#share-settings-with-your-team) for the whole team, or pass `history`, `top`, `min-support`, `min-confidence`, `min-lift` and `max-files` for a workflow override. For a manual workflow, set `base` to a locally available ref or commit.

@@ -6,24 +6,25 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from scripts.action_summary import code, render, repository_url
+from scripts.action_summary import repository_url
+from whatelse.analysis import Suggestion
 from whatelse.demo import demo_environment, demo_repository
+from whatelse.review import Review
+from whatelse.review_markdown import code, render_review_markdown
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "action_summary.py"
 
 
 class ActionSummaryTests(unittest.TestCase):
     def test_exclusion_count_is_optional_in_summary(self) -> None:
-        base = {
-            "changed": [],
-            "eligible_commits": 0,
-            "shallow": False,
-            "suggestions": [],
-        }
-        self.assertNotIn("Excluding", render(base, "https://github.com/owner/repo"))
-        content = render(
-            {**base, "exclude_suggestions": ["tests/*.py", "docs with spaces/**"]},
+        base = Review("branch", None, 0, False, [], [])
+        self.assertNotIn(
+            "Excluding", render_review_markdown(base, "https://github.com/owner/repo")
+        )
+        content = render_review_markdown(
+            base,
             "https://github.com/owner/repo",
+            exclude_suggestions=("tests/*.py", "docs with spaces/**"),
         )
         self.assertIn("Excluding suggestions matching 2 patterns.", content)
 
@@ -149,24 +150,28 @@ class ActionSummaryTests(unittest.TestCase):
         ):
             with self.subTest(server=server, repo=repo), self.assertRaises(ValueError):
                 repository_url(server, repo)
-        report = {
-            "changed": ["source"],
-            "eligible_commits": 5,
-            "shallow": False,
-            "suggestions": [
-                {
-                    "path": "tests",
-                    "trigger": "source",
-                    "together": 3,
-                    "trigger_commits": 4,
-                    "confidence": 0.75,
-                    "lift": 1.25,
-                    "evidence": ["bad)\n[link]"],
-                }
+        report = Review(
+            "branch",
+            None,
+            5,
+            False,
+            ["source"],
+            [
+                Suggestion(
+                    path="tests",
+                    trigger="source",
+                    together=3,
+                    trigger_commits=4,
+                    candidate_commits=3,
+                    eligible_commits=5,
+                    confidence=0.75,
+                    lift=1.25,
+                    evidence=("bad)\n[link]",),
+                )
             ],
-        }
+        )
         with self.assertRaises(ValueError):
-            render(report, "https://github.com/owner/repo")
+            render_review_markdown(report, "https://github.com/owner/repo")
 
     def test_action_runs_actual_cli_and_forwards_inputs(self) -> None:
         with demo_repository() as root, TemporaryDirectory() as temporary:
@@ -198,7 +203,7 @@ class ActionSummaryTests(unittest.TestCase):
                 text=True,
             )
             self.assertEqual(result.returncode, 0, result.stderr)
-            content = summary.read_text()
+            content = summary.read_text(encoding="utf-8")
             self.assertIn("4/5 commits (80%)", content)
             self.assertIn(
                 "https://github.com/example/project/commit/"
@@ -206,6 +211,25 @@ class ActionSummaryTests(unittest.TestCase):
                 content,
             )
             self.assertIn("tests&#47;test&#95;parser&#46;py", content)
+            direct = subprocess.run(
+                [
+                    sys.executable,
+                    "-I",
+                    "-X",
+                    "utf8",
+                    str(SCRIPT.parents[1] / "git-whatelse"),
+                    "--markdown",
+                    "--repository-url=https://github.com/example/project",
+                    f"--base={base}",
+                ],
+                cwd=root,
+                env=env,
+                check=False,
+                capture_output=True,
+                encoding="utf-8",
+            )
+            self.assertEqual(direct.returncode, 0, direct.stderr)
+            self.assertEqual(content, direct.stdout)
 
             for variable, value in (
                 ("WHATELSE_MIN_SUPPORT", "5"),
@@ -253,31 +277,35 @@ class ActionSummaryTests(unittest.TestCase):
             self.assertEqual(summary.read_text(), "existing\n")
 
     def test_broader_suggestions_have_a_visible_label(self) -> None:
-        content = render(
-            {
-                "changed": ["source"],
-                "eligible_commits": 10,
-                "shallow": False,
-                "suggestions": [
-                    {
-                        "path": "suite",
-                        "trigger": "source",
-                        "together": 2,
-                        "trigger_commits": 5,
-                        "confidence": 0.4,
-                        "lift": 2.0,
-                        "evidence": ["a" * 40],
-                        "broader": True,
-                    }
+        content = render_review_markdown(
+            Review(
+                "branch",
+                None,
+                10,
+                False,
+                ["source"],
+                [
+                    Suggestion(
+                        path="suite",
+                        trigger="source",
+                        together=2,
+                        trigger_commits=5,
+                        candidate_commits=2,
+                        eligible_commits=10,
+                        confidence=0.4,
+                        lift=2.0,
+                        evidence=("a" * 40,),
+                        broader=True,
+                    )
                 ],
-            },
+            ),
             "https://github.com/owner/repo",
         )
         self.assertIn("Broader suggestion.", content)
 
     def test_empty_and_shallow_results_are_explained(self) -> None:
-        content = render(
-            {"changed": [], "eligible_commits": 0, "shallow": True, "suggestions": []},
+        content = render_review_markdown(
+            Review("branch", None, 0, True, [], []),
             "https://github.com/owner/repo",
         )
         self.assertIn("No changes since the merge base.", content)
@@ -285,14 +313,8 @@ class ActionSummaryTests(unittest.TestCase):
 
     def test_previous_paths_are_escaped_and_optional(self) -> None:
         old = "</code>[old](https://other.invalid)\n<script>"
-        content = render(
-            {
-                "changed": ["new.py"],
-                "eligible_commits": 10,
-                "shallow": False,
-                "suggestions": [],
-                "previous_paths": {"new.py": [old]},
-            },
+        content = render_review_markdown(
+            Review("branch", None, 10, False, ["new.py"], [], {"new.py": [old]}),
             "https://github.com/owner/repo",
         )
         self.assertIn(
@@ -326,15 +348,10 @@ class ActionSummaryTests(unittest.TestCase):
 
     def test_policy_source_is_escaped_and_optional(self) -> None:
         source = "base:</code>[policy](https://other.invalid)\n<script>"
-        content = render(
-            {
-                "changed": [],
-                "eligible_commits": 0,
-                "shallow": False,
-                "suggestions": [],
-                "policy_source": source,
-            },
+        content = render_review_markdown(
+            Review("branch", None, 0, False, [], []),
             "https://github.com/owner/repo",
+            policy_source=source,
         )
         self.assertIn(f"Settings from {code(source)}.", content)
         self.assertNotIn("<script>", content)
@@ -464,3 +481,47 @@ class ActionSummaryTests(unittest.TestCase):
             self.assertIn(code("src/flags.py"), content)
             self.assertIn(code("src/parser.py"), content)
             self.assertIn(code("tests/test_parser.py"), content)
+
+    def test_action_appends_utf8_markdown_from_a_unicode_path(self) -> None:
+        with demo_repository() as root, TemporaryDirectory() as temporary:
+            env = demo_environment()
+            for args in (
+                ("restore", "--staged", "--worktree", "src/parser.py"),
+                ("mv", "tests/test_parser.py", "tests/검사.py"),
+                ("commit", "-qm", "Rename test path"),
+            ):
+                subprocess.run(["git", *args], cwd=root, env=env, check=True)
+            base = subprocess.check_output(
+                ["git", "rev-parse", "HEAD"], cwd=root, env=env, text=True
+            ).strip()
+            with (root / "src/parser.py").open("a", encoding="utf-8") as source:
+                source.write("\n# New parser edit\n")
+            subprocess.run(
+                ["git", "commit", "-qam", "Change parser"],
+                cwd=root,
+                env=env,
+                check=True,
+            )
+            summary = Path(temporary) / "summary.md"
+            summary.write_text("Existing section\n", encoding="utf-8")
+            env.update(
+                WHATELSE_BASE=base,
+                WHATELSE_FOLLOW_RENAMES="true",
+                GITHUB_SERVER_URL="https://github.com",
+                GITHUB_REPOSITORY="example/project",
+                GITHUB_STEP_SUMMARY=str(summary),
+                PYTHONIOENCODING="ascii",
+                LC_ALL="C",
+            )
+            result = subprocess.run(
+                [sys.executable, "-I", "-X", "utf8=0", str(SCRIPT)],
+                cwd=root,
+                env=env,
+                check=False,
+                capture_output=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            content = summary.read_text(encoding="utf-8")
+            self.assertTrue(content.startswith("Existing section\n### Git Whatelse\n"))
+            self.assertIn(code("tests/검사.py"), content)
+            self.assertIn("4/5 commits (80%)", content)
