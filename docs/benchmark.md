@@ -96,21 +96,27 @@ Use `--compare tracked-only --broader` or `--compare follow-renames --broader` f
 
 ## Compare a proposed ranking policy
 
-The baseline below uses broader suggestions and tracked candidates with the default top three and minimum confidence of 0.60. Each candidate JSON overrides one setting. Both sides use the same 420 held-out commits, hidden paths and training windows.
+The baseline below uses broader suggestions and tracked candidates with the default top three and minimum confidence of 0.60. Each candidate JSON overrides one setting. All four policies use the same 420 held-out commits, hidden paths and training windows.
 
 | Candidate override | Baseline hits | Variant hits | Gained | Lost | Suggestions displayed |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | `{"top":5}` | 189/420 | 199/420 | 10 | 0 | 740 → 1,036 |
 | `{"min-confidence":0.55}` | 189/420 | 188/420 | 0 | 1 | 740 → 740 |
+| `{"top":2}` | 189/420 | 172/420 | 0 | 17 | 740 → 563 |
 
 In the lost Jinja trial, `.pre-commit-config.yaml` was first at 0.60. At 0.55, three other files qualified for the primary ranking and filled the available slots. [Held-out Jinja commit](https://github.com/pallets/jinja/commit/b2b41c0c6d3b3ac95c9d911043f2dd1a7e3e1c63)
 
 ```sh
 git clone https://github.com/pallets/jinja.git jinja
-printf '%s\n' '{"min-confidence":0.55}' > candidate.json
-git -C jinja whatelse replay --compare-policy "$PWD/candidate.json" --no-config \
+printf '%s\n' '{"top":5}' > top-five.json
+printf '%s\n' '{"min-confidence":0.55}' > confidence-55.json
+printf '%s\n' '{"top":2}' > top-two.json
+git -C jinja whatelse replay --no-config \
+  --compare-policy "$PWD/top-five.json" \
+  --compare-policy "$PWD/confidence-55.json" \
+  --compare-policy "$PWD/top-two.json" \
   --revision 5ef70112a1ff19c05324ff889dd30405b1002044 \
   --history 1200 --lookback 150 --trials 60 --broader --tracked-only --details --json
 ```
 
-This command reports 30 → 29 hits and 137 suggestions on each side for Jinja. To reproduce the full sample, run it for the other pinned repositories above. Replace the file contents with `{"top":5}` for the first row.
+For Jinja, the baseline recovers 30 hidden paths and displays 137 suggestions. The three candidates recover 31, 29 and 24, and display 212, 137 and 98 suggestions, respectively. Run the command for the other pinned repositories above to reproduce the full sample.

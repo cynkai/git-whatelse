@@ -296,9 +296,10 @@ def make_parser() -> argparse.ArgumentParser:
     )
     compare.add_argument(
         "--compare-policy",
+        action="append",
         type=Path,
         metavar="PATH",
-        help="compare the baseline with JSON ranking overrides on the same trials",
+        help="compare a JSON ranking policy with the baseline. Repeat for more policies.",
     )
     parser.add_argument(
         "--details",
@@ -421,7 +422,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                         tracked_only=args.tracked_only or args.follow_renames is True,
                         follow_renames=args.follow_renames is True,
                         compare=args.compare,
-                        compare_policy=args.compare_policy,
+                        compare_policies=tuple(args.compare_policy or ()),
                         details=args.details,
                         as_json=args.json,
                     ),

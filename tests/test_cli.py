@@ -364,6 +364,76 @@ class CliTests(unittest.TestCase):
         self.assertEqual(report["baseline_settings"], report["variant_settings"])
         self.assertEqual((report["gained"], report["lost"]), (0, 0))
 
+    def test_replay_compares_multiple_policies_against_one_baseline(self) -> None:
+        with demo_repository() as root:
+            (root / ".whatelse.json").write_text('{"min-support":5}', encoding="utf-8")
+            candidates = {
+                "z budget.json": '{"top":1}',
+                "a threshold.json": '{"min-support":1,"broader":false,"exclude-suggestions":["docs/**"]}',
+                "same.json": "{}",
+            }
+            flags: list[str] = []
+            for name, settings in candidates.items():
+                (root / name).write_text(settings, encoding="utf-8")
+                flags.extend(("--compare-policy", name))
+            args = ("replay", "--broader", "--tracked-only", "--lookback", "3")
+            batch = cli(root, *args, *flags, "--json", "--details")
+            summary = cli(root, *args, *flags, "--json")
+            human = cli(root, *args, *flags)
+            singles = [
+                cli(root, *args, "--compare-policy", name, "--json", "--details")
+                for name in candidates
+            ]
+
+        for result in (batch, summary, human, *singles):
+            self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(batch.stdout)
+        self.assertEqual(report["compare"], "policies")
+        self.assertEqual(report["policy_source"], ".whatelse.json")
+        self.assertGreater(report["trials"], 0)
+        self.assertEqual(
+            [row["comparison_policy"] for row in report["candidates"]], list(candidates)
+        )
+        for row, single in zip(report["candidates"], singles, strict=True):
+            pair = json.loads(single.stdout)
+            for key, value in row.items():
+                self.assertEqual(value, pair[key], key)
+            for key in (
+                "trials",
+                "baseline",
+                "baseline_settings",
+                "baseline_profile",
+                "history_tip",
+            ):
+                self.assertEqual(report[key], pair[key], key)
+            self.assertEqual(len(row["details"]), report["trials"])
+            del row["details"]
+        self.assertNotIn("details", report)
+        self.assertEqual(report, json.loads(summary.stdout))
+        positions = [human.stdout.index(name) for name in candidates]
+        self.assertEqual(positions, sorted(positions))
+        self.assertIn("Baseline", human.stdout)
+
+    def test_replay_reports_the_first_invalid_policy_in_a_batch(self) -> None:
+        with demo_repository() as root:
+            (root / "valid.json").write_text('{"top":5}', encoding="utf-8")
+            (root / "bad.json").write_text('{"max-files":10}', encoding="utf-8")
+            result = cli(
+                root,
+                "replay",
+                "--json",
+                "--compare-policy",
+                "valid.json",
+                "--compare-policy",
+                "bad.json",
+                "--compare-policy",
+                "valid.json",
+            )
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("bad.json", result.stderr)
+        self.assertIn("max-files", result.stderr)
+
     def test_rolling_replay_pins_policy_and_history_without_checkout(self) -> None:
         with demo_repository() as root:
             git(root, "restore", "--staged", "--worktree", "src/parser.py")
