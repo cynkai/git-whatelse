@@ -185,6 +185,72 @@ class CliTests(unittest.TestCase):
             report["previous_paths"], {"tests/test_flags.py": ["tests/test_parser.py"]}
         )
 
+    def test_explain_all_triggers_reports_each_pair_under_the_existing_verdict(
+        self,
+    ) -> None:
+        with demo_repository() as root:
+            (root / "README.md").write_bytes(b"update the documentation\n")
+            git(root, "add", "--", "README.md")
+            options = (
+                "explain",
+                "tests/test_parser.py",
+                "--broader",
+                "--min-confidence",
+                ".9",
+            )
+            original = cli(root, *options, "--json")
+            detailed = cli(root, *options, "--all-triggers", "--json")
+            focused = cli(
+                root, *options, "--all-triggers", "--json", "--focus", "src/**"
+            )
+            human = cli(root, *options, "--all-triggers")
+            blocked = cli(root, "explain", "README.md", "--all-triggers", "--json")
+
+        for result in (original, detailed, focused, human, blocked):
+            self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(detailed.stdout)
+        docs, parser = report.pop("trigger_details")
+        self.assertEqual(report, json.loads(original.stdout))
+        self.assertEqual(report["status"], "recommended")
+        self.assertEqual(
+            docs,
+            {
+                "trigger": "README.md",
+                "status": "no_cochanges",
+                "trigger_commits": 5,
+                "suggestion": None,
+                "failed_thresholds": [],
+            },
+        )
+        self.assertEqual(parser["trigger"], "src/parser.py")
+        self.assertEqual(parser["status"], "broader")
+        self.assertEqual(parser["trigger_commits"], 5)
+        self.assertEqual(parser["suggestion"], report["suggestion"])
+        self.assertEqual(parser["failed_thresholds"], ["min-confidence"])
+        self.assertEqual(json.loads(focused.stdout)["trigger_details"], [parser])
+        self.assertIn("Evidence by changed path", human.stdout)
+        self.assertIn("README.md", human.stdout)
+        self.assertIn("min-confidence", human.stdout)
+        self.assertEqual(json.loads(blocked.stdout)["status"], "already_changed")
+        self.assertEqual(json.loads(blocked.stdout)["trigger_details"], [])
+
+    def test_explain_all_triggers_includes_aliases_for_nonwinning_paths(self) -> None:
+        with demo_repository() as root:
+            git(root, "mv", "README.md", "notes.md")
+            flags = ("explain", "tests/test_parser.py", "--follow-renames", "--json")
+            original = cli(root, *flags)
+            detailed = cli(root, *flags, "--all-triggers")
+
+        for result in (original, detailed):
+            self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(original.stdout)["previous_paths"], {})
+        report = json.loads(detailed.stdout)
+        self.assertEqual(report["previous_paths"], {"notes.md": ["README.md"]})
+        rows = {row["trigger"]: row for row in report["trigger_details"]}
+        self.assertEqual(rows["notes.md"]["status"], "no_cochanges")
+        self.assertEqual(rows["notes.md"]["trigger_commits"], 5)
+        self.assertEqual(rows["src/parser.py"]["status"], "primary")
+
     def test_explain_literal_path_and_inactive_scope(self) -> None:
         with demo_repository() as root:
             strange_path = "-note[1]"
@@ -1023,6 +1089,8 @@ class CliTests(unittest.TestCase):
                 ),
                 (("replay", "--details"), "--details requires"),
                 (("explain",), "explain requires"),
+                (("review", "--all-triggers"), "--all-triggers applies"),
+                (("replay", "--all-triggers"), "--all-triggers applies"),
                 (("explain", "../file"), "literal repository-relative"),
                 (("review", "--revision", "HEAD"), "--revision applies"),
                 (("config", "--focus", "src/**"), "--focus applies"),

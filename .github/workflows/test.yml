@@ -92,6 +92,14 @@ jobs:
           assert ".whatelse-ci/test.txt" in paths
           assert all(not path.endswith(".lock") for path in paths)
           '
+          git whatelse explain .whatelse-ci/test.txt --base="$WHATELSE_TEST_BASE" --focus .whatelse-ci/moved.txt --all-triggers --json | python3 -c '
+          import json, sys
+          report = json.load(sys.stdin)
+          row, = report["trigger_details"]
+          assert row["trigger"] == ".whatelse-ci/moved.txt"
+          assert row["status"] == "primary"
+          assert row["suggestion"] == report["suggestion"]
+          '
           git whatelse explain .whatelse-ci/generated.lock --base="$WHATELSE_TEST_BASE" --json | python3 -c '
           import json, sys
           report = json.load(sys.stdin)

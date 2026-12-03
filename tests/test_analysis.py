@@ -227,6 +227,149 @@ class RankingTests(unittest.TestCase):
 
 
 class ExplanationTests(unittest.TestCase):
+    def test_all_trigger_details_report_competing_outcomes_and_preserve_winner(
+        self,
+    ) -> None:
+        history = history_of(
+            "primary candidate",
+            "primary candidate",
+            "primary candidate",
+            "broader candidate",
+            "broader candidate",
+            "broader",
+            "broader",
+            "failed candidate",
+            "failed",
+            "alone",
+            "alone candidate bulk",
+        )
+        changed = {"primary", "broader", "failed", "alone", "unseen"}
+        settings = Settings(broader=True, min_lift=0, max_files=2)
+        original = explain(history, changed, {"candidate"}, settings, "candidate")
+        detailed = explain(
+            history,
+            changed,
+            {"candidate"},
+            settings,
+            "candidate",
+            include_triggers=True,
+        )
+
+        self.assertEqual(replace(detailed, trigger_details=None), original)
+        self.assertIsNone(original.trigger_details)
+        assert detailed.trigger_details is not None
+        self.assertEqual(
+            [
+                (row.trigger, row.status, row.trigger_commits, row.failed_thresholds)
+                for row in detailed.trigger_details
+            ],
+            [
+                ("alone", "no_cochanges", 1, ()),
+                ("broader", "broader", 4, ("min-support", "min-confidence")),
+                ("failed", "below_threshold", 2, ("min-support", "min-confidence")),
+                ("primary", "primary", 3, ()),
+                ("unseen", "no_cochanges", 0, ()),
+            ],
+        )
+        self.assertIsNone(detailed.trigger_details[0].suggestion)
+        self.assertIsNone(detailed.trigger_details[-1].suggestion)
+        for row in detailed.trigger_details[1:4]:
+            individual = explain(
+                history,
+                changed,
+                {"candidate"},
+                settings,
+                "candidate",
+                triggers={row.trigger},
+            )
+            self.assertEqual(row.suggestion, individual.suggestion)
+        primary = detailed.trigger_details[3].suggestion
+        assert primary is not None
+        self.assertEqual(primary.evidence, tuple(commit.oid for commit in history[:3]))
+        self.assertEqual(primary.eligible_commits, 10)
+        strict = explain(
+            history,
+            changed,
+            {"candidate"},
+            replace(settings, broader=False),
+            "candidate",
+            include_triggers=True,
+        )
+        assert strict.trigger_details is not None
+        self.assertEqual(strict.trigger_details[1].status, "below_threshold")
+        self.assertEqual(
+            strict.trigger_details[1].failed_thresholds,
+            ("min-support", "min-confidence"),
+        )
+        self.assertEqual(replace(strict, trigger_details=None), original)
+
+    def test_trigger_details_respect_focus_without_changing_any_overall_outcome(
+        self,
+    ) -> None:
+        history = history_of(
+            "a candidate z",
+            "a candidate z",
+            "a candidate z",
+            "b candidate",
+            "c",
+            "noise",
+        )
+        changed = {"a", "b", "c"}
+        candidates = {"candidate", "z"}
+        for path, triggers, expected in (
+            ("candidate", {"a", "outside"}, "outside_top"),
+            ("z", {"a"}, "recommended"),
+            ("candidate", {"b"}, "below_threshold"),
+            ("candidate", {"c"}, "no_cochanges"),
+        ):
+            with self.subTest(path=path, triggers=triggers):
+                original = explain(
+                    history,
+                    changed,
+                    candidates,
+                    Settings(top=1),
+                    path,
+                    triggers=triggers,
+                )
+                detailed = explain(
+                    history,
+                    changed,
+                    candidates,
+                    Settings(top=1),
+                    path,
+                    triggers=triggers,
+                    include_triggers=True,
+                )
+                self.assertEqual(original.status, expected)
+                self.assertEqual(replace(detailed, trigger_details=None), original)
+                assert detailed.trigger_details is not None
+                self.assertEqual(
+                    [row.trigger for row in detailed.trigger_details],
+                    sorted(changed & triggers),
+                )
+
+    def test_all_trigger_details_are_absent_for_ineligible_paths(self) -> None:
+        settings = Settings(exclude_suggestions=("excluded",))
+        for changed, candidates, path, triggers, expected in (
+            (set(), set(), "candidate", None, "no_changes"),
+            ({"a"}, {"a"}, "a", None, "already_changed"),
+            ({"a"}, {"candidate"}, "candidate", set(), "no_matching_changes"),
+            ({"a"}, set(), "candidate", None, "untracked"),
+            ({"a"}, {"excluded"}, "excluded", None, "excluded"),
+        ):
+            with self.subTest(expected=expected):
+                result = explain(
+                    [],
+                    changed,
+                    candidates,
+                    settings,
+                    path,
+                    triggers=triggers,
+                    include_triggers=True,
+                )
+                self.assertEqual(result.status, expected)
+                self.assertIsNone(result.trigger_details)
+
     def test_empty_focus_status_preserves_no_changes_and_already_changed(self) -> None:
         settings = Settings(exclude_suggestions=("generated/**",))
         for triggers in (set(), {"other"}):
