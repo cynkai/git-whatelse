@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 from collections import Counter, defaultdict, deque
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from heapq import nsmallest
 from typing import Literal
@@ -331,6 +331,13 @@ class _History:
         )
 
 
+def _index_history(history: Sequence[Commit], settings: Settings) -> _History:
+    index = _History(settings)
+    for commit in reversed(history):
+        index.add(commit)
+    return index
+
+
 def rank(
     history: Sequence[Commit],
     changed: set[str],
@@ -346,10 +353,7 @@ def rank(
     """
     if not changed or (candidates is not None and not candidates):
         return []
-    index = _History(settings)
-    for commit in reversed(history):
-        index.add(commit)
-    return index.suggestions(changed, candidates)
+    return _index_history(history, settings).suggestions(changed, candidates)
 
 
 def explain(
@@ -373,10 +377,7 @@ def explain(
     )
     if patterns:
         return Explanation("excluded", matched_patterns=patterns)
-    index = _History(settings)
-    for commit in reversed(history):
-        index.add(commit)
-    return index.explain(changed, candidates, path)
+    return _index_history(history, settings).explain(changed, candidates, path)
 
 
 def replay(
@@ -388,6 +389,8 @@ def replay(
     lookback: int | None = None,
     skip_trials: int = 0,
     tracked_at_tip: set[str] | None = None,
+    project_training: Callable[[int, int, frozenset[str]], Sequence[Commit]]
+    | None = None,
 ) -> Replay:
     """Hide one path in each of the latest eligible multi-path commits.
 
@@ -399,11 +402,16 @@ def replay(
     trials from newest to oldest. Trial details follow that same order.
     With tracked_at_tip, use the commits' additions and removals to restrict
     candidates to paths tracked immediately before each trial.
+    A training projector receives the start and exclusive stop of the earlier
+    raw history plus that trial's immutable parent-tree path set. Predictions
+    use its newest-first rows while trials and raw depth come from history.
     """
     if lookback is not None and lookback <= 0:
         raise ReplayRangeError("Replay lookback must be positive.")
     if skip_trials < 0:
         raise ReplayRangeError("Skipped replay trials must be nonnegative.")
+    if project_training is not None and tracked_at_tip is None:
+        raise ReplayRangeError("A replay training projector requires tracked_at_tip.")
 
     selected: set[int] = set()
     for position in range(len(history) - (lookback or 0)):
@@ -418,12 +426,16 @@ def replay(
     if not selected:
         return Replay(trials=0, covered=0, hits=0, details=() if details else None)
 
-    index = _History(settings)
+    index = _History(settings) if project_training is None else None
     covered = hits = excluded_hidden = untracked_hidden = 0
     frequency_covered = frequency_hits = 0
     trials: list[ReplayTrial] = []
     oldest_trial = max(selected)
-    oldest_record = len(history) - 1 if lookback is None else oldest_trial + lookback
+    oldest_record = oldest_trial
+    if index is not None:
+        oldest_record = (
+            len(history) - 1 if lookback is None else oldest_trial + lookback
+        )
     tracked = None if tracked_at_tip is None else tracked_at_tip.copy()
     if tracked is not None:
         for position in range(oldest_record + 1):
@@ -433,18 +445,30 @@ def replay(
     for position in range(oldest_record, min(selected) - 1, -1):
         commit = history[position]
         if position in selected:
+            trial_index = index
+            training_start = position + 1
+            training_stop = (
+                len(history) if lookback is None else training_start + lookback
+            )
+            if project_training is not None:
+                assert tracked is not None
+                projected = project_training(
+                    training_start, training_stop, frozenset(tracked)
+                )
+                trial_index = _index_history(projected, settings)
+            assert trial_index is not None
             paths = sorted(commit.paths)
             digest = hashlib.sha256(commit.oid.encode("ascii")).digest()
             hidden = paths[int.from_bytes(digest, "big") % len(paths)]
-            hidden_excluded = index.excludes(hidden)
+            hidden_excluded = trial_index.excludes(hidden)
             excluded_hidden += hidden_excluded
             hidden_tracked = None if tracked is None else hidden in tracked
             untracked_hidden += hidden_tracked is False
             visible = set(commit.paths) - {hidden}
-            suggestions = index.suggestions(visible, tracked)
+            suggestions = trial_index.suggestions(visible, tracked)
             covered += bool(suggestions)
             hits += any(item.path == hidden for item in suggestions)
-            frequent = index.frequent_paths(visible, tracked)
+            frequent = trial_index.frequent_paths(visible, tracked)
             frequency_covered += bool(frequent)
             frequency_hits += hidden in frequent
             if details:
@@ -455,20 +479,17 @@ def replay(
                         visible=tuple(path for path in paths if path != hidden),
                         suggestions=tuple(item.path for item in suggestions),
                         frequency=tuple(frequent),
-                        seen_in_history=hidden in index.by_path,
+                        seen_in_history=hidden in trial_index.by_path,
                         hidden_excluded=hidden_excluded,
-                        training_commits=(
-                            len(history) - position - 1
-                            if lookback is None
-                            else lookback
-                        ),
-                        eligible_training_commits=index.total,
+                        training_commits=training_stop - training_start,
+                        eligible_training_commits=trial_index.total,
                         hidden_tracked=hidden_tracked,
                     )
                 )
-        if lookback is not None and position <= oldest_trial:
-            index.drop_oldest(history[position + lookback])
-        index.add(commit)
+        if index is not None:
+            if lookback is not None and position <= oldest_trial:
+                index.drop_oldest(history[position + lookback])
+            index.add(commit)
         if tracked is not None:
             tracked.difference_update(commit.removals)
             tracked.update(commit.additions)

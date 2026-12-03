@@ -24,6 +24,7 @@ jobs:
       - run: python -m pip install .
       - run: git whatelse demo --json
       - run: git whatelse replay --revision HEAD --lookback 2 --skip-trials 1 --tracked-only --broader --details --json
+      - run: git whatelse replay --revision HEAD --lookback 2 --follow-renames --broader --details --json
       - name: Prepare a pull request with a missing companion
         id: fixture
         if: runner.os == 'Linux'

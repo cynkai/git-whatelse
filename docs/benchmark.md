@@ -49,3 +49,25 @@ Append `--tracked-only` to the reproduction command above. For each held-out com
 Across the same trials, 23 hidden paths were absent from their first parent. Those trials remain part of the denominator. A file deleted by the held-out change is eligible when it existed in the first parent and has training evidence.
 
 In the 60 Click trials, ordinary broader replay suggested 31 paths that were absent from the relevant first parent. Tracked-only broader replay suggested zero such paths. For example, `CHANGES.rst` appeared first in the ordinary broader suggestions for a change whose hidden path was `CHANGES.md`. The filtered output included `CHANGES.md` and excluded the retired path. [Held-out commit](https://github.com/pallets/click/commit/ac0e297ec2d7d78455a7d18ce306996e668c4a85)
+
+## Evaluate exact renames
+
+Add `--follow-renames` to project each earlier training window onto the paths that existed just before its held-out commit. It implies `--tracked-only`. The held-out commit and any later commits contribute no rename evidence. Exact moves within the window connect earlier file names. A move-only record contributes no co-change score.
+
+| Training path identity, same tracked candidate rule | Default hits | Frequency hits | Broader hits |
+| --- | ---: | ---: | ---: |
+| Literal paths | 119/420 | 107/420 | 189/420 |
+| Earlier exact renames | 121/420 | 107/420 | 191/420 |
+
+The 420 held-out commits and hidden paths match across both runs. All measured hit differences occurred in Requests in this sample.
+
+One earlier PyPA Packaging trial shows the mechanism. The hidden `src/packaging/_parser.py` had moved from `packaging/_parser.py`. Tracked replay omitted it. Rename-aware broader replay recovered it at rank one, using only moves preceding the hidden change. [Held-out commit](https://github.com/pypa/packaging/commit/08d8af08fdf9bac223d3af22a1ace16356e3f643) · [Exact move](https://github.com/pypa/packaging/commit/df5f9dcbbfe797bbf23691c370348b18531ad7bd)
+
+```sh
+git clone https://github.com/pypa/packaging.git packaging
+git -C packaging whatelse replay --no-config --broader --follow-renames \
+  --revision 08d8af08fdf9bac223d3af22a1ace16356e3f643 \
+  --history 151 --lookback 150 --trials 1 --details --json
+```
+
+Use `--tracked-only` in place of `--follow-renames` to compare the same hidden file using literal paths.
