@@ -120,3 +120,21 @@ git -C jinja whatelse replay --no-config \
 ```
 
 For Jinja, the baseline recovers 30 hidden paths and displays 137 suggestions. The three candidates recover 31, 29 and 24, and display 212, 137 and 98 suggestions, respectively. Run the command for the other pinned repositories above to reproduce the full sample.
+
+## Focus replay on visible paths
+
+On the pinned Click revision, broader suggestions with tracked candidates give these results when each command selects up to 30 matching trials.
+
+| Visible path pattern | Trials | Hidden file in top 3 | Suggestions displayed |
+| --- | ---: | ---: | ---: |
+| `src/click/**` | 30 | 11 | 87 |
+| `tests/**` | 30 | 9 | 85 |
+
+```sh
+git -C click whatelse replay --no-config \
+  --revision 08b803cf32ceb2ae6a772c62d5da42757a897d44 \
+  --history 1200 --lookback 150 --trials 30 --broader --tracked-only \
+  --focus 'src/click/**' --details --json
+```
+
+Use `--focus 'tests/**'` in the same command for the second row. The samples share 23 of their 30 trials. For a paired comparison, choose a shared focus and add an option such as `--compare-policy candidate.json`, with the file path relative to the command's working directory.

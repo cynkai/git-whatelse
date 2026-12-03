@@ -189,6 +189,75 @@ class CliTests(unittest.TestCase):
         self.assertEqual((score["trials"], score["covered"], score["hits"]), (4, 1, 1))
         self.assertNotIn("details", score)
 
+    def test_replay_focus_filters_visible_paths_before_the_trial_offset(self) -> None:
+        with demo_repository() as root:
+            git(root, "restore", "--staged", "--worktree", "src/parser.py")
+            for index, directory in enumerate(
+                ("api", "web", "api", "web", "api", "web")
+            ):
+                for name in (f"{directory}/first", f"{directory}/second", "shared"):
+                    path = root / name
+                    path.parent.mkdir(exist_ok=True)
+                    path.write_text(f"{index}\n", encoding="utf-8")
+                    git(root, "add", name)
+                git(root, "commit", "-qm", f"Change {directory} paths")
+            anchor = git(root, "rev-parse", "HEAD")
+            args = ("replay", "--revision", anchor, "--lookback", "2", "--broader")
+            detail_args = ("--json", "--details")
+            focus_args = ("--focus", "api/**", "--focus", "src/**", "--focus", "api/**")
+            whole = cli(root, *args, *detail_args)
+            focused = cli(
+                root,
+                *args,
+                *detail_args,
+                *focus_args,
+                "--skip-trials",
+                "1",
+                "--trials",
+                "2",
+            )
+            compare = cli(
+                root,
+                *args,
+                *detail_args,
+                *focus_args,
+                "--skip-trials",
+                "1",
+                "--trials",
+                "2",
+                "--compare",
+                "broader",
+            )
+            empty = cli(root, "replay", "--focus", "unmatched/**", *detail_args)
+            human = cli(root, "replay", "--focus", "unmatched/**")
+
+        for result in (whole, focused, compare, empty, human):
+            self.assertEqual(result.returncode, 0, result.stderr)
+        rows = json.loads(whole.stdout)["details"]
+        expected = [
+            row
+            for row in rows
+            if any(path.startswith(("api/", "src/")) for path in row["visible"])
+        ][1:3]
+        self.assertEqual(len(expected), 2)
+        self.assertNotEqual(expected, rows[1:3])
+        report = json.loads(focused.stdout)
+        self.assertEqual(report["focus_patterns"], ["api/**", "src/**"])
+        self.assertEqual(report["details"], expected)
+        paired = json.loads(compare.stdout)
+        self.assertEqual(paired["focus_patterns"], report["focus_patterns"])
+        self.assertEqual(paired["trials"], 2)
+        for candidate, reference in zip(paired["details"], expected, strict=True):
+            for key in ("oid", "hidden", "visible", "training_commits"):
+                self.assertEqual(candidate[key], reference[key])
+            self.assertEqual(candidate["variant_suggestions"], reference["suggestions"])
+        empty_report = json.loads(empty.stdout)
+        self.assertEqual(empty_report["trials"], 0)
+        self.assertEqual(empty_report["details"], [])
+        self.assertEqual(empty_report["requested_trials"], 30)
+        self.assertIn("'unmatched/**'", human.stdout)
+        self.assertIn("Ran 0 of 30 requested trials", human.stdout)
+
     def test_replay_compare_broader_pairs_trials_even_when_policy_enables_broader(
         self,
     ) -> None:
@@ -907,6 +976,9 @@ class CliTests(unittest.TestCase):
                 (("explain",), "explain requires"),
                 (("explain", "../file"), "literal repository-relative"),
                 (("review", "--revision", "HEAD"), "--revision applies"),
+                (("review", "--focus", "src/**"), "--focus applies"),
+                (("replay", "--focus", "../src"), "--focus Path pattern"),
+                (("replay", "--focus", ""), "--focus Path patterns must not be empty"),
                 (("replay", "--lookback", "0"), "--lookback requires"),
                 (("review", "--tracked-only"), "--tracked-only applies"),
                 (("review", "--compare", "broader"), "--compare applies"),

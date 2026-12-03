@@ -299,6 +299,85 @@ class ExplanationTests(unittest.TestCase):
 
 
 class ReplayTests(unittest.TestCase):
+    def test_focus_matches_visible_paths_before_skip_and_limit(self) -> None:
+        history = history_of(
+            "src/a.py tests/a.py docs/a.md",
+            "notes.txt config.ini",
+            "src/a.py tests/a.py",
+            "docs/a.md tests/a.py",
+            "src/a.py tests/a.py",
+            "notes.txt config.ini",
+            "src/a.py tests/a.py docs/a.md",
+            "src/a.py tests/a.py",
+            "notes.txt",
+            "config.ini",
+        )
+        settings = Settings(min_support=1, min_lift=0.1, broader=True)
+        unscoped = replay(history, settings, len(history), lookback=2, details=True)
+        assert unscoped.details is not None
+        matching = tuple(
+            row
+            for row in unscoped.details
+            if any(
+                path.startswith("src/") or path.endswith(".md") for path in row.visible
+            )
+        )
+        self.assertGreaterEqual(len(matching), 4)
+
+        result = replay(
+            history,
+            settings,
+            2,
+            lookback=2,
+            details=True,
+            skip_trials=1,
+            focus_patterns=("src/**", "**/*.md"),
+        )
+
+        self.assertEqual(result.details, matching[1:3])
+        self.assertEqual(result.trials, 2)
+        self.assertEqual(
+            result.hits, sum(row.hidden in row.suggestions for row in matching[1:3])
+        )
+        self.assertEqual(
+            result.covered, sum(bool(row.suggestions) for row in matching[1:3])
+        )
+
+    def test_focus_does_not_select_a_match_only_in_the_hidden_path(self) -> None:
+        history = history_of("src/a.py tests/a.py")
+        original = replay(history, Settings(), 1, details=True)
+        assert original.details is not None
+        self.assertEqual(original.details[0].hidden, "src/a.py")
+
+        result = replay(
+            history, Settings(), 1, details=True, focus_patterns=("src/**",)
+        )
+
+        self.assertEqual(result, Replay(0, 0, 0, details=()))
+
+    def test_focus_keeps_nonmatching_records_in_training_and_all_visible_inputs(
+        self,
+    ) -> None:
+        history = history_of(
+            "src/a.py test.py zvisible",
+            "test.py zvisible",
+            "test.py zvisible",
+            "test.py zvisible",
+            "noise",
+            "other",
+        )
+        settings = Settings(min_support=2, min_lift=0.1)
+        original = replay(history, settings, 1, details=True, lookback=4)
+        assert original.details is not None
+        self.assertEqual(original.details[0].visible, ("src/a.py", "zvisible"))
+        self.assertEqual(original.details[0].suggestions, ("test.py",))
+
+        result = replay(
+            history, settings, 1, details=True, lookback=4, focus_patterns=("src/**",)
+        )
+
+        self.assertEqual(result, original)
+
     def test_score_counts_cold_start_and_abstentions(self) -> None:
         history = history_of("a b", "a b", "a b", "a b", "c", "d", "e")
         self.assertEqual(

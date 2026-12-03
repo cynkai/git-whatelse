@@ -44,6 +44,7 @@ def replay_with_renames(
     details: bool = False,
     lookback: int | None = None,
     skip_trials: int = 0,
+    focus_patterns: tuple[str, ...] = (),
 ) -> Replay:
     """Project each earlier training window onto that trial's parent paths."""
     raw = [_raw_commit(commit) for commit in history]
@@ -62,4 +63,5 @@ def replay_with_renames(
         lookback=lookback,
         skip_trials=skip_trials,
         project_training=project,
+        focus_patterns=focus_patterns,
     )

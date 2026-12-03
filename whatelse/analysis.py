@@ -388,6 +388,7 @@ def replay(
     details: bool = False,
     lookback: int | None = None,
     skip_trials: int = 0,
+    focus_patterns: tuple[str, ...] = (),
     tracked_at_tip: set[str] | None = None,
     project_training: Callable[[int, int, frozenset[str]], Sequence[Commit]]
     | None = None,
@@ -400,6 +401,8 @@ def replay(
     With lookback, each trial uses exactly that many earlier raw records and
     commits without a full window are ineligible. Skip counts otherwise eligible
     trials from newest to oldest. Trial details follow that same order.
+    With focus_patterns, select trials with matching visible paths after hiding
+    the usual path, before counting skipped trials. All raw training rows remain.
     With tracked_at_tip, use the commits' additions and removals to restrict
     candidates to paths tracked immediately before each trial.
     A training projector receives the start and exclusive stop of the earlier
@@ -413,15 +416,28 @@ def replay(
     if project_training is not None and tracked_at_tip is None:
         raise ReplayRangeError("A replay training projector requires tracked_at_tip.")
 
-    selected: set[int] = set()
+    focus = PathPatterns(focus_patterns)
+    selected: dict[int, str] = {}
     for position in range(len(history) - (lookback or 0)):
         if len(selected) >= count:
             break
-        if 2 <= len(history[position].paths) <= settings.max_files:
-            if skip_trials:
-                skip_trials -= 1
-            else:
-                selected.add(position)
+        commit = history[position]
+        if not 2 <= len(commit.paths) <= settings.max_files:
+            continue
+        if skip_trials and not focus_patterns:
+            skip_trials -= 1
+            continue
+        paths = sorted(commit.paths)
+        digest = hashlib.sha256(commit.oid.encode("ascii")).digest()
+        hidden = paths[int.from_bytes(digest, "big") % len(paths)]
+        if focus_patterns and not any(
+            path != hidden and focus.matches(path) for path in paths
+        ):
+            continue
+        if skip_trials:
+            skip_trials -= 1
+        else:
+            selected[position] = hidden
 
     if not selected:
         return Replay(trials=0, covered=0, hits=0, details=() if details else None)
@@ -457,9 +473,7 @@ def replay(
                 )
                 trial_index = _index_history(projected, settings)
             assert trial_index is not None
-            paths = sorted(commit.paths)
-            digest = hashlib.sha256(commit.oid.encode("ascii")).digest()
-            hidden = paths[int.from_bytes(digest, "big") % len(paths)]
+            hidden = selected[position]
             hidden_excluded = trial_index.excludes(hidden)
             excluded_hidden += hidden_excluded
             hidden_tracked = None if tracked is None else hidden in tracked
@@ -476,7 +490,7 @@ def replay(
                     ReplayTrial(
                         oid=commit.oid,
                         hidden=hidden,
-                        visible=tuple(path for path in paths if path != hidden),
+                        visible=tuple(sorted(visible)),
                         suggestions=tuple(item.path for item in suggestions),
                         frequency=tuple(frequent),
                         seen_in_history=hidden in trial_index.by_path,

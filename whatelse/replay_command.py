@@ -14,6 +14,7 @@ from .replay_policies import (
     ReplayOptions,
     fraction,
     print_comparisons,
+    show_focus,
 )
 from .replay_run import ReplayProfile, comparison_profiles, run_replays
 from .repository import Repository, read_policy_file
@@ -70,6 +71,7 @@ def print_replay(
         trials=options.trials,
         lookback=options.lookback,
         skip_trials=options.skip_trials,
+        focus_patterns=options.focus_patterns,
         details=options.details or len(profiles) > 1,
         variant_policies=variants,
     )
@@ -93,24 +95,32 @@ def print_replay(
         )
         return
     score = scores[0]
+    show_sample = bool(
+        options.lookback is not None
+        or options.skip_trials
+        or options.follow_renames
+        or options.focus_patterns
+    )
     if options.as_json:
         report = asdict(score)
-        if (
-            options.lookback is not None
-            or options.skip_trials
-            or options.follow_renames
-        ):
+        if show_sample:
             report.update(
                 lookback=options.lookback,
                 skip_trials=options.skip_trials,
                 requested_trials=options.trials,
                 history_commits=history_commits,
             )
+        if options.focus_patterns:
+            report["focus_patterns"] = list(options.focus_patterns)
         if not options.details:
             del report["details"]
         else:
             for trial in report["details"]:
-                if options.lookback is None and not options.follow_renames:
+                if (
+                    options.lookback is None
+                    and not options.follow_renames
+                    and not options.focus_patterns
+                ):
                     del trial["training_commits"]
                     del trial["eligible_training_commits"]
                 if not policy.exclude_suggestions:
@@ -138,6 +148,7 @@ def print_replay(
             )
         )
     else:
+        show_focus(options.focus_patterns)
         if options.follow_renames:
             print("Training follows exact renames recorded before each trial.")
         if options.tracked_only:
@@ -151,11 +162,7 @@ def print_replay(
             )
         if options.skip_trials:
             print(f"Eligible-trial offset is {options.skip_trials}.")
-        if score.trials < options.trials and (
-            options.lookback is not None
-            or options.skip_trials
-            or options.follow_renames
-        ):
+        if score.trials < options.trials and show_sample:
             print(
                 f"Ran {score.trials} of {options.trials} requested trials from {history_commits} history commits."
             )

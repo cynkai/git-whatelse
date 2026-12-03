@@ -17,6 +17,7 @@ class ReplayOptions:
     trials: int
     lookback: int | None
     skip_trials: int
+    focus_patterns: tuple[str, ...]
     tracked_only: bool
     follow_renames: bool
     compare: ReplayAxis | None
@@ -42,6 +43,12 @@ def fraction(numerator: int, denominator: int) -> str:
         if denominator
         else "0/0 (n/a)"
     )
+
+
+def show_focus(patterns: tuple[str, ...]) -> None:
+    if patterns:
+        labels = ", ".join(ascii(pattern) for pattern in patterns)
+        print(f"Trials are selected by matching visible paths against {labels}.")
 
 
 def print_comparisons(result: PolicyComparisons, options: ReplayOptions) -> None:
@@ -119,8 +126,11 @@ def print_comparisons(result: PolicyComparisons, options: ReplayOptions) -> None
                 report["top"] = policy.top
                 if policy.exclude_suggestions:
                     report["exclude_suggestions"] = policy.exclude_suggestions
+        if options.focus_patterns:
+            report["focus_patterns"] = list(options.focus_patterns)
         print(json.dumps(report, indent=2))
     else:
+        show_focus(options.focus_patterns)
         if len(options.compare_policies) > 1:
             show_policies(result, options)
         else:
