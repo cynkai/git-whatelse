@@ -50,9 +50,14 @@ def collect_review(
     worktree: bool = False,
     follow_renames: bool = False,
 ) -> ReviewSnapshot:
+    worktree_snapshot = None
     if base is None:
         tip = repo.head()
-        changed = repo.worktree() if worktree else repo.staged()
+        if worktree:
+            worktree_snapshot = repo.worktree_snapshot()
+            changed = worktree_snapshot.changed
+        else:
+            changed = repo.staged()
         candidates = repo.tracked()
         scope = "worktree" if worktree else "staged"
     else:
@@ -65,6 +70,11 @@ def collect_review(
     if follow_renames and tip:
         delta = repo.staged_changes() if base is None else repo.branch_path_changes(tip)
         bridge = repo.branch_rename_deltas(tip, limit) if base is not None else None
+        if worktree_snapshot is not None and (
+            moves := repo.worktree_moves(worktree_snapshot)
+        ):
+            candidates.update(move.path for move in moves)
+            bridge = [moves, delta]
         projected = project_history(
             repo.rename_history(tip, limit),
             candidates,

@@ -11,7 +11,7 @@
 Download the single-file CLI and run the built-in example. You need Python 3.10+ and Git 2.31+. The demo creates its own temporary repository and cleans it up when it finishes.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.14.0/git-whatelse.pyz
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.15.0/git-whatelse.pyz
 python3 git-whatelse.pyz demo
 ```
 
@@ -30,7 +30,7 @@ On your own repository, the evidence IDs open with `git show <id>`. The CLI read
 Install the Git subcommand with [uv](https://docs.astral.sh/uv/) or `pipx`. Git finds the installed `git-whatelse` executable on your PATH.
 
 ```sh
-uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.14.0'
+uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.15.0'
 ```
 
 | From a working tree | What you get |
@@ -115,9 +115,21 @@ For an early review before staging, `--worktree` combines the index and working 
 
 ## Keep evidence after a move
 
-Use `--follow-renames` with staged, working-tree or branch review. It follows the exact-content moves recognized by Git, uses current names in suggestions, and lists earlier paths near the evidence. A historical move contributes a path transition. Its accompanying edits can contribute evidence. When a path is added again, it starts a new lifetime.
+Use `--follow-renames` with staged, working-tree or branch review. It follows exact-content moves, uses current names in suggestions, and lists earlier paths near the evidence. A historical move contributes a path transition. Its accompanying edits can contribute evidence. When a path is added again, it starts a new lifetime.
 
-Branch review traces exact moves through first-parent commits back to the merge base within the `--history` limit. For a base outside that chain or beyond the limit, it uses the exact moves in the base-to-HEAD diff. Branch commits establish path lineage, while evidence still comes from the base and its ancestors. Worktree review uses committed and staged moves. Stage an untracked destination to connect a pending move. Copies and moves with simultaneous content edits can start a fresh history. Exact matching can be ambiguous when multiple paths have identical content. Replay can evaluate this policy by adding `--follow-renames`. [Git rename detection](https://git-scm.com/docs/git-diff#Documentation/git-diff.txt---find-renamesltngt)
+Branch review traces exact moves through first-parent commits back to the merge base within the `--history` limit. For a base outside that chain or beyond the limit, it uses the exact moves in the base-to-HEAD diff. Branch commits establish path lineage, while evidence still comes from the base and its ancestors. Copies and moves with simultaneous content edits can start a fresh history. Replay can evaluate this policy by adding `--follow-renames`. [Git rename detection](https://git-scm.com/docs/git-diff#Documentation/git-diff.txt---find-renamesltngt)
+
+With `--worktree --follow-renames`, an unstaged move links the missing indexed file to a single untracked regular file with identical raw bytes. The match requires one source and one destination for that content. Both paths remain in the change list, and evidence uses the destination as the trigger. The command reads the existing index and keeps the move unstaged. Clean filters and line-ending conversion stay outside the raw-byte comparison, so transformed files may require staging for Git to recognize the move.
+
+On a disposable Click checkout, moving `testing.py` before staging still recovers `tests/test_testing.py` and `docs/testing.md`. Each changed alongside it in six of ten earlier edits. The JSON report links `src/click/testing_moved.py` to `src/click/testing.py` in `previous_paths`. [Pinned Click revision](https://github.com/pallets/click/commit/08b803cf32ceb2ae6a772c62d5da42757a897d44)
+
+```sh
+git clone -c core.autocrlf=false https://github.com/pallets/click.git click-move-demo
+cd click-move-demo
+git switch --detach 08b803cf32ceb2ae6a772c62d5da42757a897d44
+mv src/click/testing.py src/click/testing_moved.py
+git whatelse --worktree --follow-renames --broader --history 150 --no-config --json
+```
 
 At PyPA Packaging’s pinned source-layout migration, manually editing `src/packaging/version.py` produced zero suggestions in ordinary review. With `--follow-renames`, the tool found `tests/test_version.py` in 15 of 25 earlier edits. An edit to `src/packaging/tags.py` similarly recovered `tests/test_tags.py` with 29 of 40. These are simulated edits at a real migration. [Migration commit](https://github.com/pypa/packaging/commit/df5f9dcbbfe797bbf23691c370348b18531ad7bd)
 
@@ -264,7 +276,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: cynkai/git-whatelse@v0.14.0
+      - uses: cynkai/git-whatelse@v0.15.0
 ```
 
 Set `broader: 'true'` under the action's `with` block to include broader suggestions or `follow-renames: 'true'` to trace file moves. Use the target branch's [shared policy](#share-settings-with-your-team) for the whole team, or pass `history`, `top`, `min-support`, `min-confidence`, `min-lift` and `max-files` for a workflow override. For a manual workflow, set `base` to a locally available ref or commit.

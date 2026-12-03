@@ -12,6 +12,7 @@ from typing import Final
 
 from .analysis import Commit
 from .git_changes import ChangeCommit, PathChange, parse_changes
+from .worktree_renames import find_worktree_moves
 
 
 class GitError(Exception):
@@ -78,12 +79,19 @@ _RENAME_OPTIONS = (
 
 
 @dataclass(frozen=True, slots=True)
+class WorktreeSnapshot:
+    changed: set[str]
+    unstaged_deleted: set[str]
+    untracked: set[str]
+
+
+@dataclass(frozen=True, slots=True)
 class Repository:
     root: Path
     env: Mapping[str, str] | None = field(default=None, repr=False, compare=False)
 
     def _git(
-        self, *args: str, allow_missing: bool = False
+        self, *args: str, allow_missing: bool = False, input_data: bytes | None = None
     ) -> subprocess.CompletedProcess[bytes]:
         command = [
             "git",
@@ -107,6 +115,7 @@ class Repository:
                 env=environment,
                 check=False,
                 capture_output=True,
+                input=input_data,
             )
         except OSError as exc:
             raise GitError(f"Could not run Git: {exc}") from exc
@@ -184,6 +193,10 @@ class Repository:
         )
 
     def worktree(self) -> set[str]:
+        """Collect staged, unstaged and untracked paths."""
+        return self.worktree_snapshot().changed
+
+    def worktree_snapshot(self) -> WorktreeSnapshot:
         """Collect staged, unstaged and untracked paths using stable Git framing.
 
         Disable clean/process filters so reviewing a worktree cannot execute a
@@ -211,7 +224,76 @@ class Repository:
             "--ignore-submodules=dirty",
             "--",
         ).stdout
-        return {os.fsdecode(record[3:]) for record in raw.split(b"\0") if record}
+        changed: set[str] = set()
+        deleted: set[str] = set()
+        untracked: set[str] = set()
+        conflicts = {b"DD", b"UD", b"DU", b"AU", b"UA", b"AA", b"UU"}
+        for record in raw.split(b"\0"):
+            if not record:
+                continue
+            if len(record) < 4 or record[2:3] != b" ":
+                raise GitError("Malformed Git worktree status output.")
+            status, path = record[:2], os.fsdecode(record[3:])
+            changed.add(path)
+            if status == b"??":
+                untracked.add(path)
+            elif status[1:2] == b"D" and status not in conflicts:
+                deleted.add(path)
+        return WorktreeSnapshot(changed, deleted, untracked)
+
+    def worktree_moves(self, snapshot: WorktreeSnapshot) -> tuple[PathChange, ...]:
+        """Match unstaged deletions to untracked files using regular index blobs."""
+        if not snapshot.unstaged_deleted or not snapshot.untracked:
+            return ()
+        raw = self._git("ls-files", "--stage", "--full-name", "-z", "--").stdout
+        blobs: dict[str, bytes] = {}
+        for record in raw.split(b"\0"):
+            if not record:
+                continue
+            entry, separator, name = record.partition(b"\t")
+            fields = entry.split()
+            if not separator or len(fields) != 3:
+                raise GitError("Malformed Git index entry.")
+            path = os.fsdecode(name)
+            if (
+                path not in snapshot.unstaged_deleted
+                or fields[0] not in (b"100644", b"100755")
+                or fields[2] != b"0"
+            ):
+                continue
+            oid = fields[1]
+            if len(oid) not in (40, 64) or any(
+                c not in b"0123456789abcdef" for c in oid
+            ):
+                raise GitError("Malformed Git index blob ID.")
+            blobs[path] = oid
+        if not blobs:
+            return ()
+        oids = sorted(set(blobs.values()))
+        rows = self._git(
+            "cat-file", "--batch-check", input_data=b"\n".join(oids) + b"\n"
+        ).stdout.splitlines()
+        if len(rows) != len(oids):
+            raise GitError("Malformed Git blob metadata.")
+        sizes: dict[bytes, int] = {}
+        for oid, row in zip(oids, rows, strict=True):
+            fields = row.split()
+            if fields == [oid, b"missing"]:
+                continue
+            if (
+                len(fields) != 3
+                or fields[0] != oid
+                or fields[1] != b"blob"
+                or not fields[2].isdigit()
+            ):
+                raise GitError("Malformed Git blob metadata.")
+            sizes[oid] = int(fields[2])
+        deleted_blobs = {
+            path: (oid.decode("ascii"), sizes[oid])
+            for path, oid in blobs.items()
+            if oid in sizes
+        }
+        return find_worktree_moves(self.root, deleted_blobs, snapshot.untracked)
 
     def tracked(self) -> set[str]:
         return _paths(
