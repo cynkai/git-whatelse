@@ -91,6 +91,84 @@ class CliTests(unittest.TestCase):
         self.assertEqual((score["trials"], score["covered"], score["hits"]), (4, 1, 1))
         self.assertNotIn("details", score)
 
+    def test_policy_from_repository_root_and_explicit_flags_take_precedence(
+        self,
+    ) -> None:
+        with demo_repository() as root:
+            (root / ".whatelse.json").write_text(
+                '{"min-support": 5, "broader": true, "top": 2}', encoding="utf-8"
+            )
+            ceiling = {"GIT_CEILING_DIRECTORIES": str(root.parent.resolve())}
+            inherited = cli(root / "src", "--json", extra_env=ceiling)
+            overridden = cli(root, "--no-broader", "--min-support", "3", "--json")
+            replayed = cli(root, "replay", "--json")
+            show = cli(root, "config", "--no-broader", "--json")
+
+        for result in (inherited, overridden, replayed, show):
+            self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(inherited.stdout)
+        self.assertEqual(report["policy_source"], ".whatelse.json")
+        self.assertTrue(report["suggestions"][0]["broader"])
+        self.assertFalse(json.loads(overridden.stdout)["suggestions"][0]["broader"])
+        replay_report = json.loads(replayed.stdout)
+        self.assertEqual(replay_report["top"], 2)
+        self.assertTrue(replay_report["broader"])
+        effective = json.loads(show.stdout)
+        self.assertEqual(effective["source"], ".whatelse.json")
+        self.assertEqual(effective["settings"]["min-support"], 5)
+        self.assertFalse(effective["settings"]["broader"])
+
+    def test_branch_policy_uses_target_tip_even_when_topic_and_merge_base_differ(
+        self,
+    ) -> None:
+        with demo_repository() as root:
+            base = git(root, "rev-parse", "HEAD")
+            git(root, "restore", "--staged", "--worktree", "src/parser.py")
+            git(root, "switch", "--quiet", "-c", "topic")
+            git(root, "mv", "src/parser.py", "src/flags.py")
+            (root / ".whatelse.json").write_text(
+                "invalid topic policy", encoding="utf-8"
+            )
+            git(root, "add", ".whatelse.json")
+            git(root, "commit", "-qm", "Move parser and propose a policy change")
+            git(root, "switch", "--quiet", "main")
+            (root / ".whatelse.json").write_text(
+                '{"follow-renames": true, "min-support": 5, "broader": true}',
+                encoding="utf-8",
+            )
+            git(root, "add", ".whatelse.json")
+            git(root, "commit", "-qm", "Set policy on main")
+            target = git(root, "rev-parse", "HEAD")
+            git(root, "switch", "--quiet", "topic")
+
+            inherited = cli(root, "--base", "main", "--json")
+            bypassed = cli(root, "--base", "main", "--no-config", "--json")
+
+        self.assertEqual(inherited.returncode, 0, inherited.stderr)
+        self.assertEqual(bypassed.returncode, 0, bypassed.stderr)
+        report = json.loads(inherited.stdout)
+        self.assertEqual(report["history_tip"], base)
+        self.assertEqual(report["policy_source"], f"{target}:.whatelse.json")
+        suggestion = report["suggestions"][0]
+        self.assertEqual(suggestion["path"], "tests/test_parser.py")
+        self.assertTrue(suggestion["broader"])
+        self.assertNotIn("policy_source", json.loads(bypassed.stdout))
+
+    def test_invalid_policy_has_named_diagnostic_and_can_be_bypassed(self) -> None:
+        with demo_repository() as root:
+            (root / ".whatelse.json").write_text('{"min-suport": 5}', encoding="utf-8")
+            rejected = cli(root, "--json")
+            bypassed = cli(root, "--no-config", "--json")
+            demo = cli(root, "demo", "--json")
+
+        self.assertEqual(rejected.returncode, 2)
+        self.assertIn(".whatelse.json", rejected.stderr)
+        self.assertIn("min-suport", rejected.stderr)
+        self.assertEqual(rejected.stdout, "")
+        for result in (bypassed, demo):
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertNotIn("policy_source", json.loads(result.stdout))
+
     def test_review_follows_committed_moves_of_trigger_and_companion(self) -> None:
         with demo_repository() as root:
             git(root, "restore", "--staged", "--worktree", "src/parser.py")

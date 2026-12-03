@@ -9,7 +9,7 @@
 Python 3.10 이상과 Git 2.31 이상이 필요합니다. 데모는 임시 저장소를 만들고 실행 후 정리합니다.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.3.0/git-whatelse.pyz
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.4.0/git-whatelse.pyz
 python3 git-whatelse.pyz demo
 ```
 
@@ -18,7 +18,7 @@ python3 git-whatelse.pyz demo
 ## 내 저장소에서 사용하기
 
 ```sh
-uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.3.0'
+uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.4.0'
 git whatelse                        # 스테이징한 변경 검토
 git whatelse --worktree             # 스테이징 전 변경과 새 파일까지 검토
 git whatelse --worktree --broader   # 빈 추천 자리에 근거가 있는 후보 추가
@@ -37,3 +37,17 @@ git whatelse replay --trials 30      # 과거 커밋에서 추천 적중률 확�
 PR에서는 작업 요약에서 근거 커밋을 바로 열 수 있고, Action 입력으로 로컬과 같은 기준을 설정할 수 있습니다. [GitHub Actions 설정](README.md#use-in-a-pull-request)
 
 `--follow-renames`는 Git이 내용이 동일하다고 판정한 이동을 따라갑니다. 추천 파일은 현재 경로로 표시하고 근거에서 볼 수 있는 이전 경로를 함께 보여줍니다. PyPA Packaging이 `src/`로 옮긴 커밋에서 이동 후 `version.py`를 편집하는 상황을 재현했을 때, 예전 수정 25회 중 15회 함께 바뀐 `tests/test_version.py`를 복원했습니다. PR에서는 Action의 `follow-renames: 'true'`로 켤 수 있습니다. [적용 범위와 재현 명령](README.md#keep-evidence-after-a-move)
+
+## 팀 추천 기준 공유하기
+
+저장소 루트에 `.whatelse.json`을 커밋하면 추천 개수, 이력 범위, 공동 수정 기준과 이름 변경 추적을 함께 설정할 수 있습니다.
+
+```json
+{
+  "top": 4,
+  "min-confidence": 0.6,
+  "follow-renames": true
+}
+```
+
+로컬 검토와 `replay`는 작업 트리의 파일을 읽습니다. PR 검토와 `--base` 검토는 대상 브랜치에 커밋된 설정을 사용합니다. 개별 명령과 Action에 명시한 옵션은 파일보다 우선합니다. `git whatelse config --json`으로 적용값과 출처를 확인하고, `--no-config`로 기본값에서 시작할 수 있습니다. [지원 옵션과 적용 순서](README.md#share-settings-with-your-team)

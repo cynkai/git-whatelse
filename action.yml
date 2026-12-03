@@ -8,11 +8,13 @@ inputs:
   broader:
     description: Fill remaining slots with broader evidence-qualified suggestions
     required: false
-    default: 'false'
   follow-renames:
     description: Follow exact-content file renames through earlier history
     required: false
-    default: 'false'
+  use-config:
+    description: Read shared settings from .whatelse.json at the base revision
+    required: false
+    default: 'true'
   history:
     description: Maximum first-parent commits to inspect (CLI default 500)
     required: false
@@ -40,6 +42,7 @@ runs:
         WHATELSE_BASE: ${{ inputs.base }}
         WHATELSE_BROADER: ${{ inputs.broader }}
         WHATELSE_FOLLOW_RENAMES: ${{ inputs.follow-renames }}
+        WHATELSE_USE_CONFIG: ${{ inputs.use-config }}
         WHATELSE_HISTORY: ${{ inputs.history }}
         WHATELSE_TOP: ${{ inputs.top }}
         WHATELSE_MIN_SUPPORT: ${{ inputs.min-support }}

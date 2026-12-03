@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import os
+import stat
 import subprocess
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Final
 
 from .analysis import Commit
 from .git_changes import ChangeCommit, PathChange, parse_changes
@@ -14,6 +16,10 @@ from .git_changes import ChangeCommit, PathChange, parse_changes
 
 class GitError(Exception):
     """A repository could not be read or a revision could not be resolved."""
+
+
+POLICY_PATH: Final = ".whatelse.json"
+POLICY_MAX_BYTES: Final = 64 * 1024
 
 
 def _paths(raw: bytes) -> set[str]:
@@ -97,6 +103,67 @@ class Repository:
             "rev-parse", "--verify", "--quiet", "HEAD^{commit}", allow_missing=True
         )
         return None if result.returncode else result.stdout.decode("ascii").strip()
+
+    def local_policy(self) -> bytes | None:
+        """Read a bounded regular policy file at the working-tree root."""
+        path = self.root / POLICY_PATH
+        try:
+            before = path.lstat()
+        except FileNotFoundError:
+            return None
+        except OSError as exc:
+            raise GitError(f"Could not inspect {POLICY_PATH}: {exc}") from exc
+        if not stat.S_ISREG(before.st_mode):
+            raise GitError(f"{POLICY_PATH} must be a regular file, without a symlink.")
+        if before.st_size > POLICY_MAX_BYTES:
+            raise GitError(f"{POLICY_PATH} exceeds the 65536-byte size limit.")
+        flags = os.O_RDONLY | getattr(os, "O_BINARY", 0)
+        flags |= getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        try:
+            with os.fdopen(os.open(path, flags), "rb") as stream:
+                opened = os.fstat(stream.fileno())
+                current = path.lstat()
+                if (
+                    not stat.S_ISREG(opened.st_mode)
+                    or not stat.S_ISREG(current.st_mode)
+                    or (opened.st_dev, opened.st_ino) != (before.st_dev, before.st_ino)
+                    or (opened.st_dev, opened.st_ino)
+                    != (current.st_dev, current.st_ino)
+                ):
+                    raise GitError(f"{POLICY_PATH} changed while it was being opened.")
+                data = stream.read(POLICY_MAX_BYTES + 1)
+        except OSError as exc:
+            raise GitError(f"Could not read {POLICY_PATH}: {exc}") from exc
+        if len(data) > POLICY_MAX_BYTES:
+            raise GitError(f"{POLICY_PATH} exceeds the 65536-byte size limit.")
+        return data
+
+    def branch_policy(self, ref: str) -> tuple[str, bytes | None]:
+        """Read policy from the target ref itself, independent of the checkout."""
+        revision = self._resolve(ref)
+        raw = self._git(
+            "ls-tree", "-z", "--full-tree", revision, "--", POLICY_PATH
+        ).stdout
+        if not raw:
+            return revision, None
+        entry, separator, path = raw.removesuffix(b"\0").partition(b"\t")
+        fields = entry.split()
+        if (
+            not separator
+            or path != POLICY_PATH.encode()
+            or len(fields) != 3
+            or fields[0] not in (b"100644", b"100755")
+            or fields[1] != b"blob"
+        ):
+            raise GitError(f"{POLICY_PATH} at {revision} must be a regular file.")
+        oid = fields[2].decode("ascii")
+        size = int(self._git("cat-file", "-s", oid).stdout)
+        if size > POLICY_MAX_BYTES:
+            raise GitError(f"{POLICY_PATH} exceeds the 65536-byte size limit.")
+        data = self._git("cat-file", "blob", oid).stdout
+        if len(data) != size:
+            raise GitError(f"{POLICY_PATH} changed while it was being read.")
+        return revision, data
 
     def shallow(self) -> bool:
         return (
