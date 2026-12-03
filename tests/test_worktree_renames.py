@@ -71,6 +71,27 @@ class WorktreeMoveTests(unittest.TestCase):
 
         self.assertEqual(result, (PathChange("R", "new", "old"),))
 
+    def test_matches_when_handle_and_path_report_different_change_times(self) -> None:
+        (self.root / "new").write_bytes(b"same")
+        fstat = os.fstat
+
+        def handle_stat(fd: int) -> os.stat_result:
+            actual = fstat(fd)
+            return os.stat_result(
+                actual,
+                {
+                    "st_mtime_ns": actual.st_mtime_ns,
+                    "st_ctime_ns": actual.st_ctime_ns + 1_000_000,
+                },
+            )
+
+        with patch("whatelse.worktree_renames.os.fstat", side_effect=handle_stat):
+            result = find_worktree_moves(
+                self.root, {"old": self.blob(b"same")}, {"new"}
+            )
+
+        self.assertEqual(result, (PathChange("R", "new", "old"),))
+
     @unittest.skipIf(os.name == "nt", "Windows reserves colons in file names")
     def test_accepts_posix_colons_in_git_paths(self) -> None:
         (self.root / "x:new").write_bytes(b"same")

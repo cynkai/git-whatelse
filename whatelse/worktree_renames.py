@@ -35,14 +35,21 @@ def _candidate_path(root: Path, parts: tuple[str, ...]) -> Path | None:
     return parent / parts[-1]
 
 
-def _identity(info: os.stat_result) -> tuple[int, int, int, int, int, int]:
+def _identity(info: os.stat_result) -> tuple[int, int, int, int, int]:
     return (
         info.st_dev,
         info.st_ino,
         info.st_mode,
         info.st_size,
         info.st_mtime_ns,
-        info.st_ctime_ns,
+    )
+
+
+def _unchanged(before: os.stat_result, after: os.stat_result) -> bool:
+    # On Windows, path and descriptor calls can report different change times.
+    return (
+        _identity(before) == _identity(after)
+        and before.st_ctime_ns == after.st_ctime_ns
     )
 
 
@@ -67,7 +74,7 @@ def _blob_hashes(
                 return ()
             if _candidate_path(root, parts) != path:
                 return ()
-            if _identity(path.lstat()) != _identity(opened):
+            if not _unchanged(before, path.lstat()):
                 return ()
             hashes = [
                 hashlib.new("sha1" if length == 40 else "sha256", usedforsecurity=False)
@@ -83,13 +90,11 @@ def _blob_hashes(
                 remaining -= len(chunk)
                 for digest in hashes:
                     digest.update(chunk)
-            if stream.read(1) or _identity(os.fstat(stream.fileno())) != _identity(
-                before
-            ):
+            if stream.read(1) or not _unchanged(opened, os.fstat(stream.fileno())):
                 return ()
             if _candidate_path(root, parts) != path:
                 return ()
-            if _identity(path.lstat()) != _identity(before):
+            if not _unchanged(before, path.lstat()):
                 return ()
             return tuple(digest.hexdigest() for digest in hashes)
     except (OSError, RuntimeError):

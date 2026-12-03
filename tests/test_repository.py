@@ -619,7 +619,9 @@ class RepositoryTests(unittest.TestCase):
         oid = self.git("rev-parse", ":old")
         (self.root / "old").rename(self.root / "new")
         snapshot = self.repo.worktree_snapshot()
-        (self.root / ".git/objects" / oid[:2] / oid[2:]).unlink()
+        blob = self.root / ".git/objects" / oid[:2] / oid[2:]
+        blob.chmod(0o600)
+        blob.unlink()
         self.assertEqual(self.repo.worktree_moves(snapshot), ())
 
     @unittest.skipIf(os.name == "nt", "Symlinks need additional Windows privileges")
