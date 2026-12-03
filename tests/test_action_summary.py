@@ -203,7 +203,7 @@ class ActionSummaryTests(unittest.TestCase):
                 text=True,
             )
             self.assertEqual(result.returncode, 0, result.stderr)
-            content = summary.read_text()
+            content = summary.read_text(encoding="utf-8")
             self.assertIn("4/5 commits (80%)", content)
             self.assertIn(
                 "https://github.com/example/project/commit/"
