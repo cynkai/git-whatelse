@@ -50,6 +50,55 @@ class RepositoryTests(unittest.TestCase):
         self.assertIsNone(self.repo.head())
         self.assertEqual(self.repo.staged(), {"new file"})
 
+    def test_lifecycle_tracks_rename_and_merge_with_exact_path_snapshots(self) -> None:
+        base = self.commit("old", "kept")
+        self.git("switch", "-qc", "feature")
+        self.git("mv", "old", "new")
+        self.commit("added")
+        self.git("switch", "-q", "main")
+        self.git("merge", "--no-ff", "-qm", "merge lifecycle", "feature")
+        merge = self.repo.head()
+        empty = self.commit()
+        self.git("rm", "kept")
+        removed = self.commit()
+        history = self.repo.lifecycle_history("HEAD", 10)
+        self.assertEqual(
+            [(c.oid, c.paths) for c in history],
+            [(c.oid, c.paths) for c in self.repo.history("HEAD", 10)],
+        )
+        self.assertEqual([c.oid for c in history], [removed, empty, merge])
+        self.assertEqual(history[0].removals, {"kept"})
+        self.assertEqual(history[1].additions | history[1].removals, set())
+        self.assertEqual(history[2].additions, {"new", "added"})
+        self.assertEqual(history[2].removals, {"old"})
+        self.assertEqual(self.repo.lifecycle_history("HEAD", 1), history[:1])
+        active = self.repo.tree_paths("HEAD")
+        for commit in history:
+            self.assertEqual(active, self.repo.tree_paths(commit.oid))
+            active = (active - commit.additions) | commit.removals
+        self.assertEqual(active, self.repo.tree_paths(base))
+
+    def test_tree_paths_pins_nonhead_from_dirty_subdirectory(self) -> None:
+        before = self.commit("sub/old")
+        self.git("mv", "sub/old", "sub/new")
+        self.commit()
+        self.git("rm", "sub/new")
+        (self.root / "sub").mkdir(exist_ok=True)
+        repo = Repository.discover(self.root / "sub")
+        self.assertEqual(repo.tree_paths(before), {"sub/old"})
+        self.assertEqual(repo.head_paths(), {"sub/new"})
+        self.assertEqual(repo.tracked(), set())
+
+    @unittest.skipIf(os.name == "nt", "Creating symlinks requires Windows privileges")
+    def test_lifecycle_type_change_keeps_path_present(self) -> None:
+        self.commit("file")
+        (self.root / "file").unlink()
+        (self.root / "file").symlink_to("target")
+        self.commit()
+        row = self.repo.lifecycle_history("HEAD", 1)[0]
+        self.assertEqual(row.paths, {"file"})
+        self.assertEqual(row.additions | row.removals, set())
+
     def test_branch_policy_uses_target_tip_instead_of_merge_base_or_checkout(
         self,
     ) -> None:
@@ -168,6 +217,7 @@ class RepositoryTests(unittest.TestCase):
         self.assertTrue(shallow.shallow())
         self.assertFalse(self.repo.shallow())
         self.assertEqual([c.oid for c in shallow.history("HEAD", 100)], [tip])
+        self.assertEqual([c.oid for c in shallow.lifecycle_history("HEAD", 100)], [tip])
 
     def test_branch_changes_and_head_paths_use_commits_even_with_dirty_index(
         self,
@@ -275,6 +325,8 @@ class RepositoryTests(unittest.TestCase):
         self.repo.staged_changes()
         self.repo.branch_path_changes(tip)
         self.repo.rename_history(tip, 10)
+        self.repo.lifecycle_history(tip, 10)
+        self.repo.tree_paths(tip)
 
         self.assertEqual((index.read_bytes(), index.stat().st_mtime_ns), before)
         self.assertFalse(marker.exists())

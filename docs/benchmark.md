@@ -36,3 +36,16 @@ The source checkout can also print the three methods together. Add `--developmen
 ```sh
 python3 -m scripts.benchmark click 08b803cf32ceb2ae6a772c62d5da42757a897d44
 ```
+
+## Evaluate with tracked candidates
+
+Append `--tracked-only` to the reproduction command above. For each held-out commit, both methods filter candidates against the first parent before filling the top three. The training window, historical counts, held-out commits and hidden paths use the same rules in both runs.
+
+| Candidate pool | Default hits | Frequency hits | Broader hits |
+| --- | ---: | ---: | ---: |
+| Previously observed paths | 119/420 | 105/420 | 186/420 |
+| Tracked in each first parent | 119/420 | 107/420 | 189/420 |
+
+Across the same trials, 23 hidden paths were absent from their first parent. Those trials remain part of the denominator. A file deleted by the held-out change is eligible when it existed in the first parent and has training evidence.
+
+In the 60 Click trials, ordinary broader replay suggested 31 paths that were absent from the relevant first parent. Tracked-only broader replay suggested zero such paths. For example, `CHANGES.rst` appeared first in the ordinary broader suggestions for a change whose hidden path was `CHANGES.md`. The filtered output included `CHANGES.md` and excluded the retired path. [Held-out commit](https://github.com/pallets/click/commit/ac0e297ec2d7d78455a7d18ce306996e668c4a85)
