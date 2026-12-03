@@ -37,6 +37,16 @@ class LoadedPolicy:
     base: str | None
 
 
+@dataclass(frozen=True, slots=True)
+class ReplayOptions:
+    revision: str | None
+    trials: int
+    lookback: int | None
+    skip_trials: int
+    details: bool
+    as_json: bool
+
+
 def load_policy(repo: Repository, base: str | None, *, enabled: bool) -> LoadedPolicy:
     if not enabled:
         return LoadedPolicy(Policy(), None, base)
@@ -263,6 +273,23 @@ def make_parser() -> argparse.ArgumentParser:
         help="multi-file commits to evaluate in replay mode (default 30)",
     )
     parser.add_argument(
+        "--revision",
+        metavar="REF",
+        help="pin replay history and repository policy to a commit, tag or branch",
+    )
+    parser.add_argument(
+        "--lookback",
+        type=int,
+        metavar="N",
+        help="replay using exactly N earlier first-parent commits per trial",
+    )
+    parser.add_argument(
+        "--skip-trials",
+        type=int,
+        metavar="N",
+        help="skip the newest N eligible trials before running replay",
+    )
+    parser.add_argument(
         "--details",
         action="store_true",
         help="include hidden paths and per-commit predictions in replay JSON",
@@ -282,6 +309,12 @@ def validate_flags(parser: argparse.ArgumentParser, args: argparse.Namespace) ->
         parser.error("--follow-renames applies to review mode and config")
     if args.trials is not None and (args.mode != "replay" or args.trials < 1):
         parser.error("--trials requires replay mode and a positive integer")
+    if args.revision is not None and args.mode != "replay":
+        parser.error("--revision applies to replay mode")
+    if args.lookback is not None and (args.mode != "replay" or args.lookback < 1):
+        parser.error("--lookback requires replay mode and a positive integer")
+    if args.skip_trials is not None and (args.mode != "replay" or args.skip_trials < 0):
+        parser.error("--skip-trials requires replay mode and a nonnegative integer")
     if args.details and (args.mode != "replay" or not args.json):
         parser.error("--details requires replay mode and --json")
     if any(
@@ -337,7 +370,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 print("Demo: src/parser.py is staged in a temporary repository.\n")
         else:
             repo = Repository.discover()
-            loaded = load_policy(repo, args.base, enabled=not args.no_config)
+            reference = args.revision if args.mode == "replay" else args.base
+            loaded = load_policy(repo, reference, enabled=not args.no_config)
             policy = replace(loaded.policy, **overrides)
             source = loaded.source
             if args.mode == "config":
@@ -347,10 +381,15 @@ def main(argv: Sequence[str] | None = None) -> int:
                 print_replay(
                     repo,
                     policy,
-                    args.trials or 30,
                     source,
-                    details=args.details,
-                    as_json=args.json,
+                    ReplayOptions(
+                        revision=loaded.base,
+                        trials=args.trials or 30,
+                        lookback=args.lookback,
+                        skip_trials=args.skip_trials or 0,
+                        details=args.details,
+                        as_json=args.json,
+                    ),
                 )
                 return 0
             result = inspect_diff(
@@ -387,20 +426,42 @@ def main(argv: Sequence[str] | None = None) -> int:
 def print_replay(
     repo: Repository,
     policy: Policy,
-    trials: int,
     source: str | None,
-    *,
-    details: bool,
-    as_json: bool,
+    options: ReplayOptions,
 ) -> None:
-    tip = repo.head()
+    tip = (
+        repo.head()
+        if options.revision is None
+        else repo.resolve_revision(options.revision)
+    )
     history = repo.history(tip, policy.history) if tip else []
-    score = replay(history, policy.settings(), trials, details=details)
+    score = replay(
+        history,
+        policy.settings(),
+        options.trials,
+        details=options.details,
+        lookback=options.lookback,
+        skip_trials=options.skip_trials,
+    )
     shallow = repo.shallow()
-    if as_json:
+    if options.as_json:
         report = asdict(score)
-        if not details:
+        if options.lookback is not None or options.skip_trials:
+            report.update(
+                lookback=options.lookback,
+                skip_trials=options.skip_trials,
+                requested_trials=options.trials,
+                history_commits=len(history),
+            )
+        if not options.details:
             del report["details"]
+        else:
+            for trial in report["details"]:
+                if options.lookback is None:
+                    del trial["training_commits"]
+                    del trial["eligible_training_commits"]
+                if not policy.exclude_suggestions:
+                    del trial["hidden_excluded"]
         if policy.broader:
             report["broader"] = True
         if source:
@@ -409,9 +470,6 @@ def print_replay(
             report["exclude_suggestions"] = policy.exclude_suggestions
         else:
             del report["excluded_hidden"]
-            if details:
-                for trial in report["details"]:
-                    del trial["hidden_excluded"]
         print(
             json.dumps(
                 {"history_tip": tip, "shallow": shallow, "top": policy.top, **report},
@@ -419,6 +477,18 @@ def print_replay(
             )
         )
     else:
+        if options.lookback is not None:
+            print(
+                f"Training uses {options.lookback} earlier first-parent commits per trial."
+            )
+        if options.skip_trials:
+            print(f"Eligible-trial offset is {options.skip_trials}.")
+        if score.trials < options.trials and (
+            options.lookback is not None or options.skip_trials
+        ):
+            print(
+                f"Ran {score.trials} of {options.trials} requested trials from {len(history)} history commits."
+            )
         show_replay(score, policy.top)
         if shallow:
             print("Shallow clone: replay uses the available history.")

@@ -92,7 +92,8 @@ class Repository:
         raw = location._git("rev-parse", "--show-toplevel").stdout
         return cls(Path(os.fsdecode(raw.removesuffix(b"\n"))), env)
 
-    def _resolve(self, revision: str) -> str:
+    def resolve_revision(self, revision: str) -> str:
+        """Resolve a revision or tag to its full commit object ID."""
         if not revision or "\0" in revision:
             raise GitError("Expected a Git revision.")
         args = ("rev-parse", "--verify", "--end-of-options", revision + "^{commit}")
@@ -140,7 +141,7 @@ class Repository:
 
     def branch_policy(self, ref: str) -> tuple[str, bytes | None]:
         """Read policy from the target ref itself, independent of the checkout."""
-        revision = self._resolve(ref)
+        revision = self.resolve_revision(ref)
         raw = self._git(
             "ls-tree", "-z", "--full-tree", revision, "--", POLICY_PATH
         ).stdout
@@ -219,7 +220,9 @@ class Repository:
         return _paths(self._git(*args).stdout)
 
     def merge_base(self, ref: str) -> str:
-        result = self._git("merge-base", self._resolve(ref), "HEAD", allow_missing=True)
+        result = self._git(
+            "merge-base", self.resolve_revision(ref), "HEAD", allow_missing=True
+        )
         if result.returncode:
             raise GitError(
                 f"HEAD and {ref!r} have no common ancestor in the available history."
@@ -227,12 +230,12 @@ class Repository:
         return result.stdout.decode("ascii").strip()
 
     def branch_changes(self, base_oid: str) -> set[str]:
-        args = ("diff", *_DIFF_OPTIONS, self._resolve(base_oid), "HEAD", "--")
+        args = ("diff", *_DIFF_OPTIONS, self.resolve_revision(base_oid), "HEAD", "--")
         return _paths(self._git(*args).stdout)
 
     def branch_path_changes(self, base_oid: str) -> tuple[PathChange, ...]:
         """Read committed changes from the base, including exact rename pairs."""
-        args = ("diff", *_RENAME_OPTIONS, self._resolve(base_oid), "HEAD", "--")
+        args = ("diff", *_RENAME_OPTIONS, self.resolve_revision(base_oid), "HEAD", "--")
         return parse_changes(self._git(*args).stdout)
 
     def branch_rename_deltas(
@@ -243,7 +246,7 @@ class Repository:
         Fall back to the net tree change if the base is outside that chain or
         the history window cannot reach it.
         """
-        base = self._resolve(base_oid)
+        base = self.resolve_revision(base_oid)
         if base == self.head():
             return []
         records = self._history_records(
@@ -299,8 +302,8 @@ class Repository:
             "--no-notes",
             "--no-show-signature",
             *options,
-            self._resolve(revision),
-            *(["^" + self._resolve(exclude_base)] if exclude_base else []),
+            self.resolve_revision(revision),
+            *(["^" + self.resolve_revision(exclude_base)] if exclude_base else []),
             "--",
         ).stdout
         if not raw:

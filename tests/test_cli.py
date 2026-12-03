@@ -91,6 +91,68 @@ class CliTests(unittest.TestCase):
         self.assertEqual((score["trials"], score["covered"], score["hits"]), (4, 1, 1))
         self.assertNotIn("details", score)
 
+    def test_rolling_replay_pins_policy_and_history_without_checkout(self) -> None:
+        with demo_repository() as root:
+            git(root, "restore", "--staged", "--worktree", "src/parser.py")
+            policy = root / ".whatelse.json"
+            policy.write_text('{"top": 2, "history": 20}', encoding="utf-8")
+            git(root, "add", ".whatelse.json")
+            git(root, "commit", "-qm", "Freeze replay settings")
+            anchor = git(root, "rev-parse", "HEAD")
+            git(root, "tag", "-a", "replay-anchor", "-m", "Pin replay")
+            policy.write_text("malformed current settings", encoding="utf-8")
+            git(root, "commit", "-qam", "Change current settings")
+            live_head = git(root, "rev-parse", "HEAD")
+
+            args = (
+                "replay",
+                "--revision",
+                "replay-anchor",
+                "--lookback",
+                "3",
+                "--details",
+                "--json",
+            )
+            first = cli(root, *args, "--trials", "2")
+            skipped = cli(root, *args, "--skip-trials", "1", "--trials", "1")
+            bypass = cli(root, *args, "--trials", "1", "--no-config")
+            self.assertEqual(git(root, "rev-parse", "HEAD"), live_head)
+            self.assertEqual(
+                policy.read_text(encoding="utf-8"), "malformed current settings"
+            )
+
+        for result in (first, skipped, bypass):
+            self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(first.stdout)
+        self.assertEqual(report["history_tip"], anchor)
+        self.assertEqual(report["policy_source"], f"{anchor}:.whatelse.json")
+        self.assertEqual(report["top"], 2)
+        self.assertEqual(report["lookback"], 3)
+        self.assertEqual(report["requested_trials"], 2)
+        self.assertEqual(report["history_commits"], 11)
+        self.assertEqual(report["trials"], 2)
+        for trial in report["details"]:
+            self.assertEqual(trial["training_commits"], 3)
+            self.assertEqual(trial["eligible_training_commits"], 3)
+        skipped_report = json.loads(skipped.stdout)
+        self.assertEqual(skipped_report["skip_trials"], 1)
+        self.assertEqual(skipped_report["details"], report["details"][1:])
+        bypass_report = json.loads(bypass.stdout)
+        self.assertEqual(bypass_report["history_tip"], anchor)
+        self.assertEqual(bypass_report["top"], 3)
+        self.assertNotIn("policy_source", bypass_report)
+
+    def test_rolling_replay_reports_when_the_history_budget_cannot_train(self) -> None:
+        with demo_repository() as root:
+            result = cli(
+                root, "replay", "--history", "4", "--lookback", "4", "--trials", "3"
+            )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(
+            "Ran 0 of 3 requested trials from 4 history commits.", result.stdout
+        )
+
     def test_policy_exclusions_can_be_replaced_or_cleared(self) -> None:
         with demo_repository() as root:
             (root / ".whatelse.json").write_text(
@@ -366,6 +428,9 @@ class CliTests(unittest.TestCase):
                 (("replay", "--base", "main"), "--base applies"),
                 (("--trials", "1"), "--trials requires"),
                 (("replay", "--details"), "--details requires"),
+                (("review", "--revision", "HEAD"), "--revision applies"),
+                (("replay", "--lookback", "0"), "--lookback requires"),
+                (("replay", "--skip-trials", "-1"), "--skip-trials requires"),
                 (("--exclude-suggestion", "../*"), "--exclude-suggestion"),
                 (("replay", "--follow-renames"), "--follow-renames applies"),
                 (("--top", "0"), "must be positive"),
