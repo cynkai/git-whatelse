@@ -3,7 +3,7 @@
 import unittest
 from dataclasses import replace
 
-from whatelse.analysis import Commit, Replay, Settings, rank, replay
+from whatelse.analysis import Commit, Replay, ReplayRangeError, Settings, rank, replay
 
 
 def history_of(*rows: str) -> list[Commit]:
@@ -344,3 +344,98 @@ class ReplayTests(unittest.TestCase):
         assert trials is not None
         self.assertTrue(trials[0].hidden_excluded)
         self.assertFalse(trials[0].seen_in_history)
+
+    def test_rolling_trials_match_independent_slices(self) -> None:
+        history = history_of(
+            "a b", "solo", "b c", "", "a c", "a b c d e", "a b", "b a c", "a c", "z"
+        )
+        settings = Settings(
+            max_files=3, broader=True, min_support=1, exclude_suggestions=("b",)
+        )
+        lookback = 3
+        # Skip the newest eligible trial at zero. A singleton, an empty row,
+        # and an over-limit row between trials do not count as skipped trials.
+        positions = (2, 4, 6)
+        expected = []
+        for position in positions:
+            sliced = replay(
+                history[position : position + lookback + 1], settings, 1, details=True
+            )
+            assert sliced.details is not None
+            expected.extend(sliced.details)
+
+        result = replay(
+            history, settings, 3, details=True, lookback=lookback, skip_trials=1
+        )
+
+        self.assertEqual(result.details, tuple(expected))
+        self.assertEqual(result.trials, len(expected))
+        self.assertEqual(
+            result.covered, sum(bool(trial.suggestions) for trial in expected)
+        )
+        self.assertEqual(
+            result.hits, sum(trial.hidden in trial.suggestions for trial in expected)
+        )
+        self.assertEqual(
+            result.frequency_covered, sum(bool(trial.frequency) for trial in expected)
+        )
+        self.assertEqual(
+            result.frequency_hits,
+            sum(trial.hidden in trial.frequency for trial in expected),
+        )
+        self.assertEqual(
+            result.excluded_hidden, sum(trial.hidden_excluded for trial in expected)
+        )
+
+    def test_rolling_trial_excludes_the_target_newer_and_expired_rows(self) -> None:
+        history = history_of("a z", "a z", "a z", "x y", "x y", "a z", "a z")
+        settings = Settings(min_support=2)
+
+        result = replay(history, settings, 1, details=True, lookback=2, skip_trials=2)
+
+        assert result.details is not None
+        trial = result.details[0]
+        self.assertEqual(trial.oid, history[2].oid)
+        self.assertFalse(trial.seen_in_history)
+        self.assertEqual(trial.suggestions, ())
+        self.assertEqual(trial.frequency, ("x", "y"))
+        self.assertEqual(
+            (trial.training_commits, trial.eligible_training_commits), (2, 2)
+        )
+
+    def test_empty_and_bulk_rows_consume_rolling_depth(self) -> None:
+        history = history_of("a z", "", "a b c z", "a z", "a z")
+        settings = Settings(max_files=3, min_support=1)
+
+        result = replay(history, settings, 1, details=True, lookback=2)
+
+        assert result.details is not None
+        trial = result.details[0]
+        self.assertEqual(
+            (trial.training_commits, trial.eligible_training_commits), (2, 0)
+        )
+        self.assertFalse(trial.seen_in_history)
+        self.assertEqual(trial.suggestions, ())
+        self.assertEqual(trial.frequency, ())
+
+    def test_rolling_reports_partial_or_zero_trials_with_missing_depth(self) -> None:
+        history = history_of("a b", "alone", "c d", "e f")
+        settings = Settings()
+
+        partial = replay(history, settings, 30, details=True, lookback=2)
+        after_skipping = replay(
+            history, settings, 30, details=True, lookback=2, skip_trials=1
+        )
+        too_short = replay(history, settings, 30, details=True, lookback=4)
+
+        self.assertEqual(partial.trials, 1)
+        assert partial.details is not None
+        self.assertEqual(partial.details[0].oid, history[0].oid)
+        self.assertEqual(after_skipping, Replay(0, 0, 0, details=()))
+        self.assertEqual(too_short, Replay(0, 0, 0, details=()))
+
+    def test_rolling_rejects_invalid_depth_and_skip(self) -> None:
+        with self.assertRaisesRegex(ReplayRangeError, "lookback"):
+            replay([], Settings(), 0, lookback=0)
+        with self.assertRaisesRegex(ReplayRangeError, "nonnegative"):
+            replay([], Settings(), 0, skip_trials=-1)

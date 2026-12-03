@@ -10,7 +10,7 @@ import argparse
 from dataclasses import dataclass
 from pathlib import Path
 
-from whatelse.analysis import Commit, ReplayTrial, Settings, replay
+from whatelse.analysis import Settings, replay
 from whatelse.repository import GitError, Repository
 
 LOOKBACK = 150
@@ -29,13 +29,6 @@ class Scores:
         self.suggestions += len(paths)
 
 
-def trial(history: list[Commit], settings: Settings) -> ReplayTrial:
-    result = replay(history, settings, 1, details=True)
-    if not result.details:
-        raise RuntimeError("Expected one eligible trial in the history window")
-    return result.details[0]
-
-
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("repo", type=Path, help="existing Git checkout")
@@ -48,26 +41,31 @@ def main() -> None:
         history = Repository.discover(args.repo).history(args.revision, 1200)
     except GitError as exc:
         parser.error(str(exc))
-    eligible = [
-        i for i, row in enumerate(history[:-LOOKBACK]) if 2 <= len(row.paths) <= 25
-    ]
     start = TRIALS if args.development else 0
-    selected = eligible[start : start + TRIALS]
-    if len(selected) < TRIALS:
+    original = replay(
+        history, Settings(), TRIALS, details=True, lookback=LOOKBACK, skip_trials=start
+    )
+    if original.details is None or original.trials < TRIALS:
         parser.error(
             "Insufficient local Git history for 60 trials with 150 earlier commits each"
         )
-
-    strict = Settings()
-    broader = Settings(broader=True)
+    expanded = replay(
+        history,
+        Settings(broader=True),
+        TRIALS,
+        details=True,
+        lookback=LOOKBACK,
+        skip_trials=start,
+    )
+    if expanded.details is None:
+        raise RuntimeError("Expected replay details")
     results = {"default": Scores(), "frequency": Scores(), "broader": Scores()}
-    for i in selected:
-        window = history[i : i + 1 + LOOKBACK]
-        original = trial(window, strict)
-        expanded = trial(window, broader)
-        results["default"].record(original.hidden, original.suggestions)
-        results["frequency"].record(original.hidden, original.frequency)
-        results["broader"].record(expanded.hidden, expanded.suggestions)
+    for default_trial, broader_trial in zip(
+        original.details, expanded.details, strict=True
+    ):
+        results["default"].record(default_trial.hidden, default_trial.suggestions)
+        results["frequency"].record(default_trial.hidden, default_trial.frequency)
+        results["broader"].record(broader_trial.hidden, broader_trial.suggestions)
 
     print("mode       top-3 hits  trials with results  suggestions")
     for name, scores in results.items():

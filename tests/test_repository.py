@@ -218,6 +218,25 @@ class RepositoryTests(unittest.TestCase):
         with self.assertRaises(GitError):
             self.repo.merge_base("--all")
 
+    def test_resolve_revision_peels_tag_from_dirty_subdirectory(self) -> None:
+        tip = self.commit("nested/file")
+        self.git("tag", "-a", "release", "-m", "annotated release")
+        (self.root / "nested" / "file").write_bytes(b"dirty staged contents")
+        self.git("add", ".")
+        repo = Repository.discover(self.root / "nested")
+        index = self.root / ".git" / "index"
+        before = index.read_bytes()
+        self.assertEqual(repo.resolve_revision(tip), tip)
+        self.assertEqual(repo.resolve_revision("release"), tip)
+        self.assertEqual(repo.resolve_revision("HEAD"), tip)
+        self.assertEqual(index.read_bytes(), before)
+
+    def test_resolve_revision_rejects_flags_and_noncommit_objects(self) -> None:
+        self.commit("root")
+        for revision in ("--all", "--help", "HEAD:root", "HEAD:", "", "bad\0ref"):
+            with self.subTest(revision=revision), self.assertRaises(GitError):
+                self.repo.resolve_revision(revision)
+
     def test_changed_git_limits_have_clear_diagnostics(self) -> None:
         self.commit("root")
         for limit in (0, 2**31):

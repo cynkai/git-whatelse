@@ -11,7 +11,7 @@
 Download the single-file CLI and run the built-in example. You need Python 3.10+ and Git 2.31+. The demo creates its own temporary repository and cleans it up when it finishes.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.5.0/git-whatelse.pyz
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.6.0/git-whatelse.pyz
 python3 git-whatelse.pyz demo
 ```
 
@@ -30,7 +30,7 @@ On your own repository, the evidence IDs open with `git show <id>`. The CLI read
 Install the Git subcommand with [uv](https://docs.astral.sh/uv/) or `pipx`. Git finds the installed `git-whatelse` executable on your PATH.
 
 ```sh
-uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.5.0'
+uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.6.0'
 ```
 
 | From a working tree | What you get |
@@ -43,6 +43,7 @@ uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.5.0'
 | `git whatelse --base origin/main` | Review of committed changes since the merge base, using history up to that base |
 | `git whatelse --json` | Paths, counts, scores and full evidence IDs |
 | `git whatelse replay --broader --details --json` | Compare each hidden file with both co-change and frequency predictions |
+| `git whatelse replay --revision REF --lookback 150` | Reproduce a run with a fixed history window per trial |
 | `git whatelse config` | Show the effective settings and where they came from |
 | `git whatelse --help` | Thresholds and history-window options |
 
@@ -139,6 +140,12 @@ Frequency won on this sample. One case illustrates what a co-change can surface.
 
 Add `--details --json` to see each commit ID, the visible and hidden paths, the ranked candidates from both methods, and whether the hidden path appeared in earlier eligible commits.
 
+Use `--revision REF` to pin a replay to a commit, tag or branch without checking it out. A pinned replay reads the policy committed at that revision. Use `--no-config` for a benchmark with built-in settings plus explicit flags.
+
+Use `--lookback N` to give every trial exactly N immediately preceding first-parent commits. The history budget (`--history`) covers both the requested trials and their training records. A commit without a full window is skipped. Empty or bulk commits use a slot in the window and follow the normal rules for scoring eligibility. `--skip-trials N` moves past the newest N eligible trials, which lets you use older trials while saving recent ones for validation.
+
+With a fixed window, detailed JSON reports `training_commits` and `eligible_training_commits` for each trial. The report also records how many trials were requested and how many history commits were read, so an incomplete sample is visible. Replay without `--lookback` uses one shared history window with a strictly earlier cutoff for each trial.
+
 On a separate benchmark with 420 trials across seven public repositories, `--broader` recovered 186 hidden files in the top three, up from 119 with the default. It displayed 754 candidates across those trials, up from 274. [Results, pinned revisions and reproduction](docs/benchmark.md)
 
 Reproduce the first table in a fresh checkout with the CLI installed.
@@ -167,7 +174,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: cynkai/git-whatelse@v0.5.0
+      - uses: cynkai/git-whatelse@v0.6.0
 ```
 
 Set `broader: 'true'` under the action's `with` block to include broader suggestions or `follow-renames: 'true'` to trace file moves. Use the target branch's [shared policy](#share-settings-with-your-team) for the whole team, or pass `history`, `top`, `min-support`, `min-confidence`, `min-lift` and `max-files` for a workflow override. For a manual workflow, set `base` to a locally available ref or commit.

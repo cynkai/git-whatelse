@@ -20,11 +20,19 @@ In one ripgrep trial, the visible edit was to `crates/globset/src/glob.rs`. The 
 
 These tests measure recovery of a recorded edit. They do not measure whether a reviewer would find a suggestion useful. A hidden path with no prior eligible appearance still counts as a trial. The frequency baseline ranks previously observed paths by their change counts and excludes the visible paths.
 
-Run the benchmark from the git-whatelse source directory against any pinned revision in a local checkout with enough history.
+Reproduce the benchmark with an installed git-whatelse CLI and enough local history.
 
 ```sh
-git clone https://github.com/pallets/click.git ../click
-python3 -m scripts.benchmark ../click 08b803cf32ceb2ae6a772c62d5da42757a897d44
+git clone https://github.com/pallets/click.git click
+git -C click whatelse replay --no-config \
+  --revision 08b803cf32ceb2ae6a772c62d5da42757a897d44 \
+  --history 1200 --lookback 150 --trials 60 --details --json
 ```
 
-Pass `--development` to inspect the earlier selection. Ordinary `git whatelse replay` uses one shared history window. This benchmark reads 150 earlier commits separately for each trial.
+Add `--broader` for the broader results and `--skip-trials 60` for the earlier development sample. The first command reports 9 top-three hits for Click and 13 for the frequency baseline. With `--broader` it reports 18 hits. Each details row identifies the held-out commit and the raw and eligible training counts.
+
+The source checkout can also print the three methods together. Add `--development` for the older sample.
+
+```sh
+python3 -m scripts.benchmark click 08b803cf32ceb2ae6a772c62d5da42757a897d44
+```

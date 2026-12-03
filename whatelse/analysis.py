@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import hashlib
-from collections import Counter, defaultdict
+from collections import Counter, defaultdict, deque
 from collections.abc import Sequence
 from dataclasses import dataclass
 from heapq import nsmallest
@@ -59,6 +59,8 @@ class ReplayTrial:
     frequency: tuple[str, ...]
     seen_in_history: bool
     hidden_excluded: bool = False
+    training_commits: int = 0
+    eligible_training_commits: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,6 +74,10 @@ class Replay:
     frequency_covered: int = 0
     details: tuple[ReplayTrial, ...] | None = None
     excluded_hidden: int = 0
+
+
+class ReplayRangeError(ValueError):
+    """A fixed replay window or skipped trial count is outside its valid range."""
 
 
 def _order(suggestion: Suggestion) -> tuple[float, int, float, str, str]:
@@ -104,14 +110,27 @@ class _History:
         self.settings = settings
         self.exclusions = PathPatterns(settings.exclude_suggestions)
         self._excluded: dict[str, bool] = {}
-        self.by_path: dict[str, list[Commit]] = defaultdict(list)
+        self.by_path: dict[str, deque[Commit]] = defaultdict(deque)
         self.total = 0
 
+    def _eligible(self, commit: Commit) -> bool:
+        return 0 < commit.edit_count <= self.settings.max_files
+
     def add(self, commit: Commit) -> None:
-        if 0 < commit.edit_count <= self.settings.max_files:
+        if self._eligible(commit):
             self.total += 1
             for path in commit.paths:
                 self.by_path[path].append(commit)
+
+    def drop_oldest(self, commit: Commit) -> None:
+        """Remove the oldest in-window commit from the paths it indexed."""
+        if self._eligible(commit):
+            self.total -= 1
+            for path in commit.paths:
+                history = self.by_path[path]
+                history.popleft()
+                if not history:
+                    del self.by_path[path]
 
     def excludes(self, path: str) -> bool:
         """Test a path against the output policy without changing the index."""
@@ -144,8 +163,8 @@ class _History:
             else self.settings.min_support
         )
         for trigger in changed:
-            commits = self.by_path.get(trigger, [])
-            if len(commits) < support_floor:
+            commits = self.by_path.get(trigger)
+            if commits is None or len(commits) < support_floor:
                 continue
             counts: Counter[str] = Counter()
             evidence: dict[str, list[str]] = defaultdict(list)
@@ -226,21 +245,37 @@ def rank(
 
 
 def replay(
-    history: Sequence[Commit], settings: Settings, count: int, *, details: bool = False
+    history: Sequence[Commit],
+    settings: Settings,
+    count: int,
+    *,
+    details: bool = False,
+    lookback: int | None = None,
+    skip_trials: int = 0,
 ) -> Replay:
     """Hide one path in each of the latest eligible multi-path commits.
 
     Score against entries strictly older in the supplied newest-first ordering.
     Every trial counts, including those with new or excluded hidden paths, or
     no predictions. Output candidates are previously observed non-excluded paths.
-    Optional trial details follow newest-first order.
+    With lookback, each trial uses exactly that many earlier raw records and
+    commits without a full window are ineligible. Skip counts otherwise eligible
+    trials from newest to oldest. Trial details follow that same order.
     """
+    if lookback is not None and lookback <= 0:
+        raise ReplayRangeError("Replay lookback must be positive.")
+    if skip_trials < 0:
+        raise ReplayRangeError("Skipped replay trials must be nonnegative.")
+
     selected: set[int] = set()
-    for position, commit in enumerate(history):
+    for position in range(len(history) - (lookback or 0)):
         if len(selected) >= count:
             break
-        if 2 <= len(commit.paths) <= settings.max_files:
-            selected.add(position)
+        if 2 <= len(history[position].paths) <= settings.max_files:
+            if skip_trials:
+                skip_trials -= 1
+            else:
+                selected.add(position)
 
     if not selected:
         return Replay(trials=0, covered=0, hits=0, details=() if details else None)
@@ -249,7 +284,9 @@ def replay(
     covered = hits = excluded_hidden = 0
     frequency_covered = frequency_hits = 0
     trials: list[ReplayTrial] = []
-    for position in range(len(history) - 1, -1, -1):
+    oldest_trial = max(selected)
+    oldest_record = len(history) - 1 if lookback is None else oldest_trial + lookback
+    for position in range(oldest_record, min(selected) - 1, -1):
         commit = history[position]
         if position in selected:
             paths = sorted(commit.paths)
@@ -274,8 +311,16 @@ def replay(
                         frequency=tuple(frequent),
                         seen_in_history=hidden in index.by_path,
                         hidden_excluded=hidden_excluded,
+                        training_commits=(
+                            len(history) - position - 1
+                            if lookback is None
+                            else lookback
+                        ),
+                        eligible_training_commits=index.total,
                     )
                 )
+        if lookback is not None and position <= oldest_trial:
+            index.drop_oldest(history[position + lookback])
         index.add(commit)
     return Replay(
         trials=len(selected),

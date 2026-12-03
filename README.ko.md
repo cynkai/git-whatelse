@@ -9,7 +9,7 @@
 Python 3.10 이상과 Git 2.31 이상이 필요합니다. 데모는 임시 저장소를 만들고 실행 후 정리합니다.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.5.0/git-whatelse.pyz
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.6.0/git-whatelse.pyz
 python3 git-whatelse.pyz demo
 ```
 
@@ -18,7 +18,7 @@ python3 git-whatelse.pyz demo
 ## 내 저장소에서 사용하기
 
 ```sh
-uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.5.0'
+uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.6.0'
 git whatelse                        # 스테이징한 변경 검토
 git whatelse --worktree             # 스테이징 전 변경과 새 파일까지 검토
 git whatelse --worktree --broader   # 빈 추천 자리에 근거가 있는 후보 추가
@@ -57,3 +57,7 @@ PR에서는 작업 요약에서 근거 커밋을 바로 열 수 있고, Action �
 팀에서 별도로 검토하는 잠금 파일이나 생성물을 `.whatelse.json`의 `exclude-suggestions` 배열에 추가할 수 있습니다. 예를 들어 `["yarn.lock", "docs/generated/**"]`은 루트의 잠금 파일과 지정한 생성물 경로를 추천 목록에서 빼고, 다른 후보로 빈자리를 채웁니다. 제외된 경로를 직접 수정한 경우에는 그 변경도 추천의 근거로 사용할 수 있습니다.
 
 `--exclude-suggestion 'yarn.lock'`으로 한 번의 검토에 적용할 목록을 지정하고, `--clear-exclusions`로 나머지 설정을 유지하면서 목록만 지울 수 있습니다. PR 검토에도 대상 브랜치에 커밋된 제외 기준이 적용됩니다. [패턴 문법과 Prettier 재현 예시](README.md#exclude-paths-from-suggestions)
+
+## 동일한 조건으로 추천 평가하기
+
+`replay --revision REF --history 1200 --lookback 150 --trials 60`은 체크아웃을 바꾸지 않고 지정한 리비전에서 평가합니다. 회차마다 바로 앞 첫 부모 커밋 150개를 사용합니다. `--skip-trials 60`을 더하면 최신 60회 다음 구간을 평가할 수 있습니다. `--details --json`으로 회차별 학습 구간과 점수에 쓰인 커밋 수를 확인할 수 있습니다. [재현 명령과 공개 데이터](docs/benchmark.md)
