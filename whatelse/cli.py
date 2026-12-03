@@ -12,6 +12,7 @@ from dataclasses import asdict, dataclass
 from . import __version__
 from .analysis import Replay, Settings, Suggestion, rank, replay
 from .demo import demo_environment, demo_repository
+from .lineage import project_history
 from .repository import GitError, Repository
 
 
@@ -23,6 +24,7 @@ class Review:
     shallow: bool
     changed: list[str]
     suggestions: list[Suggestion]
+    previous_paths: dict[str, list[str]] | None = None
 
 
 def visible(value: str) -> str:
@@ -37,6 +39,7 @@ def inspect_diff(
     base: str | None,
     *,
     worktree: bool = False,
+    follow_renames: bool = False,
 ) -> Review:
     if base is None:
         tip = repo.head()
@@ -49,15 +52,37 @@ def inspect_diff(
         candidates = repo.head_paths()
         scope = "branch"
 
-    history = repo.history(tip, limit) if tip else []
-    eligible = sum(0 < len(commit.paths) <= settings.max_files for commit in history)
+    previous_paths: dict[str, list[str]] | None = {} if follow_renames else None
+    if follow_renames and tip:
+        delta = repo.staged_changes() if base is None else repo.branch_path_changes(tip)
+        bridge = repo.branch_rename_deltas(tip, limit) if base is not None else None
+        projected = project_history(
+            repo.rename_history(tip, limit),
+            candidates,
+            delta,
+            branch_deltas=bridge,
+        )
+        history = projected.commits
+        previous_paths = projected.previous_paths
+    else:
+        history = repo.history(tip, limit) if tip else []
+
+    suggestions = rank(history, changed, candidates, settings)
+    if previous_paths:
+        displayed = changed | {item.path for item in suggestions}
+        previous_paths = {
+            path: previous_paths[path]
+            for path in sorted(displayed & previous_paths.keys())
+        }
+    eligible = sum(0 < commit.edit_count <= settings.max_files for commit in history)
     return Review(
         scope,
         tip,
         eligible,
         repo.shallow(),
         sorted(changed),
-        rank(history, changed, candidates, settings),
+        suggestions,
+        previous_paths,
     )
 
 
@@ -90,6 +115,11 @@ def show_review(result: Review) -> None:
                 f"({suggestion.confidence:.0%}), {suggestion.lift:.2f}x baseline"
             )
             print("    evidence  " + "  ".join(oid[:12] for oid in suggestion.evidence))
+    if result.previous_paths:
+        print("\nEarlier paths in the evidence window")
+        for path, aliases in result.previous_paths.items():
+            names = ", ".join(visible(alias) for alias in aliases)
+            print(f"  {visible(path)}  <-  {names}")
     if result.shallow:
         print("Shallow clone: the available history limits the evidence.")
 
@@ -135,6 +165,11 @@ def make_parser() -> argparse.ArgumentParser:
         "--worktree",
         action="store_true",
         help="review staged, unstaged and untracked non-ignored files",
+    )
+    parser.add_argument(
+        "--follow-renames",
+        action="store_true",
+        help="use earlier paths across exact Git renames when reviewing a change",
     )
     parser.add_argument(
         "--json", action="store_true", help="emit a machine-readable report"
@@ -203,6 +238,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error("--base applies to review mode")
     if args.worktree and args.mode != "review":
         parser.error("--worktree applies to review mode")
+    if args.follow_renames and args.mode != "review":
+        parser.error("--follow-renames applies to review mode")
     if args.trials is not None and (args.mode != "replay" or args.trials < 1):
         parser.error("--trials requires replay mode and a positive integer")
     if args.details and (args.mode != "replay" or not args.json):
@@ -271,12 +308,16 @@ def main(argv: Sequence[str] | None = None) -> int:
                 args.history,
                 args.base,
                 worktree=args.worktree,
+                follow_renames=args.follow_renames,
             )
     except GitError as error:
         print(f"git whatelse: {visible(str(error))}", file=sys.stderr)
         return 2
     if args.json:
-        print(json.dumps(asdict(result), indent=2))
+        report = asdict(result)
+        if result.previous_paths is None:
+            del report["previous_paths"]
+        print(json.dumps(report, indent=2))
     else:
         show_review(result)
     return 0

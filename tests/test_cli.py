@@ -91,6 +91,92 @@ class CliTests(unittest.TestCase):
         self.assertEqual((score["trials"], score["covered"], score["hits"]), (4, 1, 1))
         self.assertNotIn("details", score)
 
+    def test_review_follows_committed_moves_of_trigger_and_companion(self) -> None:
+        with demo_repository() as root:
+            git(root, "restore", "--staged", "--worktree", "src/parser.py")
+            git(root, "mv", "src/parser.py", "src/flags.py")
+            git(root, "mv", "tests/test_parser.py", "tests/test_flags.py")
+            git(root, "commit", "-qm", "Move the parser and tests")
+            moved = git(root, "rev-parse", "HEAD")
+            git(root, "mv", "src/flags.py", "src/feature_flags.py")
+            git(root, "commit", "-qm", "Clarify the name")
+            with (root / "src/feature_flags.py").open("a", encoding="utf-8") as source:
+                source.write("\n# A new parser edit\n")
+
+            baseline = cli(root, "--worktree", "--json")
+            followed = cli(
+                root / "src",
+                "--worktree",
+                "--follow-renames",
+                "--json",
+                extra_env={"GIT_CEILING_DIRECTORIES": str(root.parent.resolve())},
+            )
+
+        self.assertEqual(baseline.returncode, 0, baseline.stderr)
+        self.assertEqual(followed.returncode, 0, followed.stderr)
+        self.assertEqual(json.loads(baseline.stdout)["suggestions"], [])
+        self.assertNotIn("previous_paths", json.loads(baseline.stdout))
+        report = json.loads(followed.stdout)
+        self.assertEqual(report["eligible_commits"], 10)
+        self.assertEqual(
+            report["previous_paths"],
+            {
+                "src/feature_flags.py": ["src/flags.py", "src/parser.py"],
+                "tests/test_flags.py": ["tests/test_parser.py"],
+            },
+        )
+        suggestion = report["suggestions"][0]
+        self.assertEqual(suggestion["path"], "tests/test_flags.py")
+        self.assertEqual(suggestion["trigger"], "src/feature_flags.py")
+        self.assertEqual(
+            (suggestion["together"], suggestion["trigger_commits"]), (4, 5)
+        )
+        self.assertNotIn(moved, suggestion["evidence"])
+
+    def test_staged_move_keeps_history_without_including_moved_companion(self) -> None:
+        with demo_repository() as root:
+            git(root, "restore", "--staged", "--worktree", "src/parser.py")
+            git(root, "mv", "src/parser.py", "src/flags.py")
+            first = cli(root, "--follow-renames", "--json")
+            git(root, "mv", "tests/test_parser.py", "tests/test_flags.py")
+            second = cli(root, "--follow-renames", "--json")
+
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertEqual(second.returncode, 0, second.stderr)
+        suggestion = json.loads(first.stdout)["suggestions"][0]
+        self.assertEqual(
+            (suggestion["path"], suggestion["trigger"]),
+            ("tests/test_parser.py", "src/flags.py"),
+        )
+        self.assertEqual(json.loads(second.stdout)["suggestions"], [])
+
+    def test_branch_move_then_edit_uses_current_name_and_base_history(self) -> None:
+        with demo_repository() as root:
+            git(root, "restore", "--staged", "--worktree", "src/parser.py")
+            base = git(root, "rev-parse", "HEAD")
+            git(root, "switch", "--quiet", "-c", "topic")
+            git(root, "mv", "src/parser.py", "src/flags.py")
+            git(root, "commit", "-qm", "Move parser")
+            with (root / "src/flags.py").open("a", encoding="utf-8") as source:
+                source.write(
+                    "\n# A completely different change follows the move.\n" * 10
+                )
+            git(root, "commit", "-qam", "Edit the moved parser")
+            result = cli(root, "--base", "main", "--follow-renames", "--json")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["history_tip"], base)
+        self.assertEqual(report["previous_paths"], {"src/flags.py": ["src/parser.py"]})
+        suggestion = report["suggestions"][0]
+        self.assertEqual(
+            (suggestion["path"], suggestion["trigger"]),
+            ("tests/test_parser.py", "src/flags.py"),
+        )
+        self.assertEqual(
+            (suggestion["together"], suggestion["trigger_commits"]), (4, 5)
+        )
+
     def test_replay_details_match_the_reported_hits(self) -> None:
         with demo_repository() as root:
             result = cli(
@@ -135,6 +221,7 @@ class CliTests(unittest.TestCase):
                 (("replay", "--base", "main"), "--base applies"),
                 (("--trials", "1"), "--trials requires"),
                 (("replay", "--details"), "--details requires"),
+                (("replay", "--follow-renames"), "--follow-renames applies"),
                 (("--top", "0"), "must be positive"),
                 (("--min-lift", "inf"), "finite"),
                 (("--min-confidence", "nan"), "between 0 and 1"),

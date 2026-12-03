@@ -11,7 +11,7 @@
 Download the single-file CLI and run the built-in example. You need Python 3.10+ and Git 2.31+. The demo creates its own temporary repository and cleans it up when it finishes.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.2.0/git-whatelse.pyz
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.3.0/git-whatelse.pyz
 python3 git-whatelse.pyz demo
 ```
 
@@ -30,7 +30,7 @@ On your own repository, the evidence IDs open with `git show <id>`. The CLI read
 Install the Git subcommand with [uv](https://docs.astral.sh/uv/) or `pipx`. Git finds the installed `git-whatelse` executable on your PATH.
 
 ```sh
-uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.2.0'
+uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.3.0'
 ```
 
 | From a working tree | What you get |
@@ -38,6 +38,7 @@ uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.2.0'
 | `git whatelse` | Companion files for the staged diff |
 | `git whatelse --worktree` | Review staged, unstaged and untracked non-ignored paths together |
 | `git whatelse --worktree --broader` | Fill unused slots with additional evidence-backed candidates |
+| `git whatelse --worktree --follow-renames` | Find evidence under earlier names and show suggestions under current paths |
 | `git whatelse --base origin/main` | Review of committed changes since the merge base, using history up to that base |
 | `git whatelse --json` | Paths, counts, scores and full evidence IDs |
 | `git whatelse replay --broader --details --json` | Compare each hidden file with both co-change and frequency predictions |
@@ -53,11 +54,30 @@ The default review looks back up to 500 first-parent commits. It requires at lea
 
 - A merge counts once, using its change against its first parent. Root commits, empty changes and commits touching more than 25 paths contribute no evidence.
 - A suggestion must still be tracked in the index for staged or working-tree review, or present in HEAD for branch review. Paths already in the reviewed diff are excluded.
-- Renames start a new path history. Shallow clones have less evidence, and a young repository may produce no suggestions. A common edit pattern is a reason to look at a file. The reviewer decides whether it needs a change.
+- Shallow clones have less evidence, and a young repository may produce no suggestions. A common edit pattern is a reason to look at a file. The reviewer decides whether it needs a change.
 
 Use `--broader` to fill open slots after the default recommendations. Additional candidates need at least two joint changes, 20% confidence and the same lift threshold. `--min-support` and `--min-confidence` control the first pass. The CLI labels these extra results `[broader]`; JSON sets their `broader` field to true.
 
 For an early review before staging, `--worktree` combines the index and working tree. It skips Git clean filters and can report extra changes for filtered paths. It includes submodule checkout changes. To review edits inside a submodule, run the command from that submodule.
+
+## Keep evidence after a move
+
+Use `--follow-renames` with staged, working-tree or branch review. It follows the exact-content moves recognized by Git, uses current names in suggestions, and lists earlier paths near the evidence. A historical move contributes a path transition. Its accompanying edits can contribute evidence. When a path is added again, it starts a new lifetime.
+
+Branch review traces exact moves through first-parent commits back to the merge base within the `--history` limit. For a base outside that chain or beyond the limit, it uses the exact moves in the base-to-HEAD diff. Branch commits establish path lineage, while evidence still comes from the base and its ancestors. Worktree review uses committed and staged moves. Stage an untracked destination to connect a pending move. Copies and moves with simultaneous content edits can start a fresh history. Exact matching can be ambiguous when multiple paths have identical content. Replay continues to measure the existing path-based rules. [Git rename detection](https://git-scm.com/docs/git-diff#Documentation/git-diff.txt---find-renamesltngt)
+
+At PyPA Packaging’s pinned source-layout migration, manually editing `src/packaging/version.py` produced zero suggestions in ordinary review. With `--follow-renames`, the tool found `tests/test_version.py` in 15 of 25 earlier edits. An edit to `src/packaging/tags.py` similarly recovered `tests/test_tags.py` with 29 of 40. These are simulated edits at a real migration. [Migration commit](https://github.com/pypa/packaging/commit/df5f9dcbbfe797bbf23691c370348b18531ad7bd)
+
+Reproduce the version example in a disposable checkout with the CLI installed.
+
+```sh
+git clone https://github.com/pypa/packaging.git packaging-rename-demo
+cd packaging-rename-demo
+git switch --detach df5f9dcbbfe797bbf23691c370348b18531ad7bd
+printf '\n# git-whatelse reproducible trial\n' >> src/packaging/version.py
+git whatelse --worktree --history 420
+git whatelse --worktree --history 420 --follow-renames
+```
 
 ## Does it work in your repository?
 
@@ -102,10 +122,10 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: cynkai/git-whatelse@v0.2.0
+      - uses: cynkai/git-whatelse@v0.3.0
 ```
 
-Set `broader: 'true'` under the action's `with` block to include broader suggestions. You can also pass `history`, `top`, `min-support`, `min-confidence`, `min-lift` and `max-files` to match your local settings. For a manual workflow, set `base` to a locally available ref or commit.
+Set `broader: 'true'` under the action's `with` block to include broader suggestions or `follow-renames: 'true'` to trace file moves. You can also pass `history`, `top`, `min-support`, `min-confidence`, `min-lift` and `max-files` to match your local settings. For a manual workflow, set `base` to a locally available ref or commit.
 
 ## Development
 
