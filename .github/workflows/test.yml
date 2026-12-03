@@ -35,7 +35,8 @@ jobs:
           mkdir -p .whatelse-ci
           printf 'source\n' > .whatelse-ci/source.txt
           printf 'test\n' > .whatelse-ci/test.txt
-          printf '%s\n' '{"min-support":1,"min-lift":1,"follow-renames":true}' > .whatelse.json
+          printf 'lock\n' > .whatelse-ci/generated.lock
+          printf '%s\n' '{"min-support":1,"min-lift":1,"follow-renames":true,"exclude-suggestions":["**/*.lock"]}' > .whatelse.json
           git add .whatelse-ci .whatelse.json
           git commit -m 'Record a source and test co-change'
           echo "base=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
@@ -44,6 +45,21 @@ jobs:
           printf 'new source\n' >> .whatelse-ci/moved.txt
           printf '%s\n' '{"min-support":999}' > .whatelse.json
           git commit -am 'Update the source and propose a new policy'
+      - name: Check shared suggestion exclusions
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          WHATELSE_TEST_BASE: ${{ steps.fixture.outputs.base }}
+        run: |
+          set -euo pipefail
+          git whatelse --base="$WHATELSE_TEST_BASE" --json | python3 -c '
+          import json, sys
+          report = json.load(sys.stdin)
+          assert report["exclude_suggestions"] == ["**/*.lock"]
+          paths = [item["path"] for item in report["suggestions"]]
+          assert ".whatelse-ci/test.txt" in paths
+          assert all(not path.endswith(".lock") for path in paths)
+          '
       - uses: ./
         if: runner.os == 'Linux'
         with:

@@ -15,6 +15,9 @@ inputs:
     description: Read shared settings from .whatelse.json at the base revision
     required: false
     default: 'true'
+  exclude-suggestions:
+    description: JSON array of excluded suggestion paths or patterns; [] clears base settings
+    required: false
   history:
     description: Maximum first-parent commits to inspect (CLI default 500)
     required: false
@@ -43,6 +46,7 @@ runs:
         WHATELSE_BROADER: ${{ inputs.broader }}
         WHATELSE_FOLLOW_RENAMES: ${{ inputs.follow-renames }}
         WHATELSE_USE_CONFIG: ${{ inputs.use-config }}
+        WHATELSE_EXCLUDE_SUGGESTIONS: ${{ inputs.exclude-suggestions }}
         WHATELSE_HISTORY: ${{ inputs.history }}
         WHATELSE_TOP: ${{ inputs.top }}
         WHATELSE_MIN_SUPPORT: ${{ inputs.min-support }}

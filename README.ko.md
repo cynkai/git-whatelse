@@ -9,7 +9,7 @@
 Python 3.10 이상과 Git 2.31 이상이 필요합니다. 데모는 임시 저장소를 만들고 실행 후 정리합니다.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.4.0/git-whatelse.pyz
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.5.0/git-whatelse.pyz
 python3 git-whatelse.pyz demo
 ```
 
@@ -18,7 +18,7 @@ python3 git-whatelse.pyz demo
 ## 내 저장소에서 사용하기
 
 ```sh
-uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.4.0'
+uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.5.0'
 git whatelse                        # 스테이징한 변경 검토
 git whatelse --worktree             # 스테이징 전 변경과 새 파일까지 검토
 git whatelse --worktree --broader   # 빈 추천 자리에 근거가 있는 후보 추가
@@ -51,3 +51,9 @@ PR에서는 작업 요약에서 근거 커밋을 바로 열 수 있고, Action �
 ```
 
 로컬 검토와 `replay`는 작업 트리의 파일을 읽습니다. PR 검토와 `--base` 검토는 대상 브랜치에 커밋된 설정을 사용합니다. 개별 명령과 Action에 명시한 옵션은 파일보다 우선합니다. `git whatelse config --json`으로 적용값과 출처를 확인하고, `--no-config`로 기본값에서 시작할 수 있습니다. [지원 옵션과 적용 순서](README.md#share-settings-with-your-team)
+
+## 추천에서 특정 경로 제외하기
+
+팀에서 별도로 검토하는 잠금 파일이나 생성물을 `.whatelse.json`의 `exclude-suggestions` 배열에 추가할 수 있습니다. 예를 들어 `["yarn.lock", "docs/generated/**"]`은 루트의 잠금 파일과 지정한 생성물 경로를 추천 목록에서 빼고, 다른 후보로 빈자리를 채웁니다. 제외된 경로를 직접 수정한 경우에는 그 변경도 추천의 근거로 사용할 수 있습니다.
+
+`--exclude-suggestion 'yarn.lock'`으로 한 번의 검토에 적용할 목록을 지정하고, `--clear-exclusions`로 나머지 설정을 유지하면서 목록만 지울 수 있습니다. PR 검토에도 대상 브랜치에 커밋된 제외 기준이 적용됩니다. [패턴 문법과 Prettier 재현 예시](README.md#exclude-paths-from-suggestions)

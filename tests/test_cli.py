@@ -91,6 +91,53 @@ class CliTests(unittest.TestCase):
         self.assertEqual((score["trials"], score["covered"], score["hits"]), (4, 1, 1))
         self.assertNotIn("details", score)
 
+    def test_policy_exclusions_can_be_replaced_or_cleared(self) -> None:
+        with demo_repository() as root:
+            (root / ".whatelse.json").write_text(
+                '{"exclude-suggestions": ["tests/**"]}', encoding="utf-8"
+            )
+            filtered = cli(root, "--json")
+            overridden = cli(root, "--exclude-suggestion", "*.md", "--json")
+            cleared = cli(root, "--clear-exclusions", "--json")
+
+        for result in (filtered, overridden, cleared):
+            self.assertEqual(result.returncode, 0, result.stderr)
+        hidden = json.loads(filtered.stdout)
+        self.assertEqual(hidden["exclude_suggestions"], ["tests/**"])
+        self.assertEqual(hidden["suggestions"], [])
+        self.assertEqual(hidden["changed"], ["src/parser.py"])
+        self.assertEqual(hidden["eligible_commits"], 10)
+        override = json.loads(overridden.stdout)
+        self.assertEqual(override["exclude_suggestions"], ["*.md"])
+        self.assertEqual(override["suggestions"][0]["path"], "tests/test_parser.py")
+        no_exclusions = json.loads(cleared.stdout)
+        self.assertNotIn("exclude_suggestions", no_exclusions)
+        self.assertEqual(no_exclusions["suggestions"], override["suggestions"])
+
+    def test_replay_keeps_its_hidden_sample_after_suggestion_exclusion(self) -> None:
+        with demo_repository() as root:
+            args = ("replay", "--trials", "4", "--details", "--json")
+            before = cli(root, *args)
+            after = cli(root, *args, "--exclude-suggestion", "**")
+
+        self.assertEqual(before.returncode, 0, before.stderr)
+        self.assertEqual(after.returncode, 0, after.stderr)
+        baseline = json.loads(before.stdout)
+        report = json.loads(after.stdout)
+        self.assertEqual(report["trials"], 4)
+        self.assertEqual(report["excluded_hidden"], 4)
+        self.assertEqual(report["hits"], 0)
+        self.assertEqual(report["frequency_hits"], 0)
+        self.assertNotIn("excluded_hidden", baseline)
+        for trial, original in zip(report["details"], baseline["details"], strict=True):
+            self.assertEqual(
+                (trial["oid"], trial["hidden"]), (original["oid"], original["hidden"])
+            )
+            self.assertTrue(trial["hidden_excluded"])
+            self.assertEqual(trial["suggestions"], [])
+            self.assertEqual(trial["frequency"], [])
+            self.assertNotIn("hidden_excluded", original)
+
     def test_policy_from_repository_root_and_explicit_flags_take_precedence(
         self,
     ) -> None:
@@ -189,6 +236,22 @@ class CliTests(unittest.TestCase):
                 "--json",
                 extra_env={"GIT_CEILING_DIRECTORIES": str(root.parent.resolve())},
             )
+            old_path = cli(
+                root,
+                "--worktree",
+                "--follow-renames",
+                "--exclude-suggestion",
+                "tests/test_parser.py",
+                "--json",
+            )
+            current_path = cli(
+                root,
+                "--worktree",
+                "--follow-renames",
+                "--exclude-suggestion",
+                "tests/test_flags.py",
+                "--json",
+            )
 
         self.assertEqual(baseline.returncode, 0, baseline.stderr)
         self.assertEqual(followed.returncode, 0, followed.stderr)
@@ -210,6 +273,10 @@ class CliTests(unittest.TestCase):
             (suggestion["together"], suggestion["trigger_commits"]), (4, 5)
         )
         self.assertNotIn(moved, suggestion["evidence"])
+        self.assertEqual(old_path.returncode, 0, old_path.stderr)
+        self.assertEqual(current_path.returncode, 0, current_path.stderr)
+        self.assertEqual(json.loads(old_path.stdout)["suggestions"], [suggestion])
+        self.assertEqual(json.loads(current_path.stdout)["suggestions"], [])
 
     def test_staged_move_keeps_history_without_including_moved_companion(self) -> None:
         with demo_repository() as root:
@@ -299,6 +366,7 @@ class CliTests(unittest.TestCase):
                 (("replay", "--base", "main"), "--base applies"),
                 (("--trials", "1"), "--trials requires"),
                 (("replay", "--details"), "--details requires"),
+                (("--exclude-suggestion", "../*"), "--exclude-suggestion"),
                 (("replay", "--follow-renames"), "--follow-renames applies"),
                 (("--top", "0"), "must be positive"),
                 (("--min-lift", "inf"), "finite"),

@@ -127,6 +127,54 @@ class RankingTests(unittest.TestCase):
             rank(history, {"a"}, None, Settings(broader=True, min_lift=2)), []
         )
 
+    def test_exclusion_leaves_triggers_scores_and_bulk_threshold_intact(self) -> None:
+        history = history_of(
+            *("vendor/input generated/output tests/keep",) * 3,
+            "generated/only",
+            "noise",
+            "vendor/input generated/bulk-a generated/bulk-b tests/keep",
+        )
+        changed = {"vendor/input"}
+        original = rank(history, changed, None, Settings(max_files=3))
+        settings = Settings(
+            top=1, max_files=3, exclude_suggestions=("generated/**", "vendor/**")
+        )
+
+        filtered = rank(history, changed, None, settings)
+
+        self.assertEqual(
+            [row.path for row in original], ["generated/output", "tests/keep"]
+        )
+        self.assertEqual(filtered, original[1:])
+        self.assertEqual(filtered[0].trigger, "vendor/input")
+        self.assertEqual(filtered[0].eligible_commits, 5)
+        self.assertEqual(filtered[0].candidate_commits, 3)
+
+    def test_exclusion_refills_a_broader_suggestion_slot(self) -> None:
+        history = history_of(
+            "a strong generated/zeta",
+            "a strong generated/zeta",
+            "a strong",
+            "a alpha",
+            "a alpha",
+            "generated/zeta",
+            "x",
+            "x",
+            "x",
+            "x",
+        )
+        settings = Settings(broader=True, top=2, exclude_suggestions=("generated/**",))
+
+        filtered = rank(history, {"a"}, None, settings)
+
+        self.assertEqual(
+            [(row.path, row.broader) for row in filtered],
+            [
+                ("strong", False),
+                ("alpha", True),
+            ],
+        )
+
 
 class ReplayTests(unittest.TestCase):
     def test_score_counts_cold_start_and_abstentions(self) -> None:
@@ -238,3 +286,61 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(trials[0].suggestions, ())
         self.assertEqual(trials[0].frequency, ("c", "d"))
         self.assertEqual(replay([], settings, 1, details=True).details, ())
+
+    def test_exclusion_does_not_resample_hidden_paths_or_reduce_the_denominator(
+        self,
+    ) -> None:
+        history = history_of(
+            "generated/a visible",
+            *("generated/a visible tests/alt",) * 3,
+            "noise",
+            "noise2",
+        )
+        settings = Settings(top=1)
+        original = replay(history, settings, 3, details=True)
+
+        filtered = replay(
+            history,
+            replace(settings, exclude_suggestions=("generated/**",)),
+            3,
+            details=True,
+        )
+
+        old_trials = original.details
+        new_trials = filtered.details
+        assert old_trials is not None and new_trials is not None
+        self.assertEqual(filtered.trials, original.trials)
+        self.assertEqual(
+            [
+                (trial.oid, trial.hidden, trial.visible, trial.seen_in_history)
+                for trial in new_trials
+            ],
+            [
+                (trial.oid, trial.hidden, trial.visible, trial.seen_in_history)
+                for trial in old_trials
+            ],
+        )
+        self.assertEqual(
+            filtered.excluded_hidden, sum(trial.hidden_excluded for trial in new_trials)
+        )
+        self.assertEqual(old_trials[0].hidden, "generated/a")
+        self.assertEqual(old_trials[0].suggestions, ("generated/a",))
+        self.assertEqual(old_trials[0].frequency, ("generated/a",))
+        self.assertTrue(new_trials[0].hidden_excluded)
+        self.assertEqual(new_trials[0].suggestions, ("tests/alt",))
+        self.assertEqual(new_trials[0].frequency, ("tests/alt",))
+        self.assertEqual(filtered.hits, original.hits - 1)
+        self.assertLess(filtered.frequency_hits, original.frequency_hits)
+
+    def test_a_first_seen_hidden_path_is_still_counted_as_excluded(self) -> None:
+        history = history_of("generated/a visible", "noise")
+
+        result = replay(
+            history, Settings(exclude_suggestions=("generated/**",)), 1, details=True
+        )
+
+        self.assertEqual((result.trials, result.excluded_hidden), (1, 1))
+        trials = result.details
+        assert trials is not None
+        self.assertTrue(trials[0].hidden_excluded)
+        self.assertFalse(trials[0].seen_in_history)
