@@ -11,7 +11,7 @@
 Download the single-file CLI and run the built-in example. You need Python 3.10+ and Git 2.31+. The demo creates its own temporary repository and cleans it up when it finishes.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.17.0/git-whatelse.pyz
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.18.0/git-whatelse.pyz
 python3 git-whatelse.pyz demo
 ```
 
@@ -30,7 +30,7 @@ On your own repository, the evidence IDs open with `git show <id>`. The CLI read
 Install the Git subcommand with [uv](https://docs.astral.sh/uv/) or `pipx`. Git finds the installed `git-whatelse` executable on your PATH.
 
 ```sh
-uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.17.0'
+uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.18.0'
 ```
 
 | From a working tree | What you get |
@@ -41,6 +41,7 @@ uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.17.0'
 | `git whatelse --worktree --broader` | Fill unused slots with additional evidence-backed candidates |
 | `git whatelse --worktree --follow-renames` | Find evidence under earlier names and show suggestions under current paths |
 | `git whatelse --exclude-suggestion 'yarn.lock'` | Fill recommendation slots with other candidates |
+| `git whatelse --include-suggestion 'tests/**'` | Rank recommendations within the test directory |
 | `git whatelse --base origin/main` | Review of committed changes since the merge base, using history up to that base |
 | `git whatelse --json` | Paths, counts, scores and full evidence IDs |
 | `git whatelse --markdown` | Copy a review summary into a pull request or a document |
@@ -87,7 +88,7 @@ Add `exclude-suggestions` to the repository policy for paths your team already r
 
 The filter applies to both recommendation methods before the top-K limit. Historical counts and visible changed paths still contribute to the scores, and rename-aware review matches the displayed current path. Replay keeps the same hidden paths and trial count. With exclusions active it reports `excluded_hidden`, and `--details --json` identifies each `hidden_excluded` trial. Excluded hidden paths count as misses for both methods.
 
-Repeat `--exclude-suggestion PATTERN` to replace the policy list for one run. Use `--clear-exclusions` to use all candidates while keeping the other policy settings. The Action accepts a JSON array in the `exclude-suggestions` input. Set it to `'[]'` to clear the list for a workflow run.
+Repeat `--exclude-suggestion PATTERN` to replace the policy list for one run. Use `--clear-exclusions` to remove exclusions while keeping the other policy settings. The Action accepts a JSON array in the `exclude-suggestions` input. Set it to `'[]'` to clear the list for a workflow run.
 
 At a pinned Prettier revision, a simulated edit to `plugin-oxc.js` put `yarn.lock` in the top three. With that path excluded, `knip.config.js` filled the slot. The scores and evidence for `package.json` and `plugin-yuku.js` were identical. [Pinned revision](https://github.com/prettier/prettier/commit/e881247bf79f12064ed11632d46240ccc9a51ebe)
 
@@ -98,6 +99,25 @@ git switch --detach e881247bf79f12064ed11632d46240ccc9a51ebe
 printf '\n// git-whatelse exclusion trial\n' >> scripts/build/packages/plugin-oxc.js
 git whatelse --worktree --no-config
 git whatelse --worktree --no-config --exclude-suggestion 'yarn.lock'
+```
+
+## Limit suggestions to matching paths
+
+```sh
+git whatelse --worktree --include-suggestion 'tests/**' --include-suggestion '**/*_test.go'
+git whatelse replay --include-suggestion 'tests/**' --details --json
+```
+
+With an allowlist, a candidate qualifies for ranking when it matches any supplied pattern and passes the existing exclusions. The command applies the filter before the recommendation limit, using the same history and changed paths for scoring. `explain` reports when a path falls outside the allowlist.
+
+Add an `include-suggestions` array to `.whatelse.json` or pass the array to the GitHub Action input of the same name. Repeated CLI flags replace the policy list. Use `--clear-inclusions` or an empty Action array to clear it for one run. Replay uses the same held-out trials and marks hidden files outside the list with `hidden_outside_inclusions` in detailed JSON. They remain in the hit-rate denominator.
+
+In a clean checkout of the pinned Click revision, edit `src/click/testing.py` and compare these runs. The tests-only list is `tests/test_testing.py`, `tests/test_termui.py` and `tests/test_arguments.py` in order. [Pinned Click revision](https://github.com/pallets/click/commit/08b803cf32ceb2ae6a772c62d5da42757a897d44)
+
+```sh
+printf '\n# Suggestion filter trial\n' >> src/click/testing.py
+git whatelse --worktree --no-config --broader --history 150
+git whatelse --worktree --no-config --broader --history 150 --include-suggestion 'tests/**'
 ```
 
 ## What earns a suggestion?
@@ -279,7 +299,7 @@ git whatelse replay --compare-policy top-five.json --compare-policy confidence-5
 
 The baseline uses the effective settings from `.whatelse.json` and your command-line flags. With `--revision`, the baseline reads its policy from the pinned commit. The candidate JSON file is read from disk, with relative paths interpreted from the command's working directory. It overrides only the keys you list, including ones set by flags. `--no-config` skips the repository policy and still reads the explicit candidate file.
 
-The candidate can set `top`, `min-support`, `min-confidence`, `min-lift`, `broader` and `exclude-suggestions`. Set `"broader": false` to disable broader suggestions or `"exclude-suggestions": []` to clear exclusions. Every policy uses the same historical sample and path-tracking options, with its own `top` limit. Use either `--compare-policy` or `--compare` on a run.
+The candidate can set `top`, `min-support`, `min-confidence`, `min-lift`, `broader`, `exclude-suggestions` and `include-suggestions`. Set `"broader": false` to disable broader suggestions or use an empty path array to clear the corresponding filter. Every policy uses the same historical sample and path-tracking options, with its own `top` limit. Use either `--compare-policy` or `--compare` on a run.
 
 Repeat `--compare-policy` to evaluate several files in one run. Each file is applied independently to the shared baseline. With two or more files, JSON contains a `candidates` array in command-line order. Add `--details --json` for each policy's paired predictions. [Policy comparison benchmark](docs/benchmark.md#compare-a-proposed-ranking-policy)
 
@@ -310,7 +330,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: cynkai/git-whatelse@v0.17.0
+      - uses: cynkai/git-whatelse@v0.18.0
 ```
 
 Set `broader: 'true'` under the action's `with` block to include broader suggestions or `follow-renames: 'true'` to trace file moves. Use the target branch's [shared policy](#share-settings-with-your-team) for the whole team, or pass `history`, `top`, `min-support`, `min-confidence`, `min-lift` and `max-files` for a workflow override. For a manual workflow, set `base` to a locally available ref or commit.

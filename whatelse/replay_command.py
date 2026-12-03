@@ -125,6 +125,8 @@ def print_replay(
                     del trial["eligible_training_commits"]
                 if not policy.exclude_suggestions:
                     del trial["hidden_excluded"]
+                if not policy.include_suggestions:
+                    del trial["hidden_outside_inclusions"]
                 if not options.tracked_only:
                     del trial["hidden_tracked"]
         if policy.broader:
@@ -135,6 +137,10 @@ def print_replay(
             report["exclude_suggestions"] = policy.exclude_suggestions
         else:
             del report["excluded_hidden"]
+        if policy.include_suggestions:
+            report["include_suggestions"] = policy.include_suggestions
+        else:
+            del report["outside_inclusions_hidden"]
         if options.tracked_only:
             report["tracked_only"] = True
         else:
@@ -174,4 +180,8 @@ def print_replay(
         if policy.exclude_suggestions:
             print(
                 f"Hidden paths excluded from suggestions  {fraction(score.excluded_hidden, score.trials)}"
+            )
+        if policy.include_suggestions:
+            print(
+                f"Hidden paths outside suggestion inclusions  {fraction(score.outside_inclusions_hidden, score.trials)}"
             )

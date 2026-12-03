@@ -9,7 +9,7 @@
 Python 3.10 이상과 Git 2.31 이상이 필요합니다. 데모는 임시 저장소를 만들고 실행 후 정리합니다.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.17.0/git-whatelse.pyz
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.18.0/git-whatelse.pyz
 python3 git-whatelse.pyz demo
 ```
 
@@ -18,7 +18,7 @@ python3 git-whatelse.pyz demo
 ## 내 저장소에서 사용하기
 
 ```sh
-uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.17.0'
+uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.18.0'
 git whatelse                        # 스테이징한 변경 검토
 git whatelse --worktree             # 스테이징 전 변경과 새 파일까지 검토
 git whatelse --worktree --focus 'src/**'  # 소스 변경을 기준으로 추천
@@ -60,6 +60,10 @@ PR에서는 작업 요약에서 근거 커밋을 바로 열 수 있고, Action �
 팀에서 별도로 검토하는 잠금 파일이나 생성물을 `.whatelse.json`의 `exclude-suggestions` 배열에 추가할 수 있습니다. 예를 들어 `["yarn.lock", "docs/generated/**"]`은 루트의 잠금 파일과 지정한 생성물 경로를 추천 목록에서 빼고, 다른 후보로 빈자리를 채웁니다. 제외된 경로를 직접 수정한 경우에는 그 변경도 추천의 근거로 사용할 수 있습니다.
 
 `--exclude-suggestion 'yarn.lock'`으로 한 번의 검토에 적용할 목록을 지정하고, `--clear-exclusions`로 나머지 설정을 유지하면서 목록만 지울 수 있습니다. PR 검토에도 대상 브랜치에 커밋된 제외 기준이 적용됩니다. [패턴 문법과 Prettier 재현 예시](README.md#exclude-paths-from-suggestions)
+
+## 추천 후보 경로 제한하기
+
+`git whatelse --worktree --include-suggestion 'tests/**'`는 추천 후보를 테스트 경로로 제한합니다. 후보 필터를 추천 개수 상한보다 먼저 적용하므로, 기준을 충족한 다음 테스트 파일이 빈자리를 채울 수 있습니다. 이미 설정한 제외 패턴도 적용됩니다. 팀 정책과 GitHub Action에서는 `include-suggestions` 배열을 사용합니다. [후보 범위 설정과 Click 재현](README.md#limit-suggestions-to-matching-paths)
 
 ## 동일한 조건으로 추천 평가하기
 

@@ -18,6 +18,7 @@ class PolicyTests(unittest.TestCase):
             broader=True,
             follow_renames=True,
             exclude_suggestions=("docs/**",),
+            include_suggestions=("src/**",),
         )
         policy = parse_comparison(b"{}", baseline)
         self.assertEqual(policy, baseline)
@@ -123,6 +124,74 @@ class PolicyTests(unittest.TestCase):
                 self.assertRaisesRegex(PolicyError, "exclude-suggestions"),
             ):
                 parse(json.dumps({"exclude-suggestions": value}).encode())
+
+    def test_inclusion_patterns_are_validated_and_forwarded_to_settings(self) -> None:
+        policy = parse(b'{"include-suggestions":["src/**","tests/**","src/**"]}')
+        self.assertEqual(policy.include_suggestions, ("src/**", "tests/**"))
+        self.assertEqual(
+            policy.settings().include_suggestions, policy.include_suggestions
+        )
+
+    def test_empty_inclusions_retain_unrestricted_defaults(self) -> None:
+        policy = parse(b'{"include-suggestions":[]}')
+        self.assertEqual(policy, Policy())
+        self.assertEqual(policy.settings(), Settings())
+
+    def test_comparison_inclusions_replace_or_clear_without_changing_exclusions(
+        self,
+    ) -> None:
+        baseline = Policy(
+            include_suggestions=("src/**",), exclude_suggestions=("**/*.lock",)
+        )
+        for patterns in ([], ["tests/**"], ["src/**", "tests/**"]):
+            with self.subTest(patterns=patterns):
+                policy = parse_comparison(
+                    json.dumps({"include-suggestions": patterns}).encode(), baseline
+                )
+                self.assertEqual(policy.include_suggestions, tuple(patterns))
+                self.assertEqual(policy.exclude_suggestions, ("**/*.lock",))
+                self.assertEqual(baseline.include_suggestions, ("src/**",))
+
+    def test_comparison_exclusion_override_preserves_inclusions(self) -> None:
+        baseline = Policy(
+            include_suggestions=("src/**",), exclude_suggestions=("**/*.lock",)
+        )
+        policy = parse_comparison(b'{"exclude-suggestions":[]}', baseline)
+        self.assertEqual(policy.include_suggestions, ("src/**",))
+        self.assertEqual(policy.exclude_suggestions, ())
+
+    def test_inclusion_policy_rejects_bad_types_and_patterns(self) -> None:
+        for value in (
+            None,
+            True,
+            "src/**",
+            {},
+            [1],
+            [None],
+            [False],
+            [[]],
+            ["../secret"],
+            ["!src/**"],
+            ["src/**.py"],
+            ["/src/**"],
+            [""],
+        ):
+            raw = json.dumps({"include-suggestions": value}).encode()
+            with (
+                self.subTest(value=value),
+                self.assertRaisesRegex(PolicyError, "include-suggestions"),
+            ):
+                parse(raw)
+            with (
+                self.subTest(comparison_value=value),
+                self.assertRaisesRegex(PolicyError, "include-suggestions"),
+            ):
+                parse_comparison(raw, Policy(include_suggestions=("src/**",)))
+
+    def test_duplicate_inclusion_keys_are_rejected(self) -> None:
+        raw = b'{"include-suggestions":[],"include-suggestions":["src/**"]}'
+        with self.assertRaisesRegex(PolicyError, "Duplicate policy key"):
+            parse(raw)
 
     def test_empty_policy_matches_existing_ranking_defaults(self) -> None:
         policy = parse(b"{}")

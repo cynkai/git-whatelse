@@ -30,6 +30,7 @@ class Policy:
     broader: bool = False
     follow_renames: bool = False
     exclude_suggestions: tuple[str, ...] = ()
+    include_suggestions: tuple[str, ...] = ()
 
     def settings(self) -> Settings:
         return Settings(
@@ -40,6 +41,7 @@ class Policy:
             top=self.top,
             broader=self.broader,
             exclude_suggestions=self.exclude_suggestions,
+            include_suggestions=self.include_suggestions,
         )
 
 
@@ -83,23 +85,23 @@ def _boolean(values: dict[str, JsonValue], key: str, default: bool) -> bool:
     return value
 
 
-def _exclusions(
-    values: dict[str, JsonValue], default: tuple[str, ...]
+def _patterns(
+    values: dict[str, JsonValue], key: str, default: tuple[str, ...]
 ) -> tuple[str, ...]:
-    if "exclude-suggestions" not in values:
+    if key not in values:
         return default
-    value = values["exclude-suggestions"]
+    value = values[key]
     if not isinstance(value, list):
-        raise PolicyError("exclude-suggestions must be an array of path patterns.")
+        raise PolicyError(f"{key} must be an array of path patterns.")
     patterns: list[str] = []
     for item in value:
         if not isinstance(item, str):
-            raise PolicyError("exclude-suggestions must contain only strings.")
+            raise PolicyError(f"{key} must contain only strings.")
         patterns.append(item)
     try:
         return validate_patterns(patterns)
     except PathPatternError as error:
-        raise PolicyError(f"exclude-suggestions: {error}") from error
+        raise PolicyError(f"{key}: {error}") from error
 
 
 def parse(raw: bytes) -> Policy:
@@ -145,6 +147,7 @@ def _parse(raw: bytes, defaults: Policy, *, comparison: bool) -> Policy:
         "broader",
         "follow-renames",
         "exclude-suggestions",
+        "include-suggestions",
     }
     unknown = values.keys() - supported
     if unknown:
@@ -154,7 +157,7 @@ def _parse(raw: bytes, defaults: Policy, *, comparison: bool) -> Policy:
     if comparison and restricted:
         raise PolicyError(
             f"Comparison policy cannot set {min(restricted)!r}. "
-            "Use top, min-support, min-confidence, min-lift, broader, "
+            "Use top, min-support, min-confidence, min-lift, broader, include-suggestions, "
             "or exclude-suggestions."
         )
 
@@ -173,5 +176,10 @@ def _parse(raw: bytes, defaults: Policy, *, comparison: bool) -> Policy:
         max_files=_integer(values, "max-files", defaults.max_files),
         broader=_boolean(values, "broader", defaults.broader),
         follow_renames=_boolean(values, "follow-renames", defaults.follow_renames),
-        exclude_suggestions=_exclusions(values, defaults.exclude_suggestions),
+        exclude_suggestions=_patterns(
+            values, "exclude-suggestions", defaults.exclude_suggestions
+        ),
+        include_suggestions=_patterns(
+            values, "include-suggestions", defaults.include_suggestions
+        ),
     )

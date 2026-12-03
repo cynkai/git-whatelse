@@ -13,6 +13,18 @@ from whatelse.review_markdown import (
 
 
 class ReviewMarkdownTests(unittest.TestCase):
+    def test_inclusion_count_is_optional_and_does_not_render_patterns(self) -> None:
+        review = Review("branch", None, 0, False, [], [])
+        self.assertNotIn("Including", render_review_markdown(review))
+        for patterns, expected in (
+            (("<script>[x]*",), "Including suggestions matching 1 pattern."),
+            (("tests/**", "docs/**"), "Including suggestions matching 2 patterns."),
+        ):
+            with self.subTest(patterns=patterns):
+                content = render_review_markdown(review, include_suggestions=patterns)
+                self.assertIn(expected, content)
+                self.assertNotIn("<script>", content)
+
     def test_focus_matches_complete_changed_names_and_unions_patterns(self) -> None:
         snapshot = ReviewSnapshot(
             "staged",

@@ -35,6 +35,7 @@ class Settings:
     top: int = 3
     broader: bool = False
     exclude_suggestions: tuple[str, ...] = ()
+    include_suggestions: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,6 +58,7 @@ ExplanationStatus = Literal[
     "no_matching_changes",
     "untracked",
     "excluded",
+    "outside_inclusions",
     "no_cochanges",
     "below_threshold",
     "outside_top",
@@ -101,6 +103,7 @@ class ReplayTrial:
     training_commits: int = 0
     eligible_training_commits: int = 0
     hidden_tracked: bool | None = None
+    hidden_outside_inclusions: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -115,6 +118,7 @@ class Replay:
     details: tuple[ReplayTrial, ...] | None = None
     excluded_hidden: int = 0
     untracked_hidden: int = 0
+    outside_inclusions_hidden: int = 0
 
 
 class ReplayRangeError(ValueError):
@@ -174,6 +178,8 @@ class _History:
         self.settings = settings
         self.exclusions = PathPatterns(settings.exclude_suggestions)
         self._excluded: dict[str, bool] = {}
+        self.inclusions = PathPatterns(settings.include_suggestions)
+        self._included: dict[str, bool] = {}
         self.by_path: dict[str, deque[Commit]] = defaultdict(deque)
         self.total = 0
 
@@ -204,6 +210,14 @@ class _History:
             self._excluded[path] = self.exclusions.matches(path)
         return self._excluded[path]
 
+    def includes(self, path: str) -> bool:
+        """Match the optional output allowlist without changing scoring history."""
+        if not self.settings.include_suggestions:
+            return True
+        if path not in self._included:
+            self._included[path] = self.inclusions.matches(path)
+        return self._included[path]
+
     def frequent_paths(
         self, visible: set[str], candidates: set[str] | None
     ) -> list[str]:
@@ -216,6 +230,7 @@ class _History:
                 if path not in visible
                 and (candidates is None or path in candidates)
                 and not self.excludes(path)
+                and self.includes(path)
             ),
             key=lambda path: (-len(self.by_path[path]), path),
         )
@@ -247,7 +262,11 @@ class _History:
                         evidence[path].append(commit.oid)
 
             for path, together in counts.items():
-                if together < support_floor or self.excludes(path):
+                if (
+                    together < support_floor
+                    or self.excludes(path)
+                    or not self.includes(path)
+                ):
                     continue
                 candidate_commits = len(self.by_path[path])
                 confidence = together / len(commits)
@@ -422,7 +441,7 @@ def rank(
     Prefer higher confidence, support, then lift. Break ties by candidate path,
     then trigger path, in ascending lexical order. With broader ranking, fill
     unused slots with weaker associations ordered by adjusted confidence.
-    Exclusions limit output candidates without affecting their scoring history.
+    Inclusions and exclusions limit output without affecting scoring history.
     Triggers select which changed paths score pairs. All changed paths stay out of the suggestions.
     """
     if not changed or (candidates is not None and not candidates):
@@ -462,6 +481,10 @@ def explain(
     )
     if patterns:
         return Explanation("excluded", matched_patterns=patterns)
+    if settings.include_suggestions and not PathPatterns(
+        settings.include_suggestions
+    ).matches(path):
+        return Explanation("outside_inclusions")
     return _index_history(history, settings).explain(
         changed, candidates, path, triggers=selected, include_triggers=include_triggers
     )
@@ -484,7 +507,8 @@ def replay(
 
     Score against entries strictly older in the supplied newest-first ordering.
     Every trial counts, including those with new or excluded hidden paths, or
-    no predictions. Output candidates are previously observed non-excluded paths.
+    no predictions. Output candidates are previously observed paths accepted by
+    the optional inclusions and exclusions.
     With lookback, each trial uses exactly that many earlier raw records and
     commits without a full window are ineligible. Skip counts otherwise eligible
     trials from newest to oldest. Trial details follow that same order.
@@ -531,6 +555,7 @@ def replay(
 
     index = _History(settings) if project_training is None else None
     covered = hits = excluded_hidden = untracked_hidden = 0
+    outside_inclusions_hidden = 0
     frequency_covered = frequency_hits = 0
     trials: list[ReplayTrial] = []
     oldest_trial = max(selected)
@@ -563,6 +588,8 @@ def replay(
             hidden = selected[position]
             hidden_excluded = trial_index.excludes(hidden)
             excluded_hidden += hidden_excluded
+            hidden_outside_inclusions = not trial_index.includes(hidden)
+            outside_inclusions_hidden += hidden_outside_inclusions
             hidden_tracked = None if tracked is None else hidden in tracked
             untracked_hidden += hidden_tracked is False
             visible = set(commit.paths) - {hidden}
@@ -585,6 +612,7 @@ def replay(
                         training_commits=training_stop - training_start,
                         eligible_training_commits=trial_index.total,
                         hidden_tracked=hidden_tracked,
+                        hidden_outside_inclusions=hidden_outside_inclusions,
                     )
                 )
         if index is not None:
@@ -603,4 +631,5 @@ def replay(
         details=tuple(reversed(trials)) if details else None,
         excluded_hidden=excluded_hidden,
         untracked_hidden=untracked_hidden,
+        outside_inclusions_hidden=outside_inclusions_hidden,
     )
