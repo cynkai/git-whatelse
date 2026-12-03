@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from whatelse.git_changes import PathChange
-from whatelse.repository import GitError, Repository
+from whatelse.repository import GitError, Repository, WorktreeSnapshot
 
 
 class RepositoryTests(unittest.TestCase):
@@ -512,6 +512,9 @@ class RepositoryTests(unittest.TestCase):
         (self.root / "ignored").write_bytes(b"ignored")
         self.git("config", "status.relativePaths", "true")
         repo = Repository.discover(self.root / "sub")
+        snapshot = repo.worktree_snapshot()
+        self.assertEqual(snapshot.unstaged_deleted, {"deleted"})
+        self.assertEqual(snapshot.untracked, {"sub/new"})
         self.assertEqual(
             repo.worktree(),
             {
@@ -543,6 +546,93 @@ class RepositoryTests(unittest.TestCase):
         self.git("sparse-checkout", "set", "included")
         (self.root / "included" / "a").write_bytes(b"changed")
         self.assertEqual(self.repo.worktree(), {"included/a"})
+        snapshot = self.repo.worktree_snapshot()
+        self.assertEqual(snapshot.unstaged_deleted, set())
+        self.assertEqual(self.repo.worktree_moves(snapshot), ())
+
+    @unittest.skipIf(os.name == "nt", "NTFS forbids control characters in names")
+    def test_worktree_moves_use_index_blobs_and_preserve_odd_names(self) -> None:
+        old, new = "-old\n\t", "nested/new\n"
+        self.commit(old)
+        (self.root / old).write_bytes(b"staged content, distinct from HEAD")
+        self.git("add", "--", old)
+        (self.root / "nested").mkdir()
+        (self.root / old).rename(self.root / new)
+        (self.root / "ignored").write_bytes((self.root / new).read_bytes())
+        (self.root / ".git/info/exclude").write_text("ignored\n")
+        (self.root / ".git/info/attributes").write_text("* filter=demo\n")
+        self.git("config", "filter.demo.clean", "this-program-must-not-run")
+        self.git("config", "filter.demo.process", "this-program-must-not-run")
+        self.git("config", "filter.demo.required", "true")
+        self.git("config", "core.fsmonitor", "this-program-must-not-run")
+        index = self.root / ".git/index"
+        before = index.read_bytes(), index.stat().st_mtime_ns
+        repo = Repository.discover(self.root / "nested")
+        snapshot = repo.worktree_snapshot()
+        self.assertEqual(snapshot, WorktreeSnapshot({old, new}, {old}, {new}))
+        self.assertEqual(repo.worktree_moves(snapshot), (PathChange("R", new, old),))
+        self.assertEqual((index.read_bytes(), index.stat().st_mtime_ns), before)
+
+    def test_worktree_moves_return_without_git_reads_when_candidates_absent(
+        self,
+    ) -> None:
+        for snapshot in (
+            WorktreeSnapshot(set(), set(), set()),
+            WorktreeSnapshot({"new"}, set(), {"new"}),
+            WorktreeSnapshot({"old"}, {"old"}, set()),
+        ):
+            with patch.object(Repository, "_git", side_effect=AssertionError("read")):
+                self.assertEqual(self.repo.worktree_moves(snapshot), ())
+
+    def test_worktree_snapshot_excludes_all_unmerged_deletion_candidates(self) -> None:
+        self.commit("seed")
+        oid = self.git("rev-parse", "HEAD:seed")
+        stages = {
+            "DD": (1,),
+            "AU": (2,),
+            "UD": (1, 2),
+            "UA": (3,),
+            "DU": (1, 3),
+            "AA": (2, 3),
+            "UU": (1, 2, 3),
+        }
+        entries = "".join(
+            f"100644 {oid} {stage}\t{status}\n"
+            for status, values in stages.items()
+            for stage in values
+        )
+        subprocess.run(
+            ["git", "update-index", "--index-info"],
+            cwd=self.root,
+            input=entries.encode(),
+            check=True,
+        )
+        (self.root / "new").write_bytes(b"one more line\n")
+        snapshot = self.repo.worktree_snapshot()
+        self.assertEqual(snapshot.changed, set(stages) | {"new"})
+        self.assertEqual(snapshot.unstaged_deleted, set())
+        self.assertEqual(snapshot.untracked, {"new"})
+        self.assertEqual(self.repo.worktree_moves(snapshot), ())
+
+    def test_worktree_moves_skip_missing_old_blobs(self) -> None:
+        self.commit("old")
+        oid = self.git("rev-parse", ":old")
+        (self.root / "old").rename(self.root / "new")
+        snapshot = self.repo.worktree_snapshot()
+        blob = self.root / ".git/objects" / oid[:2] / oid[2:]
+        blob.chmod(0o600)
+        blob.unlink()
+        self.assertEqual(self.repo.worktree_moves(snapshot), ())
+
+    @unittest.skipIf(os.name == "nt", "Symlinks need additional Windows privileges")
+    def test_worktree_moves_skip_deleted_symlinks(self) -> None:
+        (self.root / "old-link").symlink_to("target")
+        self.commit()
+        (self.root / "old-link").unlink()
+        (self.root / "new").write_text("target")
+        snapshot = self.repo.worktree_snapshot()
+        self.assertEqual(snapshot.unstaged_deleted, {"old-link"})
+        self.assertEqual(self.repo.worktree_moves(snapshot), ())
 
     def test_worktree_suppresses_clean_and_process_filters(self) -> None:
         self.commit("filtered")

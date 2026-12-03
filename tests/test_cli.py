@@ -1110,6 +1110,63 @@ class CliTests(unittest.TestCase):
         self.assertEqual(touched.returncode, 0, touched.stderr)
         self.assertEqual(json.loads(touched.stdout)["suggestions"], [])
 
+    def test_worktree_follows_an_exact_unstaged_move_in_review_and_explain(
+        self,
+    ) -> None:
+        with demo_repository() as root:
+            git(root, "restore", "--staged", "--worktree", "src/parser.py")
+            (root / "src/parser.py").rename(root / "src/flags.py")
+            status = git(root, "status", "--porcelain", "-z")
+            index = root / ".git/index"
+            before = index.read_bytes(), index.stat().st_mtime_ns
+            flags = ("--worktree", "--follow-renames")
+            review = cli(root, *flags, "--json")
+            explained = cli(root, "explain", "tests/test_parser.py", *flags, "--json")
+            markdown = cli(root, *flags, "--markdown")
+            staged = cli(root, "--follow-renames", "--json")
+            self.assertEqual((index.read_bytes(), index.stat().st_mtime_ns), before)
+            self.assertEqual(git(root, "status", "--porcelain", "-z"), status)
+
+        for result in (review, explained, markdown, staged):
+            self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(review.stdout)
+        self.assertEqual(report["changed"], ["src/flags.py", "src/parser.py"])
+        self.assertEqual(report["previous_paths"], {"src/flags.py": ["src/parser.py"]})
+        (suggestion,) = report["suggestions"]
+        self.assertEqual(
+            (suggestion["path"], suggestion["trigger"], suggestion["together"]),
+            ("tests/test_parser.py", "src/flags.py", 4),
+        )
+        reason = json.loads(explained.stdout)
+        self.assertEqual(reason["status"], "recommended")
+        self.assertEqual(reason["suggestion"], suggestion)
+        self.assertEqual(reason["previous_paths"], report["previous_paths"])
+        self.assertIn(
+            "Earlier paths for <code>src&#47;flags&#46;py</code> included "
+            "<code>src&#47;parser&#46;py</code>.",
+            markdown.stdout,
+        )
+        self.assertEqual(json.loads(staged.stdout)["changed"], [])
+
+    def test_worktree_follows_staged_and_unstaged_moves_in_order(self) -> None:
+        with demo_repository() as root:
+            git(root, "restore", "--staged", "--worktree", "src/parser.py")
+            git(root, "mv", "src/parser.py", "src/flags.py")
+            (root / "src/flags.py").rename(root / "src/options.py")
+            review = cli(root, "--worktree", "--follow-renames", "--json")
+            staged = cli(root, "--follow-renames", "--json")
+        for result in (review, staged):
+            self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(review.stdout)
+        self.assertEqual(
+            report["previous_paths"],
+            {"src/options.py": ["src/flags.py", "src/parser.py"]},
+        )
+        self.assertEqual(report["suggestions"][0]["trigger"], "src/options.py")
+        self.assertEqual(
+            json.loads(staged.stdout)["suggestions"][0]["trigger"], "src/flags.py"
+        )
+
     def test_worktree_mode_validates_incompatible_options(self) -> None:
         with TemporaryDirectory() as temporary:
             for args in (
