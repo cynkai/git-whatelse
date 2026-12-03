@@ -216,7 +216,19 @@ class Repository:
         )
 
     def head_paths(self) -> set[str]:
-        args = ("ls-tree", "--full-tree", "--name-only", "-r", "-z", "HEAD", "--")
+        return self.tree_paths("HEAD")
+
+    def tree_paths(self, revision: str) -> set[str]:
+        """List tracked paths in a pinned commit without reading the worktree."""
+        args = (
+            "ls-tree",
+            "--full-tree",
+            "--name-only",
+            "-r",
+            "-z",
+            self.resolve_revision(revision),
+            "--",
+        )
         return _paths(self._git(*args).stdout)
 
     def merge_base(self, ref: str) -> str:
@@ -280,6 +292,22 @@ class Repository:
             ChangeCommit(oid, parse_changes(names))
             for oid, names in self._history_records(revision, limit, _RENAME_OPTIONS)
         ]
+
+    def lifecycle_history(self, revision: str, limit: int) -> list[Commit]:
+        """Read file additions and removals against each commit's first parent."""
+        options = (*_DIFF_OPTIONS[1:], "--name-status")
+        commits: list[Commit] = []
+        for oid, raw in self._history_records(revision, limit, options):
+            changes = parse_changes(raw)
+            commits.append(
+                Commit(
+                    oid,
+                    frozenset(change.path for change in changes),
+                    additions=frozenset(c.path for c in changes if c.kind == "A"),
+                    removals=frozenset(c.path for c in changes if c.kind == "D"),
+                )
+            )
+        return commits
 
     def _history_records(
         self,

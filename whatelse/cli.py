@@ -32,6 +32,7 @@ class ReplayOptions:
     trials: int
     lookback: int | None
     skip_trials: int
+    tracked_only: bool
     details: bool
     as_json: bool
 
@@ -310,6 +311,11 @@ def make_parser() -> argparse.ArgumentParser:
         help="skip the newest N eligible trials before running replay",
     )
     parser.add_argument(
+        "--tracked-only",
+        action="store_true",
+        help="only suggest paths tracked in the first parent of each replayed commit",
+    )
+    parser.add_argument(
         "--details",
         action="store_true",
         help="include hidden paths and per-commit predictions in replay JSON",
@@ -349,6 +355,8 @@ def validate_flags(parser: argparse.ArgumentParser, args: argparse.Namespace) ->
         parser.error("--lookback requires replay mode and a positive integer")
     if args.skip_trials is not None and (args.mode != "replay" or args.skip_trials < 0):
         parser.error("--skip-trials requires replay mode and a nonnegative integer")
+    if args.tracked_only and args.mode != "replay":
+        parser.error("--tracked-only applies to replay mode")
     if args.details and (args.mode != "replay" or not args.json):
         parser.error("--details requires replay mode and --json")
     if any(
@@ -421,6 +429,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                         trials=args.trials or 30,
                         lookback=args.lookback,
                         skip_trials=args.skip_trials or 0,
+                        tracked_only=args.tracked_only,
                         details=args.details,
                         as_json=args.json,
                     ),
@@ -480,7 +489,12 @@ def print_replay(
         if options.revision is None
         else repo.resolve_revision(options.revision)
     )
-    history = repo.history(tip, policy.history) if tip else []
+    tracked_at_tip: set[str] | None = None
+    if options.tracked_only:
+        history = repo.lifecycle_history(tip, policy.history) if tip else []
+        tracked_at_tip = repo.tree_paths(tip) if tip else set()
+    else:
+        history = repo.history(tip, policy.history) if tip else []
     score = replay(
         history,
         policy.settings(),
@@ -488,6 +502,7 @@ def print_replay(
         details=options.details,
         lookback=options.lookback,
         skip_trials=options.skip_trials,
+        tracked_at_tip=tracked_at_tip,
     )
     shallow = repo.shallow()
     if options.as_json:
@@ -508,6 +523,8 @@ def print_replay(
                     del trial["eligible_training_commits"]
                 if not policy.exclude_suggestions:
                     del trial["hidden_excluded"]
+                if not options.tracked_only:
+                    del trial["hidden_tracked"]
         if policy.broader:
             report["broader"] = True
         if source:
@@ -516,6 +533,10 @@ def print_replay(
             report["exclude_suggestions"] = policy.exclude_suggestions
         else:
             del report["excluded_hidden"]
+        if options.tracked_only:
+            report["tracked_only"] = True
+        else:
+            del report["untracked_hidden"]
         print(
             json.dumps(
                 {"history_tip": tip, "shallow": shallow, "top": policy.top, **report},
@@ -523,6 +544,11 @@ def print_replay(
             )
         )
     else:
+        if options.tracked_only:
+            print("Suggestions use paths tracked just before each trial.")
+            print(
+                f"Hidden paths absent from the first parent  {fraction(score.untracked_hidden, score.trials)}"
+            )
         if options.lookback is not None:
             print(
                 f"Training uses {options.lookback} earlier first-parent commits per trial."

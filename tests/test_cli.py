@@ -251,6 +251,75 @@ class CliTests(unittest.TestCase):
             "Ran 0 of 3 requested trials from 4 history commits.", result.stdout
         )
 
+    def test_tracked_replay_uses_each_pinned_parent_instead_of_current_head(
+        self,
+    ) -> None:
+        with demo_repository() as root:
+            git(root, "restore", "--staged", "--worktree", "src/parser.py")
+            retired = "tests/test_parser.py"
+            git(root, "mv", retired, "tests/test_flags.py")
+            git(root, "commit", "-qm", "Move the parser tests")
+            for path in ("src/parser.py", "README.md"):
+                with (root / path).open("a", encoding="utf-8") as file:
+                    file.write("\n# Review the parser and its docs\n")
+            git(root, "commit", "-qam", "Review the parser and its docs")
+            pinned = git(root, "rev-parse", "HEAD")
+            (root / retired).write_text(
+                "# Later file at the old path\n", encoding="utf-8"
+            )
+            git(root, "add", retired)
+            git(root, "commit", "-qm", "Reuse an old path after the replay pin")
+
+            args = (
+                "replay",
+                "--revision",
+                pinned,
+                "--history",
+                "30",
+                "--lookback",
+                "5",
+                "--trials",
+                "3",
+                "--top",
+                "20",
+                "--details",
+                "--json",
+            )
+            baseline = cli(root, *args)
+            filtered = cli(root, *args, "--tracked-only")
+            self.assertEqual(baseline.returncode, 0, baseline.stderr)
+            self.assertEqual(filtered.returncode, 0, filtered.stderr)
+            first = json.loads(baseline.stdout)
+            report = json.loads(filtered.stdout)
+            tracked_counts = []
+            for trial in report["details"]:
+                parent_paths = set(
+                    git(
+                        root, "ls-tree", "-r", "--name-only", "-z", trial["oid"] + "^1"
+                    ).split("\0")
+                )
+                self.assertLessEqual(
+                    set(trial["suggestions"]) | set(trial["frequency"]), parent_paths
+                )
+                tracked_counts.append(trial["hidden"] in parent_paths)
+
+        self.assertTrue(report["tracked_only"])
+        self.assertEqual(report["history_tip"], pinned)
+        self.assertEqual(first["trials"], report["trials"])
+        self.assertEqual(
+            [(row["oid"], row["hidden"]) for row in first["details"]],
+            [(row["oid"], row["hidden"]) for row in report["details"]],
+        )
+        self.assertIn(retired, first["details"][0]["frequency"])
+        self.assertNotIn(retired, report["details"][0]["frequency"])
+        self.assertTrue(report["details"][0]["hidden_tracked"])
+        self.assertEqual(
+            [row["hidden_tracked"] for row in report["details"]], tracked_counts
+        )
+        self.assertEqual(report["untracked_hidden"], tracked_counts.count(False))
+        self.assertNotIn("untracked_hidden", first)
+        self.assertNotIn("hidden_tracked", first["details"][0])
+
     def test_policy_exclusions_can_be_replaced_or_cleared(self) -> None:
         with demo_repository() as root:
             (root / ".whatelse.json").write_text(
@@ -530,6 +599,7 @@ class CliTests(unittest.TestCase):
                 (("explain", "../file"), "literal repository-relative"),
                 (("review", "--revision", "HEAD"), "--revision applies"),
                 (("replay", "--lookback", "0"), "--lookback requires"),
+                (("review", "--tracked-only"), "--tracked-only applies"),
                 (("replay", "--skip-trials", "-1"), "--skip-trials requires"),
                 (("--exclude-suggestion", "../*"), "--exclude-suggestion"),
                 (("replay", "--follow-renames"), "--follow-renames applies"),

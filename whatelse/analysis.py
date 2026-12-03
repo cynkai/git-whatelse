@@ -17,6 +17,8 @@ class Commit:
     oid: str
     paths: frozenset[str]
     total_edits: int | None = None
+    additions: frozenset[str] = frozenset()
+    removals: frozenset[str] = frozenset()
 
     @property
     def edit_count(self) -> int:
@@ -85,6 +87,7 @@ class ReplayTrial:
     hidden_excluded: bool = False
     training_commits: int = 0
     eligible_training_commits: int = 0
+    hidden_tracked: bool | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,6 +101,7 @@ class Replay:
     frequency_covered: int = 0
     details: tuple[ReplayTrial, ...] | None = None
     excluded_hidden: int = 0
+    untracked_hidden: int = 0
 
 
 class ReplayRangeError(ValueError):
@@ -187,14 +191,18 @@ class _History:
             self._excluded[path] = self.exclusions.matches(path)
         return self._excluded[path]
 
-    def frequent_paths(self, visible: set[str]) -> list[str]:
+    def frequent_paths(
+        self, visible: set[str], candidates: set[str] | None
+    ) -> list[str]:
         """Pick frequent output candidates, breaking ties lexically."""
         return nsmallest(
             self.settings.top,
             (
                 path
                 for path in self.by_path
-                if path not in visible and not self.excludes(path)
+                if path not in visible
+                and (candidates is None or path in candidates)
+                and not self.excludes(path)
             ),
             key=lambda path: (-len(self.by_path[path]), path),
         )
@@ -379,6 +387,7 @@ def replay(
     details: bool = False,
     lookback: int | None = None,
     skip_trials: int = 0,
+    tracked_at_tip: set[str] | None = None,
 ) -> Replay:
     """Hide one path in each of the latest eligible multi-path commits.
 
@@ -388,6 +397,8 @@ def replay(
     With lookback, each trial uses exactly that many earlier raw records and
     commits without a full window are ineligible. Skip counts otherwise eligible
     trials from newest to oldest. Trial details follow that same order.
+    With tracked_at_tip, use the commits' additions and removals to restrict
+    candidates to paths tracked immediately before each trial.
     """
     if lookback is not None and lookback <= 0:
         raise ReplayRangeError("Replay lookback must be positive.")
@@ -408,11 +419,17 @@ def replay(
         return Replay(trials=0, covered=0, hits=0, details=() if details else None)
 
     index = _History(settings)
-    covered = hits = excluded_hidden = 0
+    covered = hits = excluded_hidden = untracked_hidden = 0
     frequency_covered = frequency_hits = 0
     trials: list[ReplayTrial] = []
     oldest_trial = max(selected)
     oldest_record = len(history) - 1 if lookback is None else oldest_trial + lookback
+    tracked = None if tracked_at_tip is None else tracked_at_tip.copy()
+    if tracked is not None:
+        for position in range(oldest_record + 1):
+            undo = history[position]
+            tracked.difference_update(undo.additions)
+            tracked.update(undo.removals)
     for position in range(oldest_record, min(selected) - 1, -1):
         commit = history[position]
         if position in selected:
@@ -421,11 +438,13 @@ def replay(
             hidden = paths[int.from_bytes(digest, "big") % len(paths)]
             hidden_excluded = index.excludes(hidden)
             excluded_hidden += hidden_excluded
+            hidden_tracked = None if tracked is None else hidden in tracked
+            untracked_hidden += hidden_tracked is False
             visible = set(commit.paths) - {hidden}
-            suggestions = index.suggestions(visible, None)
+            suggestions = index.suggestions(visible, tracked)
             covered += bool(suggestions)
             hits += any(item.path == hidden for item in suggestions)
-            frequent = index.frequent_paths(visible)
+            frequent = index.frequent_paths(visible, tracked)
             frequency_covered += bool(frequent)
             frequency_hits += hidden in frequent
             if details:
@@ -444,11 +463,15 @@ def replay(
                             else lookback
                         ),
                         eligible_training_commits=index.total,
+                        hidden_tracked=hidden_tracked,
                     )
                 )
         if lookback is not None and position <= oldest_trial:
             index.drop_oldest(history[position + lookback])
         index.add(commit)
+        if tracked is not None:
+            tracked.difference_update(commit.removals)
+            tracked.update(commit.additions)
     return Replay(
         trials=len(selected),
         covered=covered,
@@ -457,4 +480,5 @@ def replay(
         frequency_covered=frequency_covered,
         details=tuple(reversed(trials)) if details else None,
         excluded_hidden=excluded_hidden,
+        untracked_hidden=untracked_hidden,
     )

@@ -11,7 +11,7 @@
 Download the single-file CLI and run the built-in example. You need Python 3.10+ and Git 2.31+. The demo creates its own temporary repository and cleans it up when it finishes.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.7.0/git-whatelse.pyz
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.8.0/git-whatelse.pyz
 python3 git-whatelse.pyz demo
 ```
 
@@ -30,7 +30,7 @@ On your own repository, the evidence IDs open with `git show <id>`. The CLI read
 Install the Git subcommand with [uv](https://docs.astral.sh/uv/) or `pipx`. Git finds the installed `git-whatelse` executable on your PATH.
 
 ```sh
-uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.7.0'
+uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.8.0'
 ```
 
 | From a working tree | What you get |
@@ -45,6 +45,7 @@ uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.7.0'
 | `git whatelse explain PATH` | See why one path was suggested or omitted |
 | `git whatelse replay --broader --details --json` | Compare each hidden file with both co-change and frequency predictions |
 | `git whatelse replay --revision REF --lookback 150` | Reproduce a run with a fixed history window per trial |
+| `git whatelse replay --tracked-only` | Limit candidates to paths tracked before each held-out change |
 | `git whatelse config` | Show the effective settings and where they came from |
 | `git whatelse --help` | Thresholds and history-window options |
 
@@ -151,7 +152,7 @@ git whatelse explain tests/test_testing.py --worktree --no-config
 
 ## Does it work in your repository?
 
-`replay` hides one file in each of the latest eligible multi-file commits and predicts it using only earlier first-parent history. A commit ID selects the hidden file deterministically. A trial with a new path or zero suggestions still counts. The frequency baseline picks the most frequently changed earlier files outside the visible set. Both methods use the same trials and suggestion limit. Replay's candidate pool includes previously observed paths, including paths later deleted.
+`replay` hides one file in each of the latest eligible multi-file commits and predicts it using only earlier first-parent history. A commit ID selects the hidden file deterministically. A trial with a new path or zero suggestions still counts. The frequency baseline picks the most frequently changed earlier files outside the visible set. Both methods use the same trials and suggestion limit. By default, the candidate pool includes every path observed earlier in the training window.
 
 On **Pallets Click**, using 150 historical commits, 146 met the evidence criteria. The latest 30 eligible multi-file commits gave these results at the default thresholds. [Pinned revision](https://github.com/pallets/click/commit/08b803cf32ceb2ae6a772c62d5da42757a897d44)
 
@@ -169,6 +170,8 @@ Use `--revision REF` to pin a replay to a commit, tag or branch without checking
 Use `--lookback N` to give every trial exactly N immediately preceding first-parent commits. The history budget (`--history`) covers both the requested trials and their training records. A commit without a full window is skipped. Empty or bulk commits use a slot in the window and follow the normal rules for scoring eligibility. `--skip-trials N` moves past the newest N eligible trials, which lets you use older trials while saving recent ones for validation.
 
 With a fixed window, detailed JSON reports `training_commits` and `eligible_training_commits` for each trial. The report also records how many trials were requested and how many history commits were read, so an incomplete sample is visible. Replay without `--lookback` uses one shared history window with a strictly earlier cutoff for each trial.
+
+Add `--tracked-only` to use a candidate pool closer to a live review. Both co-change and frequency ranking can then suggest only paths tracked in the held-out commit's first parent. Replay still uses the same hidden path, historical counts and sample of commits. If the hidden path was absent from the parent, the trial remains a miss and is counted in `untracked_hidden`. With `--details --json`, each trial also reports `hidden_tracked`.
 
 On a separate benchmark with 420 trials across seven public repositories, `--broader` recovered 186 hidden files in the top three, up from 119 with the default. It displayed 754 candidates across those trials, up from 274. [Results, pinned revisions and reproduction](docs/benchmark.md)
 
@@ -198,7 +201,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: cynkai/git-whatelse@v0.7.0
+      - uses: cynkai/git-whatelse@v0.8.0
 ```
 
 Set `broader: 'true'` under the action's `with` block to include broader suggestions or `follow-renames: 'true'` to trace file moves. Use the target branch's [shared policy](#share-settings-with-your-team) for the whole team, or pass `history`, `top`, `min-support`, `min-confidence`, `min-lift` and `max-files` for a workflow override. For a manual workflow, set `base` to a locally available ref or commit.

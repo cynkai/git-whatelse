@@ -561,3 +561,121 @@ class ReplayTests(unittest.TestCase):
             replay([], Settings(), 0, lookback=0)
         with self.assertRaisesRegex(ReplayRangeError, "nonnegative"):
             replay([], Settings(), 0, skip_trials=-1)
+
+    def test_tracked_replay_excludes_a_readded_path_even_when_seen_in_history(
+        self,
+    ) -> None:
+        history = history_of(
+            "a visible",
+            "a",
+            *("a alternate visible",) * 3,
+            "a visible",
+            "noise",
+            "noise2",
+        )
+        history[0] = replace(history[0], additions=frozenset({"a"}))
+        history[1] = replace(history[1], removals=frozenset({"a"}))
+        tip = {"a", "alternate", "visible", "noise", "noise2"}
+        settings = Settings(top=1)
+
+        for mode in (settings, replace(settings, min_support=5, broader=True)):
+            with self.subTest(settings=mode):
+                original = replay(history, mode, 1, details=True)
+                tracked = replay(history, mode, 1, details=True, tracked_at_tip=tip)
+
+                assert original.details is not None and tracked.details is not None
+                before, after = original.details[0], tracked.details[0]
+                self.assertEqual(
+                    (before.oid, before.hidden, before.visible),
+                    (after.oid, after.hidden, after.visible),
+                )
+                self.assertEqual(before.hidden, "a")
+                self.assertEqual(before.suggestions, ("a",))
+                self.assertEqual(before.frequency, ("a",))
+                self.assertIsNone(before.hidden_tracked)
+                self.assertTrue(after.seen_in_history)
+                self.assertFalse(after.hidden_tracked)
+                self.assertEqual(after.suggestions, ("alternate",))
+                self.assertEqual(after.frequency, ("alternate",))
+                self.assertEqual(
+                    (
+                        tracked.trials,
+                        tracked.hits,
+                        tracked.frequency_hits,
+                        tracked.untracked_hidden,
+                    ),
+                    (1, 0, 0, 1),
+                )
+        self.assertEqual(tip, {"a", "alternate", "visible", "noise", "noise2"})
+
+    def test_tracked_replay_still_supports_a_hidden_path_deleted_by_the_trial(
+        self,
+    ) -> None:
+        history = history_of("a visible", *("a visible",) * 3, "noise")
+        history[0] = replace(history[0], removals=frozenset({"a"}))
+        settings = Settings()
+
+        result = replay(
+            history, settings, 1, details=True, tracked_at_tip={"visible", "noise"}
+        )
+
+        assert result.details is not None
+        self.assertEqual(result.details[0].hidden, "a")
+        self.assertTrue(result.details[0].hidden_tracked)
+        self.assertEqual(
+            (result.hits, result.frequency_hits, result.untracked_hidden), (1, 1, 0)
+        )
+
+    def test_tracked_replay_rewinds_through_skipped_newer_records(self) -> None:
+        history = history_of(
+            "future old", "a z", "a noise one", "a old", "a old", "a stale"
+        )
+        history[0] = replace(
+            history[0], additions=frozenset({"future"}), removals=frozenset({"old"})
+        )
+        history[1] = replace(history[1], additions=frozenset({"z"}))
+        settings = Settings(max_files=2, min_support=2, min_lift=1)
+
+        result = replay(
+            history,
+            settings,
+            1,
+            details=True,
+            lookback=3,
+            skip_trials=1,
+            tracked_at_tip={"a", "z", "future", "noise", "one", "stale"},
+        )
+
+        assert result.details is not None
+        row = result.details[0]
+        self.assertEqual((row.oid, row.hidden), (history[1].oid, "z"))
+        self.assertEqual((row.training_commits, row.eligible_training_commits), (3, 2))
+        self.assertFalse(row.hidden_tracked)
+        self.assertEqual(row.suggestions, ("old",))
+        self.assertEqual(row.frequency, ("old",))
+        self.assertEqual(result.untracked_hidden, 1)
+
+    def test_tracked_replay_counts_new_hidden_paths_even_when_also_excluded(
+        self,
+    ) -> None:
+        history = history_of("a visible", "other")
+        history[0] = replace(history[0], additions=frozenset({"a", "visible"}))
+        history[1] = replace(history[1], removals=frozenset({"other"}))
+
+        result = replay(
+            history,
+            Settings(exclude_suggestions=("a",)),
+            1,
+            details=True,
+            tracked_at_tip={"a", "visible"},
+        )
+
+        assert result.details is not None
+        row = result.details[0]
+        self.assertTrue(row.hidden_excluded)
+        self.assertFalse(row.hidden_tracked)
+        self.assertFalse(row.seen_in_history)
+        self.assertEqual(
+            (result.trials, result.covered, result.frequency_covered), (1, 0, 0)
+        )
+        self.assertEqual((result.excluded_hidden, result.untracked_hidden), (1, 1))
