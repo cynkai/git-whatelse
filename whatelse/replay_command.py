@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import json
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
+from pathlib import Path
 
 from .analysis import Replay
-from .policy import Policy
+from .policy import Policy, PolicyError, parse_comparison
 from .replay_comparison import ReplayComparison, compare_replays
 from .replay_run import ReplayAxis, ReplayProfile, comparison_profiles, run_replays
-from .repository import Repository
+from .repository import Repository, read_policy_file
 
 
 @dataclass(frozen=True, slots=True)
@@ -21,6 +22,7 @@ class ReplayOptions:
     tracked_only: bool
     follow_renames: bool
     compare: ReplayAxis | None
+    compare_policy: Path | None
     details: bool
     as_json: bool
 
@@ -44,6 +46,16 @@ def show_replay(result: Replay, top: int) -> None:
     )
 
 
+def _load_variant(path: Path, baseline: Policy) -> Policy:
+    raw = read_policy_file(path, label=str(path))
+    if raw is None:
+        raise PolicyError(f"{path}: Comparison policy file does not exist.")
+    try:
+        return parse_comparison(raw, baseline)
+    except PolicyError as error:
+        raise PolicyError(f"{path}: {error}") from error
+
+
 def print_replay(
     repo: Repository,
     policy: Policy,
@@ -59,6 +71,10 @@ def print_replay(
     paired_profiles = (
         comparison_profiles(options.compare, active) if options.compare else None
     )
+    variant_policy = None
+    if options.compare_policy is not None:
+        variant_policy = _load_variant(options.compare_policy, policy)
+        paired_profiles = active, replace(active, broader=variant_policy.broader)
     scores, history_commits = run_replays(
         repo,
         tip,
@@ -68,6 +84,7 @@ def print_replay(
         lookback=options.lookback,
         skip_trials=options.skip_trials,
         details=options.details or paired_profiles is not None,
+        variant_policy=variant_policy,
     )
     shallow = repo.shallow()
     if paired_profiles is not None:
@@ -82,7 +99,6 @@ def print_replay(
                 variant_profile=asdict(paired_profiles[1]),
                 history_tip=tip,
                 shallow=shallow,
-                top=policy.top,
                 history_commits=history_commits,
                 lookback=options.lookback,
                 skip_trials=options.skip_trials,
@@ -90,11 +106,24 @@ def print_replay(
             )
             if source:
                 report["policy_source"] = source
-            if policy.exclude_suggestions:
-                report["exclude_suggestions"] = policy.exclude_suggestions
+            if variant_policy is None:
+                report["top"] = policy.top
+                if policy.exclude_suggestions:
+                    report["exclude_suggestions"] = policy.exclude_suggestions
+            else:
+                report.update(
+                    compare="policy",
+                    comparison_policy=str(options.compare_policy),
+                    history_limit=policy.history,
+                    baseline_settings=asdict(policy.settings()),
+                    variant_settings=asdict(variant_policy.settings()),
+                )
             print(json.dumps(report, indent=2))
         else:
-            show_comparison(comparison, options, policy.top)
+            variant_top = (
+                variant_policy.top if variant_policy is not None else policy.top
+            )
+            show_comparison(comparison, options, policy.top, variant_top)
             if shallow:
                 print("Shallow clone: replay uses the available history.")
             if source:
@@ -178,8 +207,16 @@ def print_replay(
             )
 
 
-def show_comparison(result: ReplayComparison, options: ReplayOptions, top: int) -> None:
-    print(f"Replay comparison for {options.compare}")
+def show_comparison(
+    result: ReplayComparison,
+    options: ReplayOptions,
+    baseline_top: int,
+    variant_top: int,
+) -> None:
+    if options.compare_policy is not None:
+        print(f"Replay comparison for policy {str(options.compare_policy)!a}")
+    else:
+        print(f"Replay comparison for {options.compare}")
     print(
         f"{result.trials} of {options.trials} requested trials, using the same sample on each side."
     )
@@ -191,10 +228,14 @@ def show_comparison(result: ReplayComparison, options: ReplayOptions, top: int) 
         print(f"Eligible-trial offset is {options.skip_trials}.")
     print()
     baseline, variant = result.baseline, result.variant
-    print(f"{'':30}{'Baseline':>16}{'Variant':>16}")
+    same_top = baseline_top == variant_top
+    baseline_heading = "Baseline" if same_top else f"Baseline (K={baseline_top})"
+    variant_heading = "Variant" if same_top else f"Variant (K={variant_top})"
+    print(f"{'':30}{baseline_heading:>16}{variant_heading:>16}")
+    top_label = f" in top {baseline_top}" if same_top else ""
     rows = (
         (
-            f"Co-change hits in top {top}",
+            f"Co-change hits{top_label}",
             fraction(baseline.hits, result.trials),
             fraction(variant.hits, result.trials),
         ),
@@ -205,7 +246,7 @@ def show_comparison(result: ReplayComparison, options: ReplayOptions, top: int) 
         ),
         ("Suggestions displayed", str(baseline.suggestions), str(variant.suggestions)),
         (
-            f"Frequency hits in top {top}",
+            f"Frequency hits{top_label}",
             fraction(baseline.frequency_hits, result.trials),
             fraction(variant.frequency_hits, result.trials),
         ),

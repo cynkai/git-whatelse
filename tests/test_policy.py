@@ -3,10 +3,99 @@ import unittest
 from dataclasses import FrozenInstanceError
 
 from whatelse.analysis import Settings
-from whatelse.policy import Policy, PolicyError, parse
+from whatelse.policy import Policy, PolicyError, parse, parse_comparison
 
 
 class PolicyTests(unittest.TestCase):
+    def test_empty_comparison_preserves_every_effective_baseline_setting(self) -> None:
+        baseline = Policy(
+            history=900,
+            top=7,
+            min_support=2,
+            min_confidence=0.4,
+            min_lift=1.8,
+            max_files=12,
+            broader=True,
+            follow_renames=True,
+            exclude_suggestions=("docs/**",),
+        )
+        policy = parse_comparison(b"{}", baseline)
+        self.assertEqual(policy, baseline)
+
+    def test_comparison_overrides_only_present_ranking_settings(self) -> None:
+        baseline = Policy(
+            history=900,
+            top=7,
+            min_support=2,
+            min_confidence=0.4,
+            min_lift=1.8,
+            max_files=12,
+            broader=True,
+            follow_renames=True,
+            exclude_suggestions=("docs/**",),
+        )
+        policy = parse_comparison(
+            b'{"top":5,"min-support":4,"min-confidence":0.8,"min-lift":2.5,'
+            b'"broader":false,"exclude-suggestions":[]}',
+            baseline,
+        )
+        self.assertEqual(
+            policy,
+            Policy(
+                history=900,
+                top=5,
+                min_support=4,
+                min_confidence=0.8,
+                min_lift=2.5,
+                max_files=12,
+                broader=False,
+                follow_renames=True,
+                exclude_suggestions=(),
+            ),
+        )
+        self.assertEqual(baseline.top, 7)
+        self.assertTrue(baseline.broader)
+        self.assertEqual(baseline.exclude_suggestions, ("docs/**",))
+
+    def test_single_comparison_override_inherits_other_ranking_settings(self) -> None:
+        baseline = Policy(top=8, min_confidence=0.2, exclude_suggestions=("docs/**",))
+        policy = parse_comparison(b'{"min-confidence":0.7}', baseline)
+        self.assertEqual(
+            policy, Policy(top=8, min_confidence=0.7, exclude_suggestions=("docs/**",))
+        )
+
+    def test_comparison_rejects_settings_that_change_history_or_path_identity(
+        self,
+    ) -> None:
+        for key, value in (
+            ("history", 500),
+            ("max-files", 25),
+            ("follow-renames", False),
+        ):
+            with self.subTest(key=key), self.assertRaisesRegex(PolicyError, key):
+                parse_comparison(json.dumps({key: value}).encode(), Policy())
+
+    def test_comparison_uses_strict_policy_json_and_field_validation(self) -> None:
+        for raw, diagnostic in (
+            (b'{"top":1,"top":2}', "Duplicate policy key"),
+            (b'{"top":1,"\\u0074op":2}', "Duplicate policy key"),
+            (b'{"typo":1}', "Unknown policy key"),
+            (b'{"top":\xff}', "UTF-8"),
+            (b'{"top":}', "Invalid policy JSON"),
+            (b"[]", "JSON object"),
+            (b'{"top":false}', "top must be an integer"),
+            (b'{"top":0}', "top must be positive"),
+            (b'{"min-support":1.5}', "min-support must be an integer"),
+            (b'{"min-confidence":1.1}', "min-confidence must be between"),
+            (b'{"min-confidence":NaN}', "min-confidence must be finite"),
+            (b'{"min-lift":0}', "min-lift must be positive"),
+            (b'{"broader":0}', "broader must be true or false"),
+            (b'{"exclude-suggestions":null}', "exclude-suggestions must be an array"),
+            (b'{"exclude-suggestions":["../secret"]}', "exclude-suggestions"),
+        ):
+            with self.subTest(raw=raw), self.assertRaisesRegex(PolicyError, diagnostic):
+                parse_comparison(raw, Policy())
+
     def test_exclusion_patterns_are_validated_and_forwarded_to_settings(self) -> None:
         policy = parse(b'{"exclude-suggestions":["**/*.lock","docs/**","**/*.lock"]}')
         self.assertEqual(policy.exclude_suggestions, ("**/*.lock", "docs/**"))

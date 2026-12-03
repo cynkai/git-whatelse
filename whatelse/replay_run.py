@@ -54,8 +54,21 @@ def run_replays(
     lookback: int | None,
     skip_trials: int,
     details: bool,
+    variant_policy: Policy | None = None,
 ) -> tuple[list[Replay], int]:
     """Evaluate profiles from the same tip, sharing each required Git read."""
+    if variant_policy is not None:
+        if len(profiles) != 2:
+            raise ReplayComparisonError(
+                "Policy comparison requires exactly two profiles."
+            )
+        if (policy.history, policy.max_files) != (
+            variant_policy.history,
+            variant_policy.max_files,
+        ):
+            raise ReplayComparisonError(
+                "Compared policies must use the same history and max-files."
+            )
     if any(profile.follow_renames and not profile.tracked_only for profile in profiles):
         raise ReplayComparisonError("Following renames requires tracked-only replay.")
     if not profiles:
@@ -78,8 +91,11 @@ def run_replays(
         )
 
     results: list[Replay] = []
-    for profile in profiles:
-        settings = replace(policy.settings(), broader=profile.broader)
+    for position, profile in enumerate(profiles):
+        effective = (
+            variant_policy if position == 1 and variant_policy is not None else policy
+        )
+        settings = replace(effective.settings(), broader=profile.broader)
         if profile.follow_renames:
             result = replay_with_renames(
                 renamed,
