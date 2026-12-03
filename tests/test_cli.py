@@ -189,6 +189,44 @@ class CliTests(unittest.TestCase):
         self.assertEqual((score["trials"], score["covered"], score["hits"]), (4, 1, 1))
         self.assertNotIn("details", score)
 
+    def test_replay_compare_broader_pairs_trials_even_when_policy_enables_broader(
+        self,
+    ) -> None:
+        with demo_repository() as root:
+            (root / ".whatelse.json").write_text(
+                '{"broader": true, "min-support": 5}', encoding="utf-8"
+            )
+            args = ("replay", "--trials", "4", "--json")
+            paired = cli(root, *args, "--compare", "broader", "--details")
+            summary = cli(root, *args, "--compare", "broader")
+            plain = cli(root, *args, "--no-broader", "--details")
+            broader = cli(root, *args, "--broader", "--details")
+
+        for result in (paired, summary, plain, broader):
+            self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(paired.stdout)
+        baseline = json.loads(plain.stdout)
+        variant = json.loads(broader.stdout)
+        self.assertEqual(report["compare"], "broader")
+        self.assertFalse(report["baseline_profile"]["broader"])
+        self.assertTrue(report["variant_profile"]["broader"])
+        self.assertEqual(report["policy_source"], ".whatelse.json")
+        self.assertEqual(report["trials"], 4)
+        self.assertEqual(report["baseline"]["hits"], baseline["hits"])
+        self.assertEqual(report["variant"]["hits"], variant["hits"])
+        self.assertEqual(report["gained"], variant["hits"] - baseline["hits"])
+        self.assertGreater(report["gained"], 0)
+        self.assertEqual(report["lost"], 0)
+        for pair, before, after in zip(
+            report["details"], baseline["details"], variant["details"], strict=True
+        ):
+            self.assertEqual(pair["oid"], before["oid"])
+            self.assertEqual(pair["hidden"], after["hidden"])
+            self.assertEqual(pair["baseline_suggestions"], before["suggestions"])
+            self.assertEqual(pair["variant_suggestions"], after["suggestions"])
+        del report["details"]
+        self.assertEqual(json.loads(summary.stdout), report)
+
     def test_rolling_replay_pins_policy_and_history_without_checkout(self) -> None:
         with demo_repository() as root:
             git(root, "restore", "--staged", "--worktree", "src/parser.py")
@@ -287,8 +325,10 @@ class CliTests(unittest.TestCase):
             )
             baseline = cli(root, *args)
             filtered = cli(root, *args, "--tracked-only")
+            paired = cli(root, *args, "--compare", "tracked-only")
             self.assertEqual(baseline.returncode, 0, baseline.stderr)
             self.assertEqual(filtered.returncode, 0, filtered.stderr)
+            self.assertEqual(paired.returncode, 0, paired.stderr)
             first = json.loads(baseline.stdout)
             report = json.loads(filtered.stdout)
             tracked_counts = []
@@ -319,6 +359,11 @@ class CliTests(unittest.TestCase):
         self.assertEqual(report["untracked_hidden"], tracked_counts.count(False))
         self.assertNotIn("untracked_hidden", first)
         self.assertNotIn("hidden_tracked", first["details"][0])
+        comparison = json.loads(paired.stdout)
+        self.assertFalse(comparison["baseline_profile"]["tracked_only"])
+        self.assertTrue(comparison["variant_profile"]["tracked_only"])
+        self.assertIn(retired, comparison["details"][0]["baseline_frequency"])
+        self.assertNotIn(retired, comparison["details"][0]["variant_frequency"])
 
     def test_rename_replay_is_explicit_and_keeps_later_moves_out(self) -> None:
         with demo_repository() as root:
@@ -350,8 +395,11 @@ class CliTests(unittest.TestCase):
             plain = cli(root, *args, "--tracked-only", "--revision", pinned)
             followed = cli(root, *args, "--follow-renames", "--revision", pinned)
             after = cli(root, *args, "--follow-renames", "--skip-trials", "1")
+            compared = cli(
+                root, *args, "--compare", "follow-renames", "--revision", pinned
+            )
 
-        for result in (plain, followed, after):
+        for result in (plain, followed, after, compared):
             self.assertEqual(result.returncode, 0, result.stderr)
         original = json.loads(plain.stdout)
         report = json.loads(followed.stdout)
@@ -368,6 +416,11 @@ class CliTests(unittest.TestCase):
         self.assertIn(trial["hidden"], trial["suggestions"])
         self.assertEqual(trial["training_commits"], 10)
         self.assertEqual(trial["eligible_training_commits"], 9)
+        paired_rename = json.loads(compared.stdout)
+        self.assertTrue(paired_rename["baseline_profile"]["tracked_only"])
+        self.assertFalse(paired_rename["baseline_profile"]["follow_renames"])
+        self.assertTrue(paired_rename["variant_profile"]["follow_renames"])
+        self.assertEqual((paired_rename["gained"], paired_rename["lost"]), (1, 0))
 
     def test_policy_exclusions_can_be_replaced_or_cleared(self) -> None:
         with demo_repository() as root:
@@ -649,6 +702,11 @@ class CliTests(unittest.TestCase):
                 (("review", "--revision", "HEAD"), "--revision applies"),
                 (("replay", "--lookback", "0"), "--lookback requires"),
                 (("review", "--tracked-only"), "--tracked-only applies"),
+                (("review", "--compare", "broader"), "--compare applies"),
+                (
+                    ("replay", "--compare", "tracked-only", "--follow-renames"),
+                    "--compare tracked-only requires",
+                ),
                 (("replay", "--skip-trials", "-1"), "--skip-trials requires"),
                 (("--exclude-suggestion", "../*"), "--exclude-suggestion"),
                 (("demo", "--follow-renames"), "--follow-renames applies"),
