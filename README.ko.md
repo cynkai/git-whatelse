@@ -9,7 +9,7 @@
 Python 3.10 이상과 Git 2.31 이상이 필요합니다. 데모는 임시 저장소를 만들고 실행 후 정리합니다.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.10.0/git-whatelse.pyz
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.11.0/git-whatelse.pyz
 python3 git-whatelse.pyz demo
 ```
 
@@ -18,7 +18,7 @@ python3 git-whatelse.pyz demo
 ## 내 저장소에서 사용하기
 
 ```sh
-uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.10.0'
+uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.11.0'
 git whatelse                        # 스테이징한 변경 검토
 git whatelse --worktree             # 스테이징 전 변경과 새 파일까지 검토
 git whatelse --worktree --broader   # 빈 추천 자리에 근거가 있는 후보 추가
@@ -77,3 +77,10 @@ PR에서는 작업 요약에서 근거 커밋을 바로 열 수 있고, Action �
 ## 같은 평가 표본에서 옵션 비교하기
 
 `git whatelse replay --compare broader --lookback 150`은 같은 커밋과 숨김 파일에 대해 확장 추천을 끈 경우와 켠 경우를 한 번에 평가합니다. `--compare tracked-only`와 `--compare follow-renames`도 지원합니다. 적중을 새로 얻거나 잃은 횟수와 전체 표시 후보 수가 함께 나오며, `--details --json`으로 회차별 두 후보 목록을 볼 수 있습니다. [비교 기준과 재현 명령](docs/benchmark.md#compare-one-setting-at-a-time)
+
+```sh
+printf '%s\n' '{"top":5}' > candidate.json
+git whatelse replay --compare-policy candidate.json --broader --tracked-only --lookback 150 --trials 60
+```
+
+`--compare-policy`는 저장소 정책과 명령줄 옵션을 적용한 기준 설정에 후보 JSON 파일의 항목만 덮어씁니다. 후보 파일은 명령을 실행한 디렉터리를 기준으로 읽습니다. `--revision`을 지정하면 기준 정책은 해당 커밋에서 가져옵니다. 후보 파일은 `top`, `min-support`, `min-confidence`, `min-lift`, `broader`, `exclude-suggestions`를 바꿀 수 있습니다. 양쪽의 평가 커밋과 숨기는 파일은 같으며, JSON 보고서에는 양쪽에 실제로 적용한 추천 설정이 나옵니다. [정책 비교 재현과 결과](docs/benchmark.md#compare-a-proposed-ranking-policy)

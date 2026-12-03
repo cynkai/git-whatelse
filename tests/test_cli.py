@@ -227,6 +227,143 @@ class CliTests(unittest.TestCase):
         del report["details"]
         self.assertEqual(json.loads(summary.stdout), report)
 
+    def test_replay_compare_policy_overlays_pinned_config_and_flags(self) -> None:
+        with demo_repository() as root:
+            git(root, "restore", "--staged", "--worktree", "src/parser.py")
+            policy = root / ".whatelse.json"
+            policy.write_text(
+                '{"top": 2, "history": 15, "min-support": 5, "broader": true,'
+                ' "exclude-suggestions": ["tests/**"]}',
+                encoding="utf-8",
+            )
+            git(root, "add", ".whatelse.json")
+            git(root, "commit", "-qm", "Freeze replay policy")
+            anchor = git(root, "rev-parse", "HEAD")
+            policy.write_text("malformed current settings", encoding="utf-8")
+            candidate = root / "src" / "candidate policy.json"
+            candidate.write_text(
+                '{"top": 1, "broader": false, "exclude-suggestions": [], "min-support": 1}',
+                encoding="utf-8",
+            )
+            args = (
+                "replay",
+                "--revision",
+                anchor,
+                "--lookback",
+                "3",
+                "--trials",
+                "4",
+                "--skip-trials",
+                "1",
+                "--min-lift",
+                "1.1",
+                "--tracked-only",
+            )
+            json_args = ("--json", "--details")
+            paired = cli(
+                candidate.parent,
+                *args,
+                "--top",
+                "4",
+                *json_args,
+                "--compare-policy",
+                candidate.name,
+                extra_env={"GIT_CEILING_DIRECTORIES": str(root.parent.resolve())},
+            )
+            baseline = cli(root, *args, "--top", "4", *json_args)
+            variant = cli(
+                root,
+                *args,
+                *json_args,
+                "--top",
+                "1",
+                "--min-support",
+                "1",
+                "--no-broader",
+                "--clear-exclusions",
+            )
+            human = cli(
+                root,
+                *args,
+                "--top",
+                "4",
+                "--compare-policy",
+                str(candidate),
+            )
+            self.assertEqual(git(root, "rev-parse", "HEAD"), anchor)
+            self.assertEqual(
+                policy.read_text(encoding="utf-8"), "malformed current settings"
+            )
+
+        for result in (paired, baseline, variant, human):
+            self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(paired.stdout)
+        before, after = (json.loads(result.stdout) for result in (baseline, variant))
+        self.assertEqual(report["compare"], "policy")
+        self.assertEqual(report["comparison_policy"], "candidate policy.json")
+        self.assertEqual(report["policy_source"], f"{anchor}:.whatelse.json")
+        self.assertEqual(report["history_tip"], anchor)
+        self.assertEqual((report["history_limit"], report["skip_trials"]), (15, 1))
+        self.assertEqual((report["trials"], report["requested_trials"]), (2, 4))
+        for side, single in (("baseline", before), ("variant", after)):
+            settings = report[f"{side}_settings"]
+            self.assertEqual(
+                (settings["top"], settings["min_lift"]), (single["top"], 1.1)
+            )
+            self.assertEqual(
+                settings["exclude_suggestions"], single.get("exclude_suggestions", [])
+            )
+            self.assertEqual(settings["broader"], single.get("broader", False))
+            self.assertTrue(report[f"{side}_profile"]["tracked_only"])
+            self.assertEqual(report[side]["hits"], single["hits"])
+            self.assertEqual(
+                report[side]["suggestions"],
+                sum(len(row["suggestions"]) for row in single["details"]),
+            )
+        self.assertEqual(report["baseline_settings"]["min_support"], 5)
+        self.assertEqual(report["variant_settings"]["min_support"], 1)
+        self.assertGreater(report["variant"]["hits"], report["baseline"]["hits"])
+        for paired_trial, left, right in zip(
+            report["details"], before["details"], after["details"], strict=True
+        ):
+            for key in ("oid", "hidden", "visible", "training_commits"):
+                self.assertEqual(paired_trial[key], left[key])
+                self.assertEqual(paired_trial[key], right[key])
+            self.assertEqual(paired_trial["baseline_suggestions"], left["suggestions"])
+            self.assertEqual(paired_trial["variant_suggestions"], right["suggestions"])
+        self.assertIn("Baseline (K=4)", human.stdout)
+        self.assertIn("Variant (K=1)", human.stdout)
+
+    def test_replay_compare_policy_requires_valid_explicit_file_even_without_config(
+        self,
+    ) -> None:
+        with demo_repository() as root:
+            (root / ".whatelse.json").write_text("malformed", encoding="utf-8")
+            (root / "empty.json").write_text("{}", encoding="utf-8")
+            (root / "bad.json").write_text('{"history":20}', encoding="utf-8")
+            (root / "large.json").write_bytes(b" " * 65537)
+            args = ("replay", "--no-config", "--json", "--compare-policy")
+            empty = cli(root, *args, "empty.json")
+            for candidate, message in (
+                ("missing.json", "does not exist"),
+                ("bad.json", "history"),
+                ("large.json", "exceeds the 65536-byte size limit"),
+                ("src", "must be a regular file"),
+            ):
+                with self.subTest(candidate=candidate):
+                    result = cli(root, *args, candidate)
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertIn(candidate, result.stderr)
+                    self.assertIn(message, result.stderr)
+                    self.assertEqual(result.stdout, "")
+        self.assertEqual(empty.returncode, 0, empty.stderr)
+        report = json.loads(empty.stdout)
+        self.assertNotIn("policy_source", report)
+        self.assertNotIn("details", report)
+        self.assertEqual(report["baseline"], report["variant"])
+        self.assertEqual(report["baseline_settings"], report["variant_settings"])
+        self.assertEqual((report["gained"], report["lost"]), (0, 0))
+
     def test_rolling_replay_pins_policy_and_history_without_checkout(self) -> None:
         with demo_repository() as root:
             git(root, "restore", "--staged", "--worktree", "src/parser.py")
@@ -703,6 +840,11 @@ class CliTests(unittest.TestCase):
                 (("replay", "--lookback", "0"), "--lookback requires"),
                 (("review", "--tracked-only"), "--tracked-only applies"),
                 (("review", "--compare", "broader"), "--compare applies"),
+                (("review", "--compare-policy", "policy"), "--compare-policy applies"),
+                (
+                    ("replay", "--compare-policy", "policy", "--compare", "broader"),
+                    "not allowed with argument",
+                ),
                 (
                     ("replay", "--compare", "tracked-only", "--follow-renames"),
                     "--compare tracked-only requires",

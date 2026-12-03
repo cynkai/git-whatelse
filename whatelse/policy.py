@@ -83,8 +83,12 @@ def _boolean(values: dict[str, JsonValue], key: str, default: bool) -> bool:
     return value
 
 
-def _exclusions(values: dict[str, JsonValue]) -> tuple[str, ...]:
-    value = values.get("exclude-suggestions", [])
+def _exclusions(
+    values: dict[str, JsonValue], default: tuple[str, ...]
+) -> tuple[str, ...]:
+    if "exclude-suggestions" not in values:
+        return default
+    value = values["exclude-suggestions"]
     if not isinstance(value, list):
         raise PolicyError("exclude-suggestions must be an array of path patterns.")
     patterns: list[str] = []
@@ -100,6 +104,15 @@ def _exclusions(values: dict[str, JsonValue]) -> tuple[str, ...]:
 
 def parse(raw: bytes) -> Policy:
     """Decode a UTF-8 JSON object with supported policy values."""
+    return _parse(raw, Policy(), comparison=False)
+
+
+def parse_comparison(raw: bytes, baseline: Policy) -> Policy:
+    """Apply a partial ranking policy to the effective baseline settings."""
+    return _parse(raw, baseline, comparison=True)
+
+
+def _parse(raw: bytes, defaults: Policy, *, comparison: bool) -> Policy:
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError as error:
@@ -137,7 +150,14 @@ def parse(raw: bytes) -> Policy:
     if unknown:
         raise PolicyError(f"Unknown policy key {min(unknown)!r}.")
 
-    defaults = Policy()
+    restricted = values.keys() & {"history", "max-files", "follow-renames"}
+    if comparison and restricted:
+        raise PolicyError(
+            f"Comparison policy cannot set {min(restricted)!r}. "
+            "Use top, min-support, min-confidence, min-lift, broader, "
+            "or exclude-suggestions."
+        )
+
     confidence = _number(values, "min-confidence", defaults.min_confidence)
     lift = _number(values, "min-lift", defaults.min_lift)
     if not 0 <= confidence <= 1:
@@ -153,5 +173,5 @@ def parse(raw: bytes) -> Policy:
         max_files=_integer(values, "max-files", defaults.max_files),
         broader=_boolean(values, "broader", defaults.broader),
         follow_renames=_boolean(values, "follow-renames", defaults.follow_renames),
-        exclude_suggestions=_exclusions(values),
+        exclude_suggestions=_exclusions(values, defaults.exclude_suggestions),
     )

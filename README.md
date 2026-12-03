@@ -11,7 +11,7 @@
 Download the single-file CLI and run the built-in example. You need Python 3.10+ and Git 2.31+. The demo creates its own temporary repository and cleans it up when it finishes.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.10.0/git-whatelse.pyz
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.11.0/git-whatelse.pyz
 python3 git-whatelse.pyz demo
 ```
 
@@ -30,7 +30,7 @@ On your own repository, the evidence IDs open with `git show <id>`. The CLI read
 Install the Git subcommand with [uv](https://docs.astral.sh/uv/) or `pipx`. Git finds the installed `git-whatelse` executable on your PATH.
 
 ```sh
-uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.10.0'
+uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.11.0'
 ```
 
 | From a working tree | What you get |
@@ -48,6 +48,7 @@ uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.10.0'
 | `git whatelse replay --tracked-only` | Limit candidates to paths tracked before each held-out change |
 | `git whatelse replay --follow-renames` | Evaluate using exact moves recorded before each trial |
 | `git whatelse replay --compare broader` | Compare two settings on the same held-out trials |
+| `git whatelse replay --compare-policy candidate.json` | Compare a proposed ranking policy against the current settings |
 | `git whatelse config` | Show the effective settings and where they came from |
 | `git whatelse --help` | Thresholds and history-window options |
 
@@ -206,6 +207,17 @@ git whatelse replay --compare follow-renames --broader --details --json
 
 The report shows top-K hits, the number of trials with suggestions, and how many candidates each side displayed across all trials. A gained hit means the variant recovered a file the baseline missed. A lost hit is the reverse. Add `--details --json` to see both prediction lists for each trial. [Paired benchmark](docs/benchmark.md#compare-one-setting-at-a-time)
 
+### Compare a proposed policy file
+
+```sh
+printf '%s\n' '{"top":5}' > candidate.json
+git whatelse replay --compare-policy candidate.json --broader --tracked-only --lookback 150 --trials 60
+```
+
+The baseline uses the effective settings from `.whatelse.json` and your command-line flags. With `--revision`, the baseline reads its policy from the pinned commit. The candidate JSON file is read from disk, with relative paths interpreted from the command's working directory. It overrides only the keys you list, including ones set by flags. `--no-config` skips the repository policy and still reads the explicit candidate file.
+
+The candidate can set `top`, `min-support`, `min-confidence`, `min-lift`, `broader` and `exclude-suggestions`. Set `"broader": false` to disable broader suggestions or `"exclude-suggestions": []` to clear exclusions. Both sides use the same historical sample and path-tracking options. Each side can display up to its own `top` candidates. Use either `--compare-policy` or `--compare` on a run. The JSON report includes both effective ranking settings. [Policy comparison benchmark](docs/benchmark.md#compare-a-proposed-ranking-policy)
+
 ## Use in a pull request
 
 The GitHub Action writes the review and clickable evidence commits to the workflow run's **job summary**. It needs read access to repository contents. Fetch full history so the action can find the merge base and earlier changes.
@@ -224,7 +236,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: cynkai/git-whatelse@v0.10.0
+      - uses: cynkai/git-whatelse@v0.11.0
 ```
 
 Set `broader: 'true'` under the action's `with` block to include broader suggestions or `follow-renames: 'true'` to trace file moves. Use the target branch's [shared policy](#share-settings-with-your-team) for the whole team, or pass `history`, `top`, `min-support`, `min-confidence`, `min-lift` and `max-files` for a workflow override. For a manual workflow, set `base` to a locally available ref or commit.

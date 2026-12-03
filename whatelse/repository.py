@@ -22,6 +22,39 @@ POLICY_PATH: Final = ".whatelse.json"
 POLICY_MAX_BYTES: Final = 64 * 1024
 
 
+def read_policy_file(path: Path, *, label: str) -> bytes | None:
+    """Read a bounded regular policy file, returning None if it is missing."""
+    try:
+        before = path.lstat()
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise GitError(f"Could not inspect {label}: {exc}") from exc
+    if not stat.S_ISREG(before.st_mode):
+        raise GitError(f"{label} must be a regular file, without a symlink.")
+    if before.st_size > POLICY_MAX_BYTES:
+        raise GitError(f"{label} exceeds the 65536-byte size limit.")
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0)
+    flags |= getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    try:
+        with os.fdopen(os.open(path, flags), "rb") as stream:
+            opened = os.fstat(stream.fileno())
+            current = path.lstat()
+            if (
+                not stat.S_ISREG(opened.st_mode)
+                or not stat.S_ISREG(current.st_mode)
+                or (opened.st_dev, opened.st_ino) != (before.st_dev, before.st_ino)
+                or (opened.st_dev, opened.st_ino) != (current.st_dev, current.st_ino)
+            ):
+                raise GitError(f"{label} changed while it was being opened.")
+            data = stream.read(POLICY_MAX_BYTES + 1)
+    except OSError as exc:
+        raise GitError(f"Could not read {label}: {exc}") from exc
+    if len(data) > POLICY_MAX_BYTES:
+        raise GitError(f"{label} exceeds the 65536-byte size limit.")
+    return data
+
+
 def _paths(raw: bytes) -> set[str]:
     return {os.fsdecode(path) for path in raw.split(b"\0") if path}
 
@@ -107,37 +140,7 @@ class Repository:
 
     def local_policy(self) -> bytes | None:
         """Read a bounded regular policy file at the working-tree root."""
-        path = self.root / POLICY_PATH
-        try:
-            before = path.lstat()
-        except FileNotFoundError:
-            return None
-        except OSError as exc:
-            raise GitError(f"Could not inspect {POLICY_PATH}: {exc}") from exc
-        if not stat.S_ISREG(before.st_mode):
-            raise GitError(f"{POLICY_PATH} must be a regular file, without a symlink.")
-        if before.st_size > POLICY_MAX_BYTES:
-            raise GitError(f"{POLICY_PATH} exceeds the 65536-byte size limit.")
-        flags = os.O_RDONLY | getattr(os, "O_BINARY", 0)
-        flags |= getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
-        try:
-            with os.fdopen(os.open(path, flags), "rb") as stream:
-                opened = os.fstat(stream.fileno())
-                current = path.lstat()
-                if (
-                    not stat.S_ISREG(opened.st_mode)
-                    or not stat.S_ISREG(current.st_mode)
-                    or (opened.st_dev, opened.st_ino) != (before.st_dev, before.st_ino)
-                    or (opened.st_dev, opened.st_ino)
-                    != (current.st_dev, current.st_ino)
-                ):
-                    raise GitError(f"{POLICY_PATH} changed while it was being opened.")
-                data = stream.read(POLICY_MAX_BYTES + 1)
-        except OSError as exc:
-            raise GitError(f"Could not read {POLICY_PATH}: {exc}") from exc
-        if len(data) > POLICY_MAX_BYTES:
-            raise GitError(f"{POLICY_PATH} exceeds the 65536-byte size limit.")
-        return data
+        return read_policy_file(self.root / POLICY_PATH, label=POLICY_PATH)
 
     def branch_policy(self, ref: str) -> tuple[str, bytes | None]:
         """Read policy from the target ref itself, independent of the checkout."""

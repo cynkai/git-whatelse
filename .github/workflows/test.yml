@@ -26,6 +26,21 @@ jobs:
       - run: git whatelse replay --revision HEAD --lookback 2 --skip-trials 1 --tracked-only --broader --details --json
       - run: git whatelse replay --revision HEAD --lookback 2 --follow-renames --broader --details --json
       - run: git whatelse replay --revision HEAD --lookback 2 --compare follow-renames --broader --details --json
+      - name: Check the installed policy comparison command
+        shell: python
+        run: |
+          import json
+          import subprocess
+          from pathlib import Path
+          candidate = Path(".git") / "candidate-policy.json"
+          candidate.write_text('{"top":5}', encoding="utf-8")
+          report = json.loads(subprocess.check_output([
+              "git", "whatelse", "replay", "--revision", "HEAD", "--lookback", "2",
+              "--no-config", "--top", "3", "--compare-policy", str(candidate), "--json",
+          ]))
+          assert report["compare"] == "policy"
+          assert report["baseline_settings"]["top"] == 3
+          assert report["variant_settings"]["top"] == 5
       - name: Prepare a pull request with a missing companion
         id: fixture
         if: runner.os == 'Linux'

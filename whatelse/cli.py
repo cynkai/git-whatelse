@@ -8,6 +8,7 @@ import math
 import sys
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass, fields, replace
+from pathlib import Path
 
 from . import __version__
 from .analysis import Settings, explain
@@ -287,10 +288,17 @@ def make_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="only suggest paths tracked in the first parent of each replayed commit",
     )
-    parser.add_argument(
+    compare = parser.add_mutually_exclusive_group()
+    compare.add_argument(
         "--compare",
         choices=("broader", "tracked-only", "follow-renames"),
         help="compare one replay option off and on using the same trials",
+    )
+    compare.add_argument(
+        "--compare-policy",
+        type=Path,
+        metavar="PATH",
+        help="compare the baseline with JSON ranking overrides on the same trials",
     )
     parser.add_argument(
         "--details",
@@ -332,6 +340,8 @@ def validate_flags(parser: argparse.ArgumentParser, args: argparse.Namespace) ->
         parser.error("--tracked-only applies to replay mode")
     if args.compare is not None and args.mode != "replay":
         parser.error("--compare applies to replay mode")
+    if args.compare_policy is not None and args.mode != "replay":
+        parser.error("--compare-policy applies to replay mode")
     if args.compare == "tracked-only" and args.follow_renames is True:
         parser.error(
             "--compare tracked-only requires literal paths without --follow-renames"
@@ -411,6 +421,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                         tracked_only=args.tracked_only or args.follow_renames is True,
                         follow_renames=args.follow_renames is True,
                         compare=args.compare,
+                        compare_policy=args.compare_policy,
                         details=args.details,
                         as_json=args.json,
                     ),
