@@ -29,6 +29,7 @@ class Suggestion(SuggestionOptions):
 class ReviewOptions(TypedDict, total=False):
     previous_paths: dict[str, list[str]]
     policy_source: str
+    exclude_suggestions: list[str]
 
 
 class Review(ReviewOptions):
@@ -77,10 +78,13 @@ def render(review: Review, url: str) -> str:
     ]
     if "policy_source" in review:
         lines.extend([f"Settings from {code(review['policy_source'])}.", ""])
+    if patterns := review.get("exclude_suggestions"):
+        noun = "pattern" if len(patterns) == 1 else "patterns"
+        lines.extend([f"Excluding suggestions matching {len(patterns)} {noun}.", ""])
     if not review["changed"]:
         lines.append("No changes since the merge base.")
     elif not review["suggestions"]:
-        lines.append("No companion files met the thresholds.")
+        lines.append("No companion files matched the review settings.")
     for item in review["suggestions"]:
         links = []
         for oid in item["evidence"]:
@@ -133,6 +137,22 @@ def main() -> int:
             raise ValueError(message)
         if use_config == "false":
             command.append("--no-config")
+        excluded = os.environ.get("WHATELSE_EXCLUDE_SUGGESTIONS", "")
+        if excluded:
+            patterns = json.loads(excluded)
+            if not isinstance(patterns, list) or not all(
+                isinstance(pattern, str) for pattern in patterns
+            ):
+                message = (
+                    "The exclude-suggestions input must be a JSON array of strings."
+                )
+                raise ValueError(message)
+            if patterns:
+                command.extend(
+                    f"--exclude-suggestion={pattern}" for pattern in patterns
+                )
+            else:
+                command.append("--clear-exclusions")
         for option in (
             "history",
             "top",

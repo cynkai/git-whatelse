@@ -7,6 +7,34 @@ from whatelse.policy import Policy, PolicyError, parse
 
 
 class PolicyTests(unittest.TestCase):
+    def test_exclusion_patterns_are_validated_and_forwarded_to_settings(self) -> None:
+        policy = parse(b'{"exclude-suggestions":["**/*.lock","docs/**","**/*.lock"]}')
+        self.assertEqual(policy.exclude_suggestions, ("**/*.lock", "docs/**"))
+        self.assertEqual(
+            policy.settings().exclude_suggestions, policy.exclude_suggestions
+        )
+        self.assertEqual(parse(b'{"exclude-suggestions":[]}').exclude_suggestions, ())
+
+    def test_exclusion_policy_rejects_bad_types_and_patterns(self) -> None:
+        for value in (
+            None,
+            True,
+            "docs/**",
+            {},
+            [1],
+            [None],
+            [False],
+            [[]],
+            ["../secret"],
+            ["!docs/**"],
+            ["src/**.py"],
+        ):
+            with (
+                self.subTest(value=value),
+                self.assertRaisesRegex(PolicyError, "exclude-suggestions"),
+            ):
+                parse(json.dumps({"exclude-suggestions": value}).encode())
+
     def test_empty_policy_matches_existing_ranking_defaults(self) -> None:
         policy = parse(b"{}")
         self.assertEqual(policy, Policy())

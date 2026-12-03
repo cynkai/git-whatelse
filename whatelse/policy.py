@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import TypeAlias
 
 from .analysis import Settings
+from .path_patterns import PathPatternError, validate_patterns
 
 JsonValue: TypeAlias = (
     "str | int | float | bool | None | list[JsonValue] | dict[str, JsonValue]"
@@ -28,6 +29,7 @@ class Policy:
     max_files: int = 25
     broader: bool = False
     follow_renames: bool = False
+    exclude_suggestions: tuple[str, ...] = ()
 
     def settings(self) -> Settings:
         return Settings(
@@ -37,6 +39,7 @@ class Policy:
             max_files=self.max_files,
             top=self.top,
             broader=self.broader,
+            exclude_suggestions=self.exclude_suggestions,
         )
 
 
@@ -80,8 +83,23 @@ def _boolean(values: dict[str, JsonValue], key: str, default: bool) -> bool:
     return value
 
 
+def _exclusions(values: dict[str, JsonValue]) -> tuple[str, ...]:
+    value = values.get("exclude-suggestions", [])
+    if not isinstance(value, list):
+        raise PolicyError("exclude-suggestions must be an array of path patterns.")
+    patterns: list[str] = []
+    for item in value:
+        if not isinstance(item, str):
+            raise PolicyError("exclude-suggestions must contain only strings.")
+        patterns.append(item)
+    try:
+        return validate_patterns(patterns)
+    except PathPatternError as error:
+        raise PolicyError(f"exclude-suggestions: {error}") from error
+
+
 def parse(raw: bytes) -> Policy:
-    """Decode a UTF-8 JSON object with supported scalar policy values."""
+    """Decode a UTF-8 JSON object with supported policy values."""
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError as error:
@@ -113,6 +131,7 @@ def parse(raw: bytes) -> Policy:
         "max-files",
         "broader",
         "follow-renames",
+        "exclude-suggestions",
     }
     unknown = values.keys() - supported
     if unknown:
@@ -134,4 +153,5 @@ def parse(raw: bytes) -> Policy:
         max_files=_integer(values, "max-files", defaults.max_files),
         broader=_boolean(values, "broader", defaults.broader),
         follow_renames=_boolean(values, "follow-renames", defaults.follow_renames),
+        exclude_suggestions=_exclusions(values),
     )

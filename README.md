@@ -11,7 +11,7 @@
 Download the single-file CLI and run the built-in example. You need Python 3.10+ and Git 2.31+. The demo creates its own temporary repository and cleans it up when it finishes.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.4.0/git-whatelse.pyz
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.5.0/git-whatelse.pyz
 python3 git-whatelse.pyz demo
 ```
 
@@ -30,7 +30,7 @@ On your own repository, the evidence IDs open with `git show <id>`. The CLI read
 Install the Git subcommand with [uv](https://docs.astral.sh/uv/) or `pipx`. Git finds the installed `git-whatelse` executable on your PATH.
 
 ```sh
-uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.4.0'
+uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.5.0'
 ```
 
 | From a working tree | What you get |
@@ -39,6 +39,7 @@ uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.4.0'
 | `git whatelse --worktree` | Review staged, unstaged and untracked non-ignored paths together |
 | `git whatelse --worktree --broader` | Fill unused slots with additional evidence-backed candidates |
 | `git whatelse --worktree --follow-renames` | Find evidence under earlier names and show suggestions under current paths |
+| `git whatelse --exclude-suggestion 'yarn.lock'` | Fill recommendation slots with other candidates |
 | `git whatelse --base origin/main` | Review of committed changes since the merge base, using history up to that base |
 | `git whatelse --json` | Paths, counts, scores and full evidence IDs |
 | `git whatelse replay --broader --details --json` | Compare each hidden file with both co-change and frequency predictions |
@@ -60,7 +61,8 @@ Commit a `.whatelse.json` file at the repository root. Set the options your team
   "min-lift": 1.2,
   "max-files": 25,
   "broader": true,
-  "follow-renames": true
+  "follow-renames": true,
+  "exclude-suggestions": ["yarn.lock", "docs/generated/**"]
 }
 ```
 
@@ -69,6 +71,25 @@ Explicit command-line flags and Action inputs override the file. Omitted keys us
 Local review and replay read the working-tree file so you can try new settings before committing. Replay uses the ranking thresholds and `broader`, with path-based trials. The demo uses its own defaults. Branch review and the GitHub Action read the file committed at the target ref supplied as `--base`. Co-change evidence still comes from the merge base and earlier commits. The PR can propose changes to the settings for future reviews.
 
 Use `git whatelse config --json` to inspect the effective settings, or add `--base origin/main` to see what a branch review would use. The file must be a UTF-8 JSON object up to 64 KiB. Unknown keys, duplicate keys and invalid values produce an error naming the source.
+
+## Exclude paths from suggestions
+
+Add `exclude-suggestions` to the repository policy for paths your team already reviews through a separate process. Patterns match complete repository-relative paths and are case-sensitive. Use forward slashes. The wildcards `*`, `?`, and bracket expressions match within one path component. Use `**` as a whole component to match zero or more levels. For example, `yarn.lock` matches the root file, `**/yarn.lock` also matches nested copies, and `docs/generated/**` matches the directory and everything below it. All matching rules exclude a path.
+
+The filter applies to both recommendation methods before the top-K limit. Historical counts and visible changed paths still contribute to the scores, and rename-aware review matches the displayed current path. Replay keeps the same hidden paths and trial count. With exclusions active it reports `excluded_hidden`, and `--details --json` identifies each `hidden_excluded` trial. Excluded hidden paths count as misses for both methods.
+
+Repeat `--exclude-suggestion PATTERN` to replace the policy list for one run. Use `--clear-exclusions` to use all candidates while keeping the other policy settings. The Action accepts a JSON array in the `exclude-suggestions` input. Set it to `'[]'` to clear the list for a workflow run.
+
+At a pinned Prettier revision, a simulated edit to `plugin-oxc.js` put `yarn.lock` in the top three. With that path excluded, `knip.config.js` filled the slot. The scores and evidence for `package.json` and `plugin-yuku.js` were identical. [Pinned revision](https://github.com/prettier/prettier/commit/e881247bf79f12064ed11632d46240ccc9a51ebe)
+
+```sh
+git clone https://github.com/prettier/prettier.git prettier-exclusions-demo
+cd prettier-exclusions-demo
+git switch --detach e881247bf79f12064ed11632d46240ccc9a51ebe
+printf '\n// git-whatelse exclusion trial\n' >> scripts/build/packages/plugin-oxc.js
+git whatelse --worktree --no-config
+git whatelse --worktree --no-config --exclude-suggestion 'yarn.lock'
+```
 
 ## What earns a suggestion?
 
@@ -146,7 +167,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: cynkai/git-whatelse@v0.4.0
+      - uses: cynkai/git-whatelse@v0.5.0
 ```
 
 Set `broader: 'true'` under the action's `with` block to include broader suggestions or `follow-renames: 'true'` to trace file moves. Use the target branch's [shared policy](#share-settings-with-your-team) for the whole team, or pass `history`, `top`, `min-support`, `min-confidence`, `min-lift` and `max-files` for a workflow override. For a manual workflow, set `base` to a locally available ref or commit.

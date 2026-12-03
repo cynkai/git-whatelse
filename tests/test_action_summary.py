@@ -1,4 +1,5 @@
 import html
+import json
 import subprocess
 import sys
 import unittest
@@ -12,6 +13,116 @@ SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "action_summary.py"
 
 
 class ActionSummaryTests(unittest.TestCase):
+    def test_exclusion_count_is_optional_in_summary(self) -> None:
+        base = {
+            "changed": [],
+            "eligible_commits": 0,
+            "shallow": False,
+            "suggestions": [],
+        }
+        self.assertNotIn("Excluding", render(base, "https://github.com/owner/repo"))
+        content = render(
+            {**base, "exclude_suggestions": ["tests/*.py", "docs with spaces/**"]},
+            "https://github.com/owner/repo",
+        )
+        self.assertIn("Excluding suggestions matching 2 patterns.", content)
+
+    def test_action_inherits_clears_and_overrides_exclusions(self) -> None:
+        with demo_repository() as root, TemporaryDirectory() as temporary:
+            env = demo_environment()
+            for args in (
+                ("restore", "--staged", "--worktree", "src/parser.py"),
+                ("mv", "tests/test_parser.py", "tests/test parser.py"),
+                ("commit", "-qm", "Move companion to a path with spaces"),
+            ):
+                subprocess.run(["git", *args], cwd=root, env=env, check=True)
+            (root / ".whatelse.json").write_text(
+                '{"follow-renames": true, "exclude-suggestions": ["tests/**"]}\n',
+                encoding="utf-8",
+            )
+            for args in (
+                ("add", ".whatelse.json"),
+                ("commit", "-qm", "Exclude test recommendations"),
+                ("branch", "exclusion-base"),
+            ):
+                subprocess.run(["git", *args], cwd=root, env=env, check=True)
+            with (root / "src/parser.py").open("a", encoding="utf-8") as source:
+                source.write("\n# A new parser edit\n")
+            subprocess.run(
+                ["git", "commit", "-qam", "Change parser"],
+                cwd=root,
+                env=env,
+                check=True,
+            )
+            summary = Path(temporary) / "summary.md"
+            env.update(
+                WHATELSE_BASE="exclusion-base",
+                GITHUB_SERVER_URL="https://github.com",
+                GITHUB_REPOSITORY="example/project",
+                GITHUB_STEP_SUMMARY=str(summary),
+            )
+            cases = (
+                ({}, False, True),
+                ({"WHATELSE_EXCLUDE_SUGGESTIONS": ""}, False, True),
+                ({"WHATELSE_EXCLUDE_SUGGESTIONS": "[]"}, True, False),
+                (
+                    {
+                        "WHATELSE_EXCLUDE_SUGGESTIONS": json.dumps(
+                            ["docs with spaces/**"]
+                        )
+                    },
+                    True,
+                    True,
+                ),
+                (
+                    {
+                        "WHATELSE_EXCLUDE_SUGGESTIONS": json.dumps(
+                            ["tests/test parser.py"]
+                        )
+                    },
+                    False,
+                    True,
+                ),
+            )
+            for overrides, recommends, has_patterns in cases:
+                with self.subTest(overrides=overrides):
+                    summary.write_text("", encoding="utf-8")
+                    result = subprocess.run(
+                        [sys.executable, "-I", str(SCRIPT)],
+                        cwd=root,
+                        env={**env, **overrides},
+                        check=False,
+                        capture_output=True,
+                        text=True,
+                    )
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    content = summary.read_text(encoding="utf-8")
+                    self.assertEqual("4/5 commits (80%)" in content, recommends)
+                    self.assertEqual("Excluding suggestions" in content, has_patterns)
+                    if recommends:
+                        self.assertIn(code("tests/test parser.py"), content)
+
+            for value in (
+                '["unterminated',
+                '"tests/**"',
+                '{"pattern":"tests/**"}',
+                "[1]",
+                "[true]",
+            ):
+                with self.subTest(value=value):
+                    summary.write_text("existing\n", encoding="utf-8")
+                    result = subprocess.run(
+                        [sys.executable, "-I", str(SCRIPT)],
+                        cwd=root,
+                        env={**env, "WHATELSE_EXCLUDE_SUGGESTIONS": value},
+                        check=False,
+                        capture_output=True,
+                        text=True,
+                    )
+                    self.assertEqual(result.returncode, 2)
+                    self.assertTrue(result.stderr)
+                    self.assertEqual(summary.read_text(encoding="utf-8"), "existing\n")
+
     def test_file_name_cannot_escape_inline_code(self) -> None:
         name = "</code>[click](https://other.invalid)\n<script>&\x1b"
         result = code(name)

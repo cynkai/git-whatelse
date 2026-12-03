@@ -13,6 +13,7 @@ from . import __version__
 from .analysis import Replay, Settings, Suggestion, rank, replay
 from .demo import demo_environment, demo_repository
 from .lineage import project_history
+from .path_patterns import PathPatternError, validate_patterns
 from .policy import Policy, PolicyError
 from .policy import parse as parse_policy
 from .repository import POLICY_PATH, GitError, Repository
@@ -129,7 +130,7 @@ def show_review(result: Review) -> None:
             )
         )
     elif not result.suggestions:
-        print("No companion files met the thresholds.")
+        print("No companion files matched the review settings.")
     else:
         print()
         for suggestion in result.suggestions:
@@ -210,6 +211,21 @@ def make_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="ignore .whatelse.json and use built-in defaults plus explicit flags",
     )
+    exclude = parser.add_mutually_exclusive_group()
+    exclude.add_argument(
+        "--exclude-suggestion",
+        dest="exclude_suggestions",
+        action="append",
+        metavar="PATTERN",
+        help="exclude matching suggestions. Repeat to replace the policy's pattern list.",
+    )
+    exclude.add_argument(
+        "--clear-exclusions",
+        dest="exclude_suggestions",
+        action="store_const",
+        const=(),
+        help="run without the policy's suggestion exclusions",
+    )
     parser.add_argument(
         "--history",
         type=int,
@@ -281,6 +297,11 @@ def validate_flags(parser: argparse.ArgumentParser, args: argparse.Namespace) ->
         not math.isfinite(args.min_lift) or args.min_lift <= 0
     ):
         parser.error("--min-lift must be positive and finite")
+    if args.exclude_suggestions is not None:
+        try:
+            args.exclude_suggestions = validate_patterns(args.exclude_suggestions)
+        except PathPatternError as error:
+            parser.error(f"--exclude-suggestion {error}")
 
 
 def show_config(policy: Policy, source: str | None, *, as_json: bool) -> None:
@@ -349,11 +370,17 @@ def main(argv: Sequence[str] | None = None) -> int:
             del report["previous_paths"]
         if source:
             report["policy_source"] = source
+        if policy.exclude_suggestions:
+            report["exclude_suggestions"] = policy.exclude_suggestions
         print(json.dumps(report, indent=2))
     else:
         show_review(result)
         if source:
             print(f"Policy source: {visible(source)}")
+        if policy.exclude_suggestions:
+            print(
+                f"Suggestion exclusion patterns applied: {len(policy.exclude_suggestions)}"
+            )
     return 0
 
 
@@ -378,6 +405,13 @@ def print_replay(
             report["broader"] = True
         if source:
             report["policy_source"] = source
+        if policy.exclude_suggestions:
+            report["exclude_suggestions"] = policy.exclude_suggestions
+        else:
+            del report["excluded_hidden"]
+            if details:
+                for trial in report["details"]:
+                    del trial["hidden_excluded"]
         print(
             json.dumps(
                 {"history_tip": tip, "shallow": shallow, "top": policy.top, **report},
@@ -390,3 +424,7 @@ def print_replay(
             print("Shallow clone: replay uses the available history.")
         if source:
             print(f"Policy source: {visible(source)}")
+        if policy.exclude_suggestions:
+            print(
+                f"Hidden paths excluded from suggestions  {fraction(score.excluded_hidden, score.trials)}"
+            )

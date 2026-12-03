@@ -8,6 +8,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from heapq import nsmallest
 
+from .path_patterns import PathPatterns
+
 
 @dataclass(frozen=True, slots=True)
 class Commit:
@@ -29,6 +31,7 @@ class Settings:
     max_files: int = 25
     top: int = 3
     broader: bool = False
+    exclude_suggestions: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,6 +58,7 @@ class ReplayTrial:
     suggestions: tuple[str, ...]
     frequency: tuple[str, ...]
     seen_in_history: bool
+    hidden_excluded: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,6 +71,7 @@ class Replay:
     frequency_hits: int = 0
     frequency_covered: int = 0
     details: tuple[ReplayTrial, ...] | None = None
+    excluded_hidden: int = 0
 
 
 def _order(suggestion: Suggestion) -> tuple[float, int, float, str, str]:
@@ -97,6 +102,8 @@ class _History:
 
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
+        self.exclusions = PathPatterns(settings.exclude_suggestions)
+        self._excluded: dict[str, bool] = {}
         self.by_path: dict[str, list[Commit]] = defaultdict(list)
         self.total = 0
 
@@ -106,11 +113,23 @@ class _History:
             for path in commit.paths:
                 self.by_path[path].append(commit)
 
+    def excludes(self, path: str) -> bool:
+        """Test a path against the output policy without changing the index."""
+        if not self.settings.exclude_suggestions:
+            return False
+        if path not in self._excluded:
+            self._excluded[path] = self.exclusions.matches(path)
+        return self._excluded[path]
+
     def frequent_paths(self, visible: set[str]) -> list[str]:
-        """Pick frequent paths outside the visible set, breaking ties lexically."""
+        """Pick frequent output candidates, breaking ties lexically."""
         return nsmallest(
             self.settings.top,
-            (path for path in self.by_path if path not in visible),
+            (
+                path
+                for path in self.by_path
+                if path not in visible and not self.excludes(path)
+            ),
             key=lambda path: (-len(self.by_path[path]), path),
         )
 
@@ -139,7 +158,7 @@ class _History:
                         evidence[path].append(commit.oid)
 
             for path, together in counts.items():
-                if together < support_floor:
+                if together < support_floor or self.excludes(path):
                     continue
                 candidate_commits = len(self.by_path[path])
                 confidence = together / len(commits)
@@ -196,6 +215,7 @@ def rank(
     Prefer higher confidence, support, then lift. Break ties by candidate path,
     then trigger path, in ascending lexical order. With broader ranking, fill
     unused slots with weaker associations ordered by adjusted confidence.
+    Exclusions limit output candidates without affecting their scoring history.
     """
     if not changed or (candidates is not None and not candidates):
         return []
@@ -211,8 +231,8 @@ def replay(
     """Hide one path in each of the latest eligible multi-path commits.
 
     Score against entries strictly older in the supplied newest-first ordering.
-    Every trial counts, including those with new paths or no predictions. The
-    historical candidate pool consists of every previously observed path.
+    Every trial counts, including those with new or excluded hidden paths, or
+    no predictions. Output candidates are previously observed non-excluded paths.
     Optional trial details follow newest-first order.
     """
     selected: set[int] = set()
@@ -226,7 +246,7 @@ def replay(
         return Replay(trials=0, covered=0, hits=0, details=() if details else None)
 
     index = _History(settings)
-    covered = hits = 0
+    covered = hits = excluded_hidden = 0
     frequency_covered = frequency_hits = 0
     trials: list[ReplayTrial] = []
     for position in range(len(history) - 1, -1, -1):
@@ -235,6 +255,8 @@ def replay(
             paths = sorted(commit.paths)
             digest = hashlib.sha256(commit.oid.encode("ascii")).digest()
             hidden = paths[int.from_bytes(digest, "big") % len(paths)]
+            hidden_excluded = index.excludes(hidden)
+            excluded_hidden += hidden_excluded
             visible = set(commit.paths) - {hidden}
             suggestions = index.suggestions(visible, None)
             covered += bool(suggestions)
@@ -251,6 +273,7 @@ def replay(
                         suggestions=tuple(item.path for item in suggestions),
                         frequency=tuple(frequent),
                         seen_in_history=hidden in index.by_path,
+                        hidden_excluded=hidden_excluded,
                     )
                 )
         index.add(commit)
@@ -261,4 +284,5 @@ def replay(
         frequency_hits=frequency_hits,
         frequency_covered=frequency_covered,
         details=tuple(reversed(trials)) if details else None,
+        excluded_hidden=excluded_hidden,
     )
