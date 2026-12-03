@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import hashlib
 from collections import Counter, defaultdict, deque
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from heapq import nsmallest
+from typing import Literal
 
 from .path_patterns import PathPatterns
 
@@ -46,6 +47,29 @@ class Suggestion:
     lift: float
     evidence: tuple[str, ...]
     broader: bool = False
+
+
+ExplanationStatus = Literal[
+    "no_changes",
+    "already_changed",
+    "untracked",
+    "excluded",
+    "no_cochanges",
+    "below_threshold",
+    "outside_top",
+    "recommended",
+]
+
+
+@dataclass(frozen=True, slots=True)
+class Explanation:
+    """The outcome for a single candidate in the current review."""
+
+    status: ExplanationStatus
+    suggestion: Suggestion | None = None
+    rank: int | None = None
+    failed_thresholds: tuple[str, ...] = ()
+    matched_patterns: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,6 +127,29 @@ def _broader_order(suggestion: Suggestion) -> tuple[float, int, float, str, str]
     )
 
 
+@dataclass(frozen=True, slots=True)
+class _Qualifying:
+    primary: dict[str, Suggestion]
+    broader: dict[str, Suggestion]
+
+    def shortlist(self, top: int) -> list[Suggestion]:
+        """Apply the same primary-first limit for reviews and explanations."""
+        result = sorted(self.primary.values(), key=_order)[:top]
+        if self.broader and len(result) < top:
+            result.extend(
+                nsmallest(
+                    top - len(result),
+                    (
+                        item
+                        for path, item in self.broader.items()
+                        if path not in self.primary
+                    ),
+                    key=_broader_order,
+                )
+            )
+        return result
+
+
 class _History:
     """Index eligible commits incrementally, oldest first, for use during replay."""
 
@@ -152,16 +199,17 @@ class _History:
             key=lambda path: (-len(self.by_path[path]), path),
         )
 
-    def suggestions(
-        self, changed: set[str], candidates: set[str] | None
-    ) -> list[Suggestion]:
-        best: dict[str, Suggestion] = {}
-        additional: dict[str, Suggestion] = {}
-        support_floor = (
-            min(2, self.settings.min_support)
-            if self.settings.broader
-            else self.settings.min_support
-        )
+    def _scored_pairs(
+        self,
+        changed: set[str],
+        candidates: set[str] | None,
+        *,
+        include_failed: bool = False,
+    ) -> Iterator[Suggestion]:
+        """Score observed pairs with the same counts and evidence for each mode."""
+        support_floor = 1 if include_failed else self.settings.min_support
+        if self.settings.broader:
+            support_floor = min(2, support_floor)
         for trigger in changed:
             commits = self.by_path.get(trigger)
             if commits is None or len(commits) < support_floor:
@@ -182,17 +230,20 @@ class _History:
                 candidate_commits = len(self.by_path[path])
                 confidence = together / len(commits)
                 lift = (together * self.total) / (len(commits) * candidate_commits)
-                if lift < self.settings.min_lift:
-                    continue
-                primary = (
-                    together >= self.settings.min_support
-                    and confidence >= self.settings.min_confidence
+                enough_support, enough_confidence, enough_lift = self._primary_gates(
+                    together, confidence, lift
                 )
-                if not primary and not (
-                    self.settings.broader and together >= 2 and confidence >= 0.20
-                ):
+                primary = enough_support and enough_confidence and enough_lift
+                broader = (
+                    not primary
+                    and self.settings.broader
+                    and enough_lift
+                    and together >= 2
+                    and confidence >= 0.20
+                )
+                if not (primary or broader or include_failed):
                     continue
-                suggestion = Suggestion(
+                yield Suggestion(
                     path=path,
                     trigger=trigger,
                     together=together,
@@ -202,25 +253,74 @@ class _History:
                     confidence=confidence,
                     lift=lift,
                     evidence=tuple(evidence[path]),
-                    broader=not primary,
+                    broader=broader,
                 )
-                group, order = (
-                    (best, _order) if primary else (additional, _broader_order)
-                )
-                if path not in group or order(suggestion) < order(group[path]):
-                    group[path] = suggestion
 
-        shortlist = sorted(best.values(), key=_order)[: self.settings.top]
-        open_slots = self.settings.top - len(shortlist)
-        if self.settings.broader and open_slots:
-            shortlist.extend(
-                nsmallest(
-                    open_slots,
-                    (item for path, item in additional.items() if path not in best),
-                    key=_broader_order,
-                )
+    def _primary_gates(
+        self, together: int, confidence: float, lift: float
+    ) -> tuple[bool, bool, bool]:
+        return (
+            together >= self.settings.min_support,
+            confidence >= self.settings.min_confidence,
+            lift >= self.settings.min_lift,
+        )
+
+    def _failed_thresholds(self, suggestion: Suggestion) -> tuple[str, ...]:
+        gates = self._primary_gates(
+            suggestion.together, suggestion.confidence, suggestion.lift
+        )
+        return tuple(
+            name
+            for name, passed in zip(
+                ("min-support", "min-confidence", "min-lift"), gates, strict=True
             )
-        return shortlist
+            if not passed
+        )
+
+    def _qualifying(
+        self, changed: set[str], candidates: set[str] | None
+    ) -> _Qualifying:
+        best: dict[str, Suggestion] = {}
+        additional: dict[str, Suggestion] = {}
+        for suggestion in self._scored_pairs(changed, candidates):
+            group, order = (
+                (additional, _broader_order) if suggestion.broader else (best, _order)
+            )
+            path = suggestion.path
+            if path not in group or order(suggestion) < order(group[path]):
+                group[path] = suggestion
+        return _Qualifying(best, additional)
+
+    def suggestions(
+        self, changed: set[str], candidates: set[str] | None
+    ) -> list[Suggestion]:
+        return self._qualifying(changed, candidates).shortlist(self.settings.top)
+
+    def explain(
+        self, changed: set[str], candidates: set[str], path: str
+    ) -> Explanation:
+        qualifying = self._qualifying(changed, candidates)
+        for position, suggestion in enumerate(
+            qualifying.shortlist(self.settings.top), 1
+        ):
+            if suggestion.path == path:
+                return Explanation("recommended", suggestion, position)
+        winner = qualifying.primary.get(path) or qualifying.broader.get(path)
+        if winner is not None:
+            return Explanation("outside_top", winner)
+
+        closest = min(
+            self._scored_pairs(changed, {path}, include_failed=True),
+            key=lambda item: (len(self._failed_thresholds(item)), _order(item)),
+            default=None,
+        )
+        if closest is None:
+            return Explanation("no_cochanges")
+        return Explanation(
+            "below_threshold",
+            closest,
+            failed_thresholds=self._failed_thresholds(closest),
+        )
 
 
 def rank(
@@ -242,6 +342,33 @@ def rank(
     for commit in reversed(history):
         index.add(commit)
     return index.suggestions(changed, candidates)
+
+
+def explain(
+    history: Sequence[Commit],
+    changed: set[str],
+    candidates: set[str],
+    settings: Settings,
+    path: str,
+) -> Explanation:
+    """Explain why a path appears or is absent from the current shortlist."""
+    if not changed:
+        return Explanation("no_changes")
+    if path in changed:
+        return Explanation("already_changed")
+    if path not in candidates:
+        return Explanation("untracked")
+    patterns = tuple(
+        pattern
+        for pattern in settings.exclude_suggestions
+        if PathPatterns((pattern,)).matches(path)
+    )
+    if patterns:
+        return Explanation("excluded", matched_patterns=patterns)
+    index = _History(settings)
+    for commit in reversed(history):
+        index.add(commit)
+    return index.explain(changed, candidates, path)
 
 
 def replay(

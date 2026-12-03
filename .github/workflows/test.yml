@@ -60,6 +60,12 @@ jobs:
           assert ".whatelse-ci/test.txt" in paths
           assert all(not path.endswith(".lock") for path in paths)
           '
+          git whatelse explain .whatelse-ci/generated.lock --base="$WHATELSE_TEST_BASE" --json | python3 -c '
+          import json, sys
+          report = json.load(sys.stdin)
+          assert report["status"] == "excluded"
+          assert report["matched_patterns"] == ["**/*.lock"]
+          '
       - uses: ./
         if: runner.os == 'Linux'
         with:

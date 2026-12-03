@@ -3,7 +3,16 @@
 import unittest
 from dataclasses import replace
 
-from whatelse.analysis import Commit, Replay, ReplayRangeError, Settings, rank, replay
+from whatelse.analysis import (
+    Commit,
+    Explanation,
+    Replay,
+    ReplayRangeError,
+    Settings,
+    explain,
+    rank,
+    replay,
+)
 
 
 def history_of(*rows: str) -> list[Commit]:
@@ -174,6 +183,119 @@ class RankingTests(unittest.TestCase):
                 ("alpha", True),
             ],
         )
+
+
+class ExplanationTests(unittest.TestCase):
+    def test_ineligible_path_statuses_follow_review_precedence(self) -> None:
+        path = "generated/file.py"
+        settings = Settings(exclude_suggestions=("generated/**", "**/*.py", "other"))
+
+        self.assertEqual(
+            explain([], set(), set(), settings, path), Explanation("no_changes")
+        )
+        self.assertEqual(
+            explain([], {path}, set(), settings, path), Explanation("already_changed")
+        )
+        self.assertEqual(
+            explain([], {"a"}, set(), settings, path), Explanation("untracked")
+        )
+        self.assertEqual(
+            explain([], {"a"}, {path}, settings, path),
+            Explanation("excluded", matched_patterns=("generated/**", "**/*.py")),
+        )
+
+    def test_no_cochanges_ignores_evidence_from_over_limit_commits(self) -> None:
+        history = history_of("a b noise", "a", "b")
+
+        result = explain(history, {"a"}, {"a", "b"}, Settings(max_files=2), "b")
+
+        self.assertEqual(result, Explanation("no_cochanges"))
+
+    def test_below_threshold_explains_the_best_failed_pair(self) -> None:
+        history = history_of(
+            "candidate rare",
+            "candidate beta",
+            "candidate beta",
+            "candidate beta",
+            "beta",
+            "beta",
+            "beta",
+            "noise",
+            "noise",
+        )
+
+        result = explain(
+            history, {"beta", "rare"}, {"candidate"}, Settings(), "candidate"
+        )
+
+        self.assertEqual(result.status, "below_threshold")
+        self.assertIsNone(result.rank)
+        self.assertEqual(result.failed_thresholds, ("min-support",))
+        assert result.suggestion is not None
+        self.assertEqual(result.suggestion.trigger, "rare")
+        self.assertEqual(result.suggestion.together, 1)
+        self.assertEqual(result.suggestion.evidence, (history[0].oid,))
+
+    def test_below_threshold_identifies_all_failed_primary_gates(self) -> None:
+        history = history_of("a b", "a", "a", "b")
+        settings = Settings(min_lift=2)
+
+        result = explain(history, {"a"}, {"a", "b"}, settings, "b")
+
+        self.assertEqual(result.status, "below_threshold")
+        self.assertEqual(
+            result.failed_thresholds, ("min-support", "min-confidence", "min-lift")
+        )
+
+    def test_explanation_matches_rank_and_shows_a_qualifying_path_outside_the_cap(
+        self,
+    ) -> None:
+        history = history_of("a b c", "a b c", "a b c", "a b c", "other", "d", "e", "f")
+        changed = {"a"}
+        candidates = {"a", "b", "c"}
+        settings = Settings(top=2)
+        second = rank(history, changed, candidates, settings)[1]
+
+        self.assertEqual(
+            explain(history, changed, candidates, settings, "c"),
+            Explanation("recommended", second, 2),
+        )
+        self.assertEqual(
+            explain(history, changed, candidates, replace(settings, top=1), "c"),
+            Explanation("outside_top", second),
+        )
+
+    def test_explanation_applies_broader_mode_and_keeps_primary_results_first(
+        self,
+    ) -> None:
+        history = history_of(
+            "a strict supplemental",
+            "a strict supplemental",
+            "a strict",
+            "a",
+            "b",
+            "b",
+            "c",
+            "d",
+        )
+        changed = {"a"}
+        candidates = {"a", "strict", "supplemental"}
+        settings = Settings(top=2, broader=True)
+        supplemental = rank(history, changed, candidates, settings)[1]
+        self.assertTrue(supplemental.broader)
+
+        result = explain(history, changed, candidates, settings, "supplemental")
+
+        self.assertEqual(result, Explanation("recommended", supplemental, 2))
+        self.assertEqual(
+            explain(
+                history, changed, candidates, replace(settings, top=1), "supplemental"
+            ),
+            Explanation("outside_top", supplemental),
+        )
+        rejected = explain(history, changed, candidates, Settings(), "supplemental")
+        self.assertEqual(rejected.status, "below_threshold")
+        self.assertEqual(rejected.failed_thresholds, ("min-support", "min-confidence"))
 
 
 class ReplayTests(unittest.TestCase):

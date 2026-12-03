@@ -10,24 +10,13 @@ from collections.abc import Sequence
 from dataclasses import asdict, dataclass, fields, replace
 
 from . import __version__
-from .analysis import Replay, Settings, Suggestion, rank, replay
+from .analysis import Replay, Settings, explain, replay
 from .demo import demo_environment, demo_repository
-from .lineage import project_history
 from .path_patterns import PathPatternError, validate_patterns
 from .policy import Policy, PolicyError
 from .policy import parse as parse_policy
 from .repository import POLICY_PATH, GitError, Repository
-
-
-@dataclass(frozen=True, slots=True)
-class Review:
-    scope: str
-    history_tip: str | None
-    eligible_commits: int
-    shallow: bool
-    changed: list[str]
-    suggestions: list[Suggestion]
-    previous_paths: dict[str, list[str]] | None = None
+from .review import Review, ReviewSnapshot, collect_review, inspect_diff
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,60 +58,6 @@ def visible(value: str) -> str:
     return value if value and value.isprintable() else ascii(value)
 
 
-def inspect_diff(
-    repo: Repository,
-    settings: Settings,
-    limit: int,
-    base: str | None,
-    *,
-    worktree: bool = False,
-    follow_renames: bool = False,
-) -> Review:
-    if base is None:
-        tip = repo.head()
-        changed = repo.worktree() if worktree else repo.staged()
-        candidates = repo.tracked()
-        scope = "worktree" if worktree else "staged"
-    else:
-        tip = repo.merge_base(base)
-        changed = repo.branch_changes(tip)
-        candidates = repo.head_paths()
-        scope = "branch"
-
-    previous_paths: dict[str, list[str]] | None = {} if follow_renames else None
-    if follow_renames and tip:
-        delta = repo.staged_changes() if base is None else repo.branch_path_changes(tip)
-        bridge = repo.branch_rename_deltas(tip, limit) if base is not None else None
-        projected = project_history(
-            repo.rename_history(tip, limit),
-            candidates,
-            delta,
-            branch_deltas=bridge,
-        )
-        history = projected.commits
-        previous_paths = projected.previous_paths
-    else:
-        history = repo.history(tip, limit) if tip else []
-
-    suggestions = rank(history, changed, candidates, settings)
-    if previous_paths:
-        displayed = changed | {item.path for item in suggestions}
-        previous_paths = {
-            path: previous_paths[path]
-            for path in sorted(displayed & previous_paths.keys())
-        }
-    eligible = sum(0 < commit.edit_count <= settings.max_files for commit in history)
-    return Review(
-        scope,
-        tip,
-        eligible,
-        repo.shallow(),
-        sorted(changed),
-        suggestions,
-        previous_paths,
-    )
-
-
 def show_review(result: Review) -> None:
     noun = "path" if len(result.changed) == 1 else "paths"
     print(
@@ -161,6 +96,85 @@ def show_review(result: Review) -> None:
         print("Shallow clone: the available history limits the evidence.")
 
 
+def print_explanation(
+    snapshot: ReviewSnapshot,
+    settings: Settings,
+    path: str,
+    source: str | None,
+    *,
+    as_json: bool,
+) -> None:
+    result = explain(
+        snapshot.history, snapshot.changed, snapshot.candidates, settings, path
+    )
+    pair = result.suggestion
+    aliases = snapshot.aliases_for({path, pair.trigger} if pair else {path})
+    eligible = snapshot.eligible_count(settings.max_files)
+    if as_json:
+        report = {
+            "path": path,
+            "scope": snapshot.scope,
+            "history_tip": snapshot.history_tip,
+            "shallow": snapshot.shallow,
+            "eligible_commits": eligible,
+            "changed": sorted(snapshot.changed),
+            "settings": asdict(settings),
+            **asdict(result),
+        }
+        if source:
+            report["policy_source"] = source
+        if aliases is not None:
+            report["previous_paths"] = aliases
+        print(json.dumps(report, indent=2))
+        return
+
+    messages = {
+        "no_changes": "the reviewed change has no changed paths",
+        "already_changed": "the path is already part of the reviewed change",
+        "untracked": "the path is outside the tracked files in this review",
+        "excluded": "suggestion rules exclude the path",
+        "no_cochanges": "the eligible history has no joint edits with the changed paths",
+        "below_threshold": "no changed path meets all enabled thresholds for this candidate",
+        "outside_top": f"the path qualifies and falls outside the top {settings.top}",
+        "recommended": f"the path is recommended at position {result.rank}",
+    }
+    print(f"{visible(path)} — {messages[result.status]}.")
+    print(
+        f"{snapshot.scope.capitalize()} review | {eligible} eligible historical commits"
+    )
+    if pair:
+        qualifier = " [broader]" if pair.broader else ""
+        print(
+            f"  With {visible(pair.trigger)}{qualifier}: {pair.together}/{pair.trigger_commits} "
+            f"joint edits ({pair.confidence:.1%}), {pair.lift:.2f}x baseline."
+        )
+        print("  Evidence  " + "  ".join(oid[:12] for oid in pair.evidence))
+    if result.failed_thresholds:
+        print(
+            "  Shown pair missed primary settings: "
+            + ", ".join(result.failed_thresholds)
+        )
+        print(
+            f"  Primary minimums: {settings.min_support} joint edits, "
+            f"{settings.min_confidence:.1%} confidence, {settings.min_lift:.2f}x lift."
+        )
+    if result.matched_patterns:
+        print(
+            "  Matching patterns: "
+            + ", ".join(visible(item) for item in result.matched_patterns)
+        )
+    if aliases:
+        for current, earlier in aliases.items():
+            print(
+                f"  Earlier paths for {visible(current)}: "
+                + ", ".join(visible(item) for item in earlier)
+            )
+    if snapshot.shallow:
+        print("Shallow clone: the available history limits the evidence.")
+    if source:
+        print(f"Policy source: {visible(source)}")
+
+
 def fraction(numerator: int, denominator: int) -> str:
     return (
         f"{numerator}/{denominator} ({numerator / denominator:.0%})"
@@ -187,10 +201,16 @@ def make_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "mode",
-        choices=("review", "demo", "replay", "config"),
+        choices=("review", "demo", "replay", "config", "explain"),
         nargs="?",
         default="review",
-        help="review changes (default), try the demo, replay history, or show effective config",
+        help="review changes (default), explain a path, try the demo, replay history, or show config",
+    )
+    parser.add_argument(
+        "path",
+        nargs="?",
+        metavar="PATH",
+        help="literal repository-relative path for explain",
     )
     scope = parser.add_mutually_exclusive_group()
     scope.add_argument(
@@ -301,12 +321,26 @@ def make_parser() -> argparse.ArgumentParser:
 
 
 def validate_flags(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
-    if args.base is not None and args.mode not in ("review", "config"):
-        parser.error("--base applies to review mode and config")
-    if args.worktree and args.mode != "review":
-        parser.error("--worktree applies to review mode")
-    if args.follow_renames is not None and args.mode not in ("review", "config"):
-        parser.error("--follow-renames applies to review mode and config")
+    if args.mode == "explain":
+        if args.path is None:
+            parser.error("explain requires a repository-relative PATH")
+        args.path = args.path.removeprefix("./")
+        if "\0" in args.path or any(
+            part in ("", ".", "..") for part in args.path.split("/")
+        ):
+            parser.error("explain PATH must be a literal repository-relative Git path")
+    elif args.path is not None:
+        parser.error("PATH only applies to explain mode")
+    if args.base is not None and args.mode not in ("review", "config", "explain"):
+        parser.error("--base applies to review mode, explain and config")
+    if args.worktree and args.mode not in ("review", "explain"):
+        parser.error("--worktree applies to review mode and explain")
+    if args.follow_renames is not None and args.mode not in (
+        "review",
+        "config",
+        "explain",
+    ):
+        parser.error("--follow-renames applies to review mode, explain and config")
     if args.trials is not None and (args.mode != "replay" or args.trials < 1):
         parser.error("--trials requires replay mode and a positive integer")
     if args.revision is not None and args.mode != "replay":
@@ -348,7 +382,7 @@ def show_config(policy: Policy, source: str | None, *, as_json: bool) -> None:
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = make_parser()
-    args = parser.parse_args(argv)
+    args = parser.parse_intermixed_args(argv)
     validate_flags(parser, args)
     overrides = {
         field.name: value
@@ -390,6 +424,18 @@ def main(argv: Sequence[str] | None = None) -> int:
                         details=args.details,
                         as_json=args.json,
                     ),
+                )
+                return 0
+            if args.mode == "explain":
+                snapshot = collect_review(
+                    repo,
+                    policy.history,
+                    loaded.base,
+                    worktree=args.worktree,
+                    follow_renames=policy.follow_renames,
+                )
+                print_explanation(
+                    snapshot, policy.settings(), args.path, source, as_json=args.json
                 )
                 return 0
             result = inspect_diff(
