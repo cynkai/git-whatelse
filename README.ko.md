@@ -9,7 +9,7 @@
 Python 3.10 이상과 Git 2.31 이상이 필요합니다. 데모는 임시 저장소를 만들고 실행 후 정리합니다.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.18.0/git-whatelse.pyz
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.19.0/git-whatelse.pyz
 python3 git-whatelse.pyz demo
 ```
 
@@ -18,7 +18,7 @@ python3 git-whatelse.pyz demo
 ## 내 저장소에서 사용하기
 
 ```sh
-uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.18.0'
+uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.19.0'
 git whatelse                        # 스테이징한 변경 검토
 git whatelse --worktree             # 스테이징 전 변경과 새 파일까지 검토
 git whatelse --worktree --focus 'src/**'  # 소스 변경을 기준으로 추천
@@ -78,6 +78,15 @@ git whatelse replay --focus 'src/**' --focus 'tests/**' \
 
 가린 파일을 뺀 나머지 변경 경로 중 하나라도 패턴에 맞으면 해당 회차를 평가합니다. `--focus`를 반복하면 어느 패턴이든 맞는 회차를 고릅니다. `--skip-trials`와 `--trials`는 이 표본에 적용됩니다. 각 회차는 기존 학습 구간과 나머지 변경 파일 전체를 사용합니다. `--compare-policy`와 함께 쓰면 같은 경로 표본에서 여러 정책을 평가할 수 있습니다. [Click 재현 예시](docs/benchmark.md#focus-replay-on-visible-paths)
 
+## 가린 파일의 경로로 평가 표본 좁히기
+
+```sh
+git whatelse replay --focus 'src/**' --hidden-path 'tests/**' \
+  --history 1200 --lookback 150 --trials 30 --details --json
+```
+
+`--hidden-path`는 기존 규칙으로 이미 고른 가린 파일을 검사하고, 반복 지정하면 한 패턴에라도 맞는 회차를 고릅니다. `--focus`를 함께 쓰면 두 조건을 모두 충족한 회차에 건너뛸 횟수와 평가 회차 수를 적용합니다. JSON에는 `hidden_path_patterns`가 표시됩니다. `--compare-policy`를 쓰면 같은 표본에서 정책을 비교할 수 있습니다. [Click 테스트 파일 비교](docs/benchmark.md#evaluate-a-subset-of-hidden-files)
+
 ## 리뷰 결과를 Markdown으로 공유하기
 
 ```sh
@@ -114,6 +123,6 @@ git whatelse replay --compare-policy top-five.json --compare-policy confidence-5
   --broader --tracked-only --lookback 150 --trials 60
 ```
 
-`--compare-policy`는 저장소 정책과 명령줄 옵션을 적용한 기준 설정에 후보 JSON 파일의 항목만 덮어씁니다. 후보 파일은 명령을 실행한 디렉터리를 기준으로 읽습니다. `--revision`을 지정하면 기준 정책은 해당 커밋에서 가져옵니다. 후보 파일은 `top`, `min-support`, `min-confidence`, `min-lift`, `broader`, `exclude-suggestions`를 바꿀 수 있습니다.
+`--compare-policy`는 저장소 정책과 명령줄 옵션을 적용한 기준 설정에 후보 JSON 파일의 항목만 덮어씁니다. 후보 파일은 명령을 실행한 디렉터리를 기준으로 읽습니다. `--revision`을 지정하면 기준 정책은 해당 커밋에서 가져옵니다. 후보 파일은 `top`, `min-support`, `min-confidence`, `min-lift`, `broader`, `exclude-suggestions`, `include-suggestions`를 바꿀 수 있습니다.
 
 `--compare-policy`를 반복하면 후보마다 같은 기준과 평가 표본으로 비교합니다. 후보가 둘 이상이면 JSON의 `candidates` 배열에 입력 순서대로 적용 설정과 적중 증감을 표시합니다. `--details --json`으로 평가 회차별 추천 목록을 확인할 수 있습니다. [정책 비교 재현과 결과](docs/benchmark.md#compare-a-proposed-ranking-policy)

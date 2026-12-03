@@ -359,6 +359,36 @@ class CliTests(unittest.TestCase):
         self.assertIn("'unmatched/**'", human.stdout)
         self.assertIn("Ran 0 of 30 requested trials", human.stdout)
 
+    def test_replay_hidden_path_selects_holdouts_and_reports_the_sample(self) -> None:
+        with demo_repository() as root:
+            data = ("--json", "--details", "--lookback", "1")
+            whole = cli(root, "replay", *data)
+            patterns = ("--hidden-path", "tests/**", "--hidden-path", "tests/**")
+            filtered = cli(root, "replay", *data, *patterns)
+            human = cli(root, "replay", *patterns)
+            empty = cli(
+                root, "replay", "--hidden-path", "unmatched/**", "--json", "--details"
+            )
+
+        for result in (whole, filtered, human, empty):
+            self.assertEqual(result.returncode, 0, result.stderr)
+        unfiltered = json.loads(whole.stdout)
+        self.assertNotIn("hidden_path_patterns", unfiltered)
+        expected = [
+            row for row in unfiltered["details"] if row["hidden"].startswith("tests/")
+        ]
+        self.assertTrue(expected)
+        self.assertLess(len(expected), len(unfiltered["details"]))
+        report = json.loads(filtered.stdout)
+        self.assertEqual(report["hidden_path_patterns"], ["tests/**"])
+        self.assertEqual(report["details"], expected)
+        self.assertIn("matching hidden paths against 'tests/**'", human.stdout)
+        no_matches = json.loads(empty.stdout)
+        self.assertEqual(no_matches["trials"], 0)
+        self.assertEqual(no_matches["requested_trials"], 30)
+        self.assertIsNone(no_matches["lookback"])
+        self.assertEqual(no_matches["details"], [])
+
     def test_replay_compare_broader_pairs_trials_even_when_policy_enables_broader(
         self,
     ) -> None:
@@ -1214,6 +1244,9 @@ class CliTests(unittest.TestCase):
                 (("review", "--focus", "../src"), "--focus Path pattern"),
                 (("replay", "--focus", "../src"), "--focus Path pattern"),
                 (("replay", "--focus", ""), "--focus Path patterns must not be empty"),
+                (("review", "--hidden-path", "tests/**"), "--hidden-path applies"),
+                (("replay", "--hidden-path", "../test"), "--hidden-path Path pattern"),
+                (("replay", "--hidden-path", ""), "--hidden-path Path patterns"),
                 (("replay", "--lookback", "0"), "--lookback requires"),
                 (("review", "--tracked-only"), "--tracked-only applies"),
                 (("review", "--compare", "broader"), "--compare applies"),

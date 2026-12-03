@@ -47,10 +47,12 @@ jobs:
           assert report["variant_settings"]["top"] == 5
           batch = json.loads(subprocess.check_output([
               *command, "--compare-policy", str(alternative), "--focus", "**",
+              "--hidden-path", "**",
           ]))
           first, second = batch["candidates"]
           assert batch["compare"] == "policies"
           assert batch["focus_patterns"] == ["**"]
+          assert batch["hidden_path_patterns"] == ["**"]
           assert batch["baseline"] == report["baseline"]
           assert first["variant"] == report["variant"]
           assert first["variant_settings"]["top"] == 5

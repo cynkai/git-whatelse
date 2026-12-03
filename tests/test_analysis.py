@@ -705,6 +705,126 @@ class ExplanationTests(unittest.TestCase):
 
 
 class ReplayTests(unittest.TestCase):
+    def test_hidden_selection_matches_independent_slices_before_skip_and_count(
+        self,
+    ) -> None:
+        history = history_of(
+            *("src/input tests/a.py", "docs/guide tests/b.py", "src/input docs/guide")
+            * 8,
+            "noise",
+            "other",
+        )
+        settings = Settings(min_support=2, min_lift=0, broader=True)
+        for lookback in (None, 4):
+            for focus in ((), ("src/**",)):
+                with self.subTest(lookback=lookback, focus=focus):
+                    baseline = replay(
+                        history, settings, 100, details=True, lookback=lookback
+                    )
+                    assert baseline.details is not None
+                    matching = tuple(
+                        row
+                        for row in baseline.details
+                        if (
+                            row.hidden.startswith("tests/")
+                            or row.hidden == "docs/guide"
+                        )
+                        and (
+                            not focus
+                            or any(path.startswith("src/") for path in row.visible)
+                        )
+                    )
+                    self.assertGreater(len(matching), 4)
+                    expected = matching[1:4]
+                    selected = replay(
+                        history,
+                        settings,
+                        3,
+                        details=True,
+                        lookback=lookback,
+                        skip_trials=1,
+                        focus_patterns=focus,
+                        hidden_path_patterns=("tests/**", "docs/guide"),
+                    )
+                    self.assertEqual(selected.details, expected)
+                    self.assertEqual(selected.trials, 3)
+                    self.assertEqual(
+                        selected.covered, sum(bool(row.suggestions) for row in expected)
+                    )
+                    self.assertEqual(
+                        selected.hits,
+                        sum(row.hidden in row.suggestions for row in expected),
+                    )
+                    self.assertEqual(
+                        selected.frequency_covered,
+                        sum(bool(row.frequency) for row in expected),
+                    )
+                    self.assertEqual(
+                        selected.frequency_hits,
+                        sum(row.hidden in row.frequency for row in expected),
+                    )
+
+    def test_hidden_selection_does_not_reroll_a_matching_visible_path(self) -> None:
+        history = history_of("src/a.py test.py", "noise")
+        baseline = replay(history, Settings(), 1, details=True)
+        assert baseline.details is not None
+        self.assertEqual(baseline.details[0].hidden, "src/a.py")
+        self.assertEqual(baseline.details[0].visible, ("test.py",))
+        for patterns in (("test.py",), ("missing/**",)):
+            self.assertEqual(
+                replay(
+                    history, Settings(), 1, details=True, hidden_path_patterns=patterns
+                ),
+                Replay(0, 0, 0, details=()),
+            )
+        self.assertEqual(
+            replay(
+                history,
+                Settings(),
+                1,
+                details=True,
+                hidden_path_patterns=("src/**",),
+                skip_trials=1,
+            ),
+            Replay(0, 0, 0, details=()),
+        )
+
+    def test_hidden_selection_sample_is_independent_of_output_allowlist(self) -> None:
+        history = history_of(
+            "generated/a visible",
+            *("generated/a visible tests/alt",) * 3,
+            "noise",
+            "noise2",
+        )
+        settings = Settings(top=1)
+        baseline = replay(
+            history, settings, 10, details=True, hidden_path_patterns=("generated/**",)
+        )
+        filtered = replay(
+            history,
+            replace(settings, include_suggestions=("tests/**",)),
+            10,
+            details=True,
+            hidden_path_patterns=("generated/**",),
+        )
+        assert baseline.details is not None and filtered.details is not None
+        self.assertGreater(baseline.trials, 0)
+        self.assertEqual(filtered.trials, baseline.trials)
+        self.assertEqual(filtered.outside_inclusions_hidden, filtered.trials)
+        for before, after in zip(baseline.details, filtered.details, strict=True):
+            self.assertEqual(
+                replace(
+                    after,
+                    suggestions=before.suggestions,
+                    frequency=before.frequency,
+                    hidden_outside_inclusions=False,
+                ),
+                before,
+            )
+        self.assertNotEqual(
+            baseline.details[0].suggestions, filtered.details[0].suggestions
+        )
+
     def test_focus_matches_visible_paths_before_skip_and_limit(self) -> None:
         history = history_of(
             "src/a.py tests/a.py docs/a.md",

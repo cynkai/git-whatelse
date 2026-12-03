@@ -390,6 +390,12 @@ def make_parser() -> argparse.ArgumentParser:
         help="focus review triggers or select replay trials by visible path. Repeat for more patterns.",
     )
     parser.add_argument(
+        "--hidden-path",
+        action="append",
+        metavar="PATTERN",
+        help="select replay trials by their hidden path. Repeat for more patterns.",
+    )
+    parser.add_argument(
         "--tracked-only",
         action="store_true",
         help="only suggest paths tracked in the first parent of each replayed commit",
@@ -464,6 +470,13 @@ def validate_flags(parser: argparse.ArgumentParser, args: argparse.Namespace) ->
             args.focus = validate_patterns(args.focus)
         except PathPatternError as error:
             parser.error(f"--focus {error}")
+    if args.hidden_path is not None:
+        if args.mode != "replay":
+            parser.error("--hidden-path applies to replay mode")
+        try:
+            args.hidden_path = validate_patterns(args.hidden_path)
+        except PathPatternError as error:
+            parser.error(f"--hidden-path {error}")
     if args.tracked_only and args.mode != "replay":
         parser.error("--tracked-only applies to replay mode")
     if args.compare is not None and args.mode != "replay":
@@ -556,6 +569,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                         lookback=args.lookback,
                         skip_trials=args.skip_trials or 0,
                         focus_patterns=focus_patterns,
+                        hidden_path_patterns=args.hidden_path or (),
                         tracked_only=args.tracked_only or args.follow_renames is True,
                         follow_renames=args.follow_renames is True,
                         compare=args.compare,

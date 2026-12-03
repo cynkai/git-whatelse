@@ -239,6 +239,10 @@ class ReplayRunTests(unittest.TestCase):
     def test_focused_rename_comparison_preserves_raw_trials_and_history(self) -> None:
         with demo_repository() as root:
             env = demo_environment()
+            env.update(
+                GIT_AUTHOR_DATE="2025-02-01T12:00:00+00:00",
+                GIT_COMMITTER_DATE="2025-02-01T12:00:00+00:00",
+            )
             _git(root, env, "restore", "--source=HEAD", "--staged", "--worktree", ".")
             for old, new in (
                 ("src/parser.py", "src/flags.py"),
@@ -307,6 +311,56 @@ class ReplayRunTests(unittest.TestCase):
             )
             self.assertEqual(count, len(raw))
             compare_replays(*result)
+
+            hidden_patterns = ("tests/**",)
+            with (
+                patch.object(
+                    Repository, "lifecycle_history", wraps=repo.lifecycle_history
+                ) as lifecycle_reads,
+                patch.object(
+                    Repository, "rename_history", wraps=repo.rename_history
+                ) as rename_reads,
+                patch.object(Repository, "tree_paths", wraps=repo.tree_paths) as trees,
+            ):
+                filtered, filtered_count = run_replays(
+                    repo,
+                    tip,
+                    policy,
+                    profiles,
+                    trials=2,
+                    lookback=3,
+                    skip_trials=1,
+                    details=True,
+                    focus_patterns=focus,
+                    hidden_path_patterns=hidden_patterns,
+                )
+            self.assertEqual(
+                (lifecycle_reads.call_count, rename_reads.call_count, trees.call_count),
+                (1, 1, 1),
+            )
+            hidden_matching = [
+                row for row in matching if row.hidden.startswith("tests/")
+            ]
+            self.assertGreater(len(matching), len(hidden_matching))
+            self.assertGreaterEqual(len(hidden_matching), 2)
+            self.assertEqual(filtered[0].details, tuple(hidden_matching[1:3]))
+            self.assertEqual(filtered[0].trials, len(hidden_matching[1:3]))
+            self.assertEqual(
+                filtered[1],
+                replay_with_renames(
+                    renamed,
+                    policy.settings(),
+                    2,
+                    tracked_at_tip=tracked,
+                    details=True,
+                    lookback=3,
+                    skip_trials=1,
+                    focus_patterns=focus,
+                    hidden_path_patterns=hidden_patterns,
+                ),
+            )
+            self.assertEqual(filtered_count, len(raw))
+            compare_replays(*filtered)
 
     def test_empty_tip_has_no_history_or_tree_reads(self) -> None:
         with demo_repository() as root:

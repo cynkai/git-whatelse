@@ -11,7 +11,7 @@
 Download the single-file CLI and run the built-in example. You need Python 3.10+ and Git 2.31+. The demo creates its own temporary repository and cleans it up when it finishes.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.18.0/git-whatelse.pyz
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.19.0/git-whatelse.pyz
 python3 git-whatelse.pyz demo
 ```
 
@@ -30,7 +30,7 @@ On your own repository, the evidence IDs open with `git show <id>`. The CLI read
 Install the Git subcommand with [uv](https://docs.astral.sh/uv/) or `pipx`. Git finds the installed `git-whatelse` executable on your PATH.
 
 ```sh
-uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.18.0'
+uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.19.0'
 ```
 
 | From a working tree | What you get |
@@ -49,6 +49,7 @@ uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.18.0'
 | `git whatelse replay --broader --details --json` | Compare each hidden file with both co-change and frequency predictions |
 | `git whatelse replay --revision REF --lookback 150` | Reproduce a run with a fixed history window per trial |
 | `git whatelse replay --focus 'src/**'` | Evaluate historical changes with a visible path under `src/` |
+| `git whatelse replay --hidden-path 'tests/**'` | Evaluate trials where the hidden file is a test |
 | `git whatelse replay --tracked-only` | Limit candidates to paths tracked before each held-out change |
 | `git whatelse replay --follow-renames` | Evaluate using exact moves recorded before each trial |
 | `git whatelse replay --compare broader` | Compare two settings on the same held-out trials |
@@ -269,6 +270,17 @@ Replay chooses the hidden file by the usual deterministic rule, then selects mat
 
 Use the same focus with `--compare` or `--compare-policy` to compare settings on a common sample. Different focus patterns can select different commits. [Click example](docs/benchmark.md#focus-replay-on-visible-paths)
 
+## Evaluate a subset of hidden files
+
+```sh
+git whatelse replay --focus 'src/**' --hidden-path 'tests/**' \
+  --history 1200 --lookback 150 --trials 30 --details --json
+```
+
+`--hidden-path` checks the file replay already hid, keeping its original choice and earlier training window. Repeat it to match any of several repository-relative patterns. With `--focus`, a trial must satisfy both the hidden-file and visible-path filters before the trial offset and limit apply.
+
+JSON includes `hidden_path_patterns` when set. A comparison applies the same filters to all policies. Use `--include-suggestion` or `include-suggestions` in a candidate policy to restrict which paths the model can suggest. [Click test-only comparison](docs/benchmark.md#evaluate-a-subset-of-hidden-files)
+
 ## Compare replay settings
 
 Use `--compare` to measure one setting on the same commit and hidden path in each trial.
@@ -330,7 +342,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: cynkai/git-whatelse@v0.18.0
+      - uses: cynkai/git-whatelse@v0.19.0
 ```
 
 Set `broader: 'true'` under the action's `with` block to include broader suggestions or `follow-renames: 'true'` to trace file moves. Use the target branch's [shared policy](#share-settings-with-your-team) for the whole team, or pass `history`, `top`, `min-support`, `min-confidence`, `min-lift` and `max-files` for a workflow override. For a manual workflow, set `base` to a locally available ref or commit.
