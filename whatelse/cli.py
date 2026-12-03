@@ -138,7 +138,7 @@ def print_explanation(
         "outside_top": f"the path qualifies and falls outside the top {settings.top}",
         "recommended": f"the path is recommended at position {result.rank}",
     }
-    print(f"{visible(path)} — {messages[result.status]}.")
+    print(f"{visible(path)} | {messages[result.status]}.")
     print(
         f"{snapshot.scope.capitalize()} review | {eligible} eligible historical commits"
     )

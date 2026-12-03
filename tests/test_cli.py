@@ -166,6 +166,21 @@ class CliTests(unittest.TestCase):
         self.assertEqual(json.loads(changed.stdout)["status"], "already_changed")
         self.assertEqual(json.loads(empty.stdout)["status"], "no_changes")
 
+    def test_explain_text_works_with_legacy_korean_stdout_encoding(self) -> None:
+        with demo_repository() as root:
+            env = demo_environment()
+            env["PYTHONIOENCODING"] = "cp949"
+            result = subprocess.run(
+                [sys.executable, str(LAUNCHER), "explain", "tests/test_parser.py"],
+                cwd=root,
+                env=env,
+                capture_output=True,
+                check=False,
+            )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(b"recommended at position 1", result.stdout)
+
     def test_replay_counts_silence_in_the_denominator(self) -> None:
         with demo_repository() as root:
             result = cli(root, "replay", "--trials", "4", "--json")
