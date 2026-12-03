@@ -55,6 +55,7 @@ def run_replays(
     skip_trials: int,
     details: bool,
     variant_policies: tuple[Policy, ...] = (),
+    focus_patterns: tuple[str, ...] = (),
 ) -> tuple[list[Replay], int]:
     """Evaluate profiles from the same tip, sharing each required Git read."""
     if variant_policies:
@@ -105,6 +106,7 @@ def run_replays(
                 details=details,
                 lookback=lookback,
                 skip_trials=skip_trials,
+                focus_patterns=focus_patterns,
             )
         else:
             result = replay(
@@ -115,6 +117,7 @@ def run_replays(
                 details=details,
                 lookback=lookback,
                 skip_trials=skip_trials,
+                focus_patterns=focus_patterns,
             )
         results.append(result)
     return results, len(renamed) if needs_renames else len(raw)

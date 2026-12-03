@@ -9,7 +9,7 @@
 Python 3.10 이상과 Git 2.31 이상이 필요합니다. 데모는 임시 저장소를 만들고 실행 후 정리합니다.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.12.0/git-whatelse.pyz
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.13.0/git-whatelse.pyz
 python3 git-whatelse.pyz demo
 ```
 
@@ -18,7 +18,7 @@ python3 git-whatelse.pyz demo
 ## 내 저장소에서 사용하기
 
 ```sh
-uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.12.0'
+uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.13.0'
 git whatelse                        # 스테이징한 변경 검토
 git whatelse --worktree             # 스테이징 전 변경과 새 파일까지 검토
 git whatelse --worktree --broader   # 빈 추천 자리에 근거가 있는 후보 추가
@@ -61,6 +61,15 @@ PR에서는 작업 요약에서 근거 커밋을 바로 열 수 있고, Action �
 ## 동일한 조건으로 추천 평가하기
 
 `replay --revision REF --history 1200 --lookback 150 --trials 60`은 체크아웃을 바꾸지 않고 지정한 리비전에서 평가합니다. 회차마다 바로 앞 첫 부모 커밋 150개를 사용합니다. `--skip-trials 60`을 더하면 최신 60회 다음 구간을 평가할 수 있습니다. `--details --json`으로 회차별 학습 구간과 점수에 쓰인 커밋 수를 확인할 수 있습니다. [재현 명령과 공개 데이터](docs/benchmark.md)
+
+## 특정 경로의 변경에 초점을 맞춰 평가하기
+
+```sh
+git whatelse replay --focus 'src/**' --focus 'tests/**' \
+  --lookback 150 --trials 30 --details --json
+```
+
+가린 파일을 뺀 나머지 변경 경로 중 하나라도 패턴에 맞으면 해당 회차를 평가합니다. `--focus`를 반복하면 어느 패턴이든 맞는 회차를 고릅니다. `--skip-trials`와 `--trials`는 이 표본에 적용됩니다. 각 회차는 기존 학습 구간과 나머지 변경 파일 전체를 사용합니다. `--compare-policy`와 함께 쓰면 같은 경로 표본에서 여러 정책을 평가할 수 있습니다. [Click 재현 예시](docs/benchmark.md#focus-replay-on-visible-paths)
 
 ## 특정 파일의 추천 이유 확인하기
 

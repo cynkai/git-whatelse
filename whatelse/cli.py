@@ -284,6 +284,12 @@ def make_parser() -> argparse.ArgumentParser:
         help="skip the newest N eligible trials before running replay",
     )
     parser.add_argument(
+        "--focus",
+        action="append",
+        metavar="PATTERN",
+        help="only evaluate trials with a matching visible path. Repeat for more patterns.",
+    )
+    parser.add_argument(
         "--tracked-only",
         action="store_true",
         help="only suggest paths tracked in the first parent of each replayed commit",
@@ -337,6 +343,13 @@ def validate_flags(parser: argparse.ArgumentParser, args: argparse.Namespace) ->
         parser.error("--lookback requires replay mode and a positive integer")
     if args.skip_trials is not None and (args.mode != "replay" or args.skip_trials < 0):
         parser.error("--skip-trials requires replay mode and a nonnegative integer")
+    if args.focus is not None:
+        if args.mode != "replay":
+            parser.error("--focus applies to replay mode")
+        try:
+            args.focus = validate_patterns(args.focus)
+        except PathPatternError as error:
+            parser.error(f"--focus {error}")
     if args.tracked_only and args.mode != "replay":
         parser.error("--tracked-only applies to replay mode")
     if args.compare is not None and args.mode != "replay":
@@ -419,6 +432,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                         trials=args.trials or 30,
                         lookback=args.lookback,
                         skip_trials=args.skip_trials or 0,
+                        focus_patterns=args.focus or (),
                         tracked_only=args.tracked_only or args.follow_renames is True,
                         follow_renames=args.follow_renames is True,
                         compare=args.compare,

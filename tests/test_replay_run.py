@@ -3,7 +3,7 @@ from dataclasses import replace
 from unittest.mock import patch
 
 from whatelse.analysis import Commit, replay
-from whatelse.demo import demo_environment, demo_repository
+from whatelse.demo import _git, demo_environment, demo_repository
 from whatelse.policy import Policy
 from whatelse.rename_replay import replay_with_renames
 from whatelse.replay_comparison import ReplayComparisonError, compare_replays
@@ -235,6 +235,78 @@ class ReplayRunTests(unittest.TestCase):
                     skip_trials=0,
                     details=True,
                 )
+
+    def test_focused_rename_comparison_preserves_raw_trials_and_history(self) -> None:
+        with demo_repository() as root:
+            env = demo_environment()
+            _git(root, env, "restore", "--source=HEAD", "--staged", "--worktree", ".")
+            for old, new in (
+                ("src/parser.py", "src/flags.py"),
+                ("tests/test_parser.py", "tests/test_flags.py"),
+            ):
+                _git(root, env, "mv", old, new)
+            _git(root, env, "commit", "-qm", "Move parser and tests")
+            for name in ("src/flags.py", "tests/test_flags.py"):
+                with (root / name).open("a") as stream:
+                    stream.write("\n# Changed after move\n")
+            _git(root, env, "commit", "-qam", "Edit moved paths")
+            for name in ("notes-a.md", "notes-b.md"):
+                (root / name).write_text("Outside focus\n")
+            _git(root, env, "add", ".")
+            _git(root, env, "commit", "-qm", "Add unrelated notes")
+            repo = Repository.discover(root, env=env)
+            tip = repo.head()
+            policy = Policy()
+            raw = repo.lifecycle_history(tip, policy.history)
+            renamed = repo.rename_history(tip, policy.history)
+            tracked = repo.tree_paths(tip)
+            profiles = comparison_profiles(
+                "follow-renames", ReplayProfile(False, False, False)
+            )
+            focus = ("src/**", "tests/**")
+            result, count = run_replays(
+                repo,
+                tip,
+                policy,
+                profiles,
+                trials=2,
+                lookback=3,
+                skip_trials=1,
+                details=True,
+                focus_patterns=focus,
+            )
+            unscoped = replay(
+                raw,
+                policy.settings(),
+                100,
+                details=True,
+                lookback=3,
+                tracked_at_tip=tracked,
+            )
+            assert unscoped.details is not None
+            matching = [
+                row
+                for row in unscoped.details
+                if any(path.startswith(("src/", "tests/")) for path in row.visible)
+            ]
+            self.assertGreater(len(unscoped.details), len(matching))
+            self.assertEqual(result[0].details, tuple(matching[1:3]))
+            self.assertEqual(result[0].trials, 2)
+            self.assertEqual(
+                result[1],
+                replay_with_renames(
+                    renamed,
+                    policy.settings(),
+                    2,
+                    tracked_at_tip=tracked,
+                    details=True,
+                    lookback=3,
+                    skip_trials=1,
+                    focus_patterns=focus,
+                ),
+            )
+            self.assertEqual(count, len(raw))
+            compare_replays(*result)
 
     def test_empty_tip_has_no_history_or_tree_reads(self) -> None:
         with demo_repository() as root:
