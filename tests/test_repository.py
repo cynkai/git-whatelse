@@ -50,6 +50,96 @@ class RepositoryTests(unittest.TestCase):
         self.assertIsNone(self.repo.head())
         self.assertEqual(self.repo.staged(), {"new file"})
 
+    def test_branch_policy_uses_target_tip_instead_of_merge_base_or_checkout(
+        self,
+    ) -> None:
+        policy = self.root / ".whatelse.json"
+        policy.write_bytes(b'{"top": 1}')
+        common = self.commit()
+        self.git("switch", "-qc", "topic")
+        policy.write_bytes(b'{"top": 2}')
+        self.commit()
+        self.git("switch", "-q", "main")
+        policy.write_bytes(b'{"top": 3}')
+        target = self.commit()
+        self.git("switch", "-q", "topic")
+        policy.write_bytes(b'{"top": 4}')
+        (self.root / "subdir").mkdir()
+        repo = Repository.discover(self.root / "subdir")
+        index = (self.root / ".git/index").read_bytes()
+
+        self.assertEqual(repo.branch_policy("main"), (target, b'{"top": 3}'))
+        self.assertEqual(repo.branch_policy(common), (common, b'{"top": 1}'))
+        self.assertEqual(repo.local_policy(), b'{"top": 4}')
+        self.assertEqual((self.root / ".git/index").read_bytes(), index)
+        self.assertEqual(policy.read_bytes(), b'{"top": 4}')
+
+    def test_policy_missing_empty_and_deleted_are_distinct(self) -> None:
+        absent = self.commit("root")
+        self.assertIsNone(self.repo.local_policy())
+        self.assertEqual(self.repo.branch_policy(absent), (absent, None))
+        policy = self.root / ".whatelse.json"
+        policy.write_bytes(b"")
+        empty = self.commit()
+        self.assertEqual(self.repo.local_policy(), b"")
+        self.assertEqual(self.repo.branch_policy(empty), (empty, b""))
+        self.git("rm", "-q", ".whatelse.json")
+        deleted = self.commit()
+        self.assertIsNone(self.repo.local_policy())
+        self.assertEqual(self.repo.branch_policy(deleted), (deleted, None))
+
+    def test_policy_size_limit_is_inclusive_for_local_and_committed_files(self) -> None:
+        policy = self.root / ".whatelse.json"
+        policy.write_bytes(b"x" * 65536)
+        boundary = self.commit()
+        self.assertEqual(len(self.repo.local_policy()), 65536)
+        self.assertEqual(self.repo.branch_policy(boundary), (boundary, b"x" * 65536))
+        policy.write_bytes(b"x" * 65537)
+        large = self.commit()
+        with self.assertRaisesRegex(GitError, "size limit"):
+            self.repo.local_policy()
+        with self.assertRaisesRegex(GitError, "size limit"):
+            self.repo.branch_policy(large)
+
+    def test_tree_and_gitlink_policy_entries_fail(self) -> None:
+        target = self.commit("root")
+        policy = self.root / ".whatelse.json"
+        policy.mkdir()
+        (policy / "nested").write_bytes(b"{}")
+        tree = self.commit()
+        with self.assertRaisesRegex(GitError, "regular file"):
+            self.repo.local_policy()
+        with self.assertRaisesRegex(GitError, "regular file"):
+            self.repo.branch_policy(tree)
+        self.git("rm", "-rq", ".whatelse.json")
+        self.git(
+            "update-index", "--add", "--cacheinfo", f"160000,{target},.whatelse.json"
+        )
+        self.git("commit", "-qm", "Record gitlink policy")
+        with self.assertRaisesRegex(GitError, "regular file"):
+            self.repo.branch_policy("HEAD")
+
+    @unittest.skipIf(os.name == "nt", "Creating symlinks requires Windows privileges")
+    def test_symlink_policy_cannot_read_its_destination(self) -> None:
+        target = self.root / "target"
+        target.write_bytes(b"secret")
+        policy = self.root / ".whatelse.json"
+        policy.symlink_to("target")
+        revision = self.commit()
+        with self.assertRaisesRegex(GitError, "regular file"):
+            self.repo.local_policy()
+        with self.assertRaisesRegex(GitError, "regular file"):
+            self.repo.branch_policy(revision)
+        target.unlink()
+        with self.assertRaisesRegex(GitError, "regular file"):
+            self.repo.local_policy()
+
+    @unittest.skipIf(os.name == "nt", "Windows has no POSIX named pipes")
+    def test_fifo_policy_is_rejected_before_opening(self) -> None:
+        os.mkfifo(self.root / ".whatelse.json")
+        with self.assertRaisesRegex(GitError, "regular file"):
+            self.repo.local_policy()
+
     def test_merge_covers_side_branch_once_and_window_counts_first_parents(
         self,
     ) -> None:

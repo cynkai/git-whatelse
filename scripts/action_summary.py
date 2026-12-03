@@ -28,6 +28,7 @@ class Suggestion(SuggestionOptions):
 
 class ReviewOptions(TypedDict, total=False):
     previous_paths: dict[str, list[str]]
+    policy_source: str
 
 
 class Review(ReviewOptions):
@@ -74,6 +75,8 @@ def render(review: Review, url: str) -> str:
         ),
         "",
     ]
+    if "policy_source" in review:
+        lines.extend([f"Settings from {code(review['policy_source'])}.", ""])
     if not review["changed"]:
         lines.append("No changes since the merge base.")
     elif not review["suggestions"]:
@@ -116,14 +119,20 @@ def main() -> int:
         launcher = Path(__file__).resolve().parents[1] / "git-whatelse"
         command = [sys.executable, "-I", str(launcher), "--json", f"--base={base}"]
         for flag in ("broader", "follow-renames"):
-            value = os.environ.get(
-                "WHATELSE_" + flag.upper().replace("-", "_"), "false"
-            )
-            if value not in ("true", "false"):
+            value = os.environ.get("WHATELSE_" + flag.upper().replace("-", "_"), "")
+            if value not in ("", "true", "false"):
                 message = f"The {flag} input must be true or false."
                 raise ValueError(message)
             if value == "true":
                 command.append(f"--{flag}")
+            if value == "false":
+                command.append(f"--no-{flag}")
+        use_config = os.environ.get("WHATELSE_USE_CONFIG", "")
+        if use_config not in ("", "true", "false"):
+            message = "The use-config input must be true or false."
+            raise ValueError(message)
+        if use_config == "false":
+            command.append("--no-config")
         for option in (
             "history",
             "top",

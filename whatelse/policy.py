@@ -1,0 +1,137 @@
+"""Parse the repository's declarative recommendation settings."""
+
+from __future__ import annotations
+
+import json
+import math
+from dataclasses import dataclass
+from typing import TypeAlias
+
+from .analysis import Settings
+
+JsonValue: TypeAlias = (
+    "str | int | float | bool | None | list[JsonValue] | dict[str, JsonValue]"
+)
+
+
+class PolicyError(ValueError):
+    """The repository policy is malformed or contains an unsupported setting."""
+
+
+@dataclass(frozen=True, slots=True)
+class Policy:
+    history: int = 500
+    top: int = 3
+    min_support: int = 3
+    min_confidence: float = 0.6
+    min_lift: float = 1.2
+    max_files: int = 25
+    broader: bool = False
+    follow_renames: bool = False
+
+    def settings(self) -> Settings:
+        return Settings(
+            min_support=self.min_support,
+            min_confidence=self.min_confidence,
+            min_lift=self.min_lift,
+            max_files=self.max_files,
+            top=self.top,
+            broader=self.broader,
+        )
+
+
+def _unique_object(pairs: list[tuple[str, JsonValue]]) -> dict[str, JsonValue]:
+    result: dict[str, JsonValue] = {}
+    for key, value in pairs:
+        if key in result:
+            raise PolicyError(f"Duplicate policy key {key!r}.")
+        result[key] = value
+    return result
+
+
+def _integer(values: dict[str, JsonValue], key: str, default: int) -> int:
+    value = values.get(key, default)
+    if not isinstance(value, int) or isinstance(value, bool):
+        raise PolicyError(f"{key} must be an integer.")
+    if value < 1:
+        raise PolicyError(f"{key} must be positive.")
+    if key == "history" and value > 2**31 - 1:
+        raise PolicyError("history must be between 1 and 2147483647.")
+    return value
+
+
+def _number(values: dict[str, JsonValue], key: str, default: float) -> float:
+    value = values.get(key, default)
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        raise PolicyError(f"{key} must be a number.")
+    try:
+        number = float(value)
+    except OverflowError as error:
+        raise PolicyError(f"{key} must be finite.") from error
+    if not math.isfinite(number):
+        raise PolicyError(f"{key} must be finite.")
+    return number
+
+
+def _boolean(values: dict[str, JsonValue], key: str, default: bool) -> bool:
+    value = values.get(key, default)
+    if not isinstance(value, bool):
+        raise PolicyError(f"{key} must be true or false.")
+    return value
+
+
+def parse(raw: bytes) -> Policy:
+    """Decode a UTF-8 JSON object with supported scalar policy values."""
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise PolicyError(
+            f"Policy must be UTF-8 (invalid byte at offset {error.start})."
+        ) from error
+    try:
+        values: JsonValue = json.loads(text, object_pairs_hook=_unique_object)
+    except json.JSONDecodeError as error:
+        raise PolicyError(
+            f"Invalid policy JSON at line {error.lineno}, column {error.colno}: {error.msg}."
+        ) from error
+    except RecursionError as error:
+        raise PolicyError("Policy JSON is nested too deeply.") from error
+    except ValueError as error:
+        # Python can reject excessively long integer literals before field validation.
+        if isinstance(error, PolicyError):
+            raise
+        raise PolicyError(f"Invalid policy JSON number: {error}.") from error
+
+    if not isinstance(values, dict):
+        raise PolicyError("Policy must be a JSON object.")
+    supported = {
+        "history",
+        "top",
+        "min-support",
+        "min-confidence",
+        "min-lift",
+        "max-files",
+        "broader",
+        "follow-renames",
+    }
+    unknown = values.keys() - supported
+    if unknown:
+        raise PolicyError(f"Unknown policy key {min(unknown)!r}.")
+
+    defaults = Policy()
+    confidence = _number(values, "min-confidence", defaults.min_confidence)
+    lift = _number(values, "min-lift", defaults.min_lift)
+    if not 0 <= confidence <= 1:
+        raise PolicyError("min-confidence must be between 0 and 1.")
+    if lift <= 0:
+        raise PolicyError("min-lift must be positive.")
+    return Policy(
+        history=_integer(values, "history", defaults.history),
+        top=_integer(values, "top", defaults.top),
+        min_support=_integer(values, "min-support", defaults.min_support),
+        min_confidence=confidence,
+        min_lift=lift,
+        max_files=_integer(values, "max-files", defaults.max_files),
+        broader=_boolean(values, "broader", defaults.broader),
+        follow_renames=_boolean(values, "follow-renames", defaults.follow_renames),
+    )

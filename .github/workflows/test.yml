@@ -35,17 +35,16 @@ jobs:
           mkdir -p .whatelse-ci
           printf 'source\n' > .whatelse-ci/source.txt
           printf 'test\n' > .whatelse-ci/test.txt
-          git add .whatelse-ci
+          printf '%s\n' '{"min-support":1,"min-lift":1,"follow-renames":true}' > .whatelse.json
+          git add .whatelse-ci .whatelse.json
           git commit -m 'Record a source and test co-change'
           echo "base=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           git mv .whatelse-ci/source.txt .whatelse-ci/moved.txt
           git commit -m 'Move the source'
           printf 'new source\n' >> .whatelse-ci/moved.txt
-          git commit -am 'Update the source alone'
+          printf '%s\n' '{"min-support":999}' > .whatelse.json
+          git commit -am 'Update the source and propose a new policy'
       - uses: ./
         if: runner.os == 'Linux'
         with:
           base: ${{ steps.fixture.outputs.base }}
-          min-support: '1'
-          min-lift: '1'
-          follow-renames: 'true'

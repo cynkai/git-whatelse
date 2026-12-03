@@ -213,6 +213,112 @@ class ActionSummaryTests(unittest.TestCase):
             self.assertIn("follow-renames input must be true or false", result.stderr)
             self.assertEqual(summary.read_text(), "existing\n")
 
+    def test_policy_source_is_escaped_and_optional(self) -> None:
+        source = "base:</code>[policy](https://other.invalid)\n<script>"
+        content = render(
+            {
+                "changed": [],
+                "eligible_commits": 0,
+                "shallow": False,
+                "suggestions": [],
+                "policy_source": source,
+            },
+            "https://github.com/owner/repo",
+        )
+        self.assertIn(f"Settings from {code(source)}.", content)
+        self.assertNotIn("<script>", content)
+        self.assertNotIn("[policy]", content)
+
+    def test_action_uses_base_policy_and_explicit_overrides(self) -> None:
+        with demo_repository() as root, TemporaryDirectory() as temporary:
+            env = demo_environment()
+            subprocess.run(
+                ["git", "restore", "--staged", "--worktree", "src/parser.py"],
+                cwd=root,
+                env=env,
+                check=True,
+            )
+            policy = root / ".whatelse.json"
+            policy.write_text(
+                '{"min-support": 5, "broader": true, "follow-renames": true}\n',
+                encoding="utf-8",
+            )
+            for args in (
+                ("add", ".whatelse.json"),
+                ("commit", "-qm", "Share review settings"),
+                ("branch", "policy-base"),
+                ("mv", "src/parser.py", "src/flags.py"),
+                ("commit", "-qm", "Move parser"),
+            ):
+                subprocess.run(["git", *args], cwd=root, env=env, check=True)
+            policy.write_text('{"min-support": 999}\n', encoding="utf-8")
+            subprocess.run(
+                ["git", "commit", "-qam", "Change PR settings"],
+                cwd=root,
+                env=env,
+                check=True,
+            )
+            summary = Path(temporary) / "summary.md"
+            env.update(
+                WHATELSE_BASE="policy-base",
+                GITHUB_SERVER_URL="https://github.com",
+                GITHUB_REPOSITORY="example/project",
+                GITHUB_STEP_SUMMARY=str(summary),
+            )
+            cases = (
+                ({}, True, True),
+                ({"WHATELSE_USE_CONFIG": "true"}, True, True),
+                (
+                    {
+                        "WHATELSE_BROADER": "",
+                        "WHATELSE_FOLLOW_RENAMES": "",
+                        "WHATELSE_USE_CONFIG": "",
+                    },
+                    True,
+                    True,
+                ),
+                ({"WHATELSE_BROADER": "false"}, False, True),
+                ({"WHATELSE_FOLLOW_RENAMES": "false"}, True, True),
+                (
+                    {"WHATELSE_USE_CONFIG": "false", "WHATELSE_FOLLOW_RENAMES": "true"},
+                    True,
+                    False,
+                ),
+            )
+            for overrides, recommends, has_policy in cases:
+                with self.subTest(overrides=overrides):
+                    summary.write_text("", encoding="utf-8")
+                    result = subprocess.run(
+                        [sys.executable, "-I", str(SCRIPT)],
+                        cwd=root,
+                        env={**env, **overrides},
+                        check=False,
+                        capture_output=True,
+                        text=True,
+                    )
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    content = summary.read_text(encoding="utf-8")
+                    self.assertEqual("4/5 commits (80%)" in content, recommends)
+                    self.assertEqual("Settings from " in content, has_policy)
+                    self.assertEqual(
+                        "Earlier paths for " in content,
+                        overrides.get("WHATELSE_FOLLOW_RENAMES") != "false",
+                    )
+                    if recommends:
+                        self.assertIn(code("tests/test_parser.py"), content)
+            summary.write_text("existing\n", encoding="utf-8")
+            result = subprocess.run(
+                [sys.executable, "-I", str(SCRIPT)],
+                cwd=root,
+                env={**env, "WHATELSE_USE_CONFIG": "false --top=5"},
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("use-config input must be true or false", result.stderr)
+            self.assertEqual(summary.read_text(encoding="utf-8"), "existing\n")
+
     def test_action_recovers_evidence_after_a_branch_rename(self) -> None:
         with demo_repository() as root, TemporaryDirectory() as temporary:
             env = demo_environment()

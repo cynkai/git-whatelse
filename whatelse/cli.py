@@ -7,13 +7,15 @@ import json
 import math
 import sys
 from collections.abc import Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, fields, replace
 
 from . import __version__
 from .analysis import Replay, Settings, Suggestion, rank, replay
 from .demo import demo_environment, demo_repository
 from .lineage import project_history
-from .repository import GitError, Repository
+from .policy import Policy, PolicyError
+from .policy import parse as parse_policy
+from .repository import POLICY_PATH, GitError, Repository
 
 
 @dataclass(frozen=True, slots=True)
@@ -25,6 +27,30 @@ class Review:
     changed: list[str]
     suggestions: list[Suggestion]
     previous_paths: dict[str, list[str]] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class LoadedPolicy:
+    policy: Policy
+    source: str | None
+    base: str | None
+
+
+def load_policy(repo: Repository, base: str | None, *, enabled: bool) -> LoadedPolicy:
+    if not enabled:
+        return LoadedPolicy(Policy(), None, base)
+    if base is None:
+        raw = repo.local_policy()
+        source = POLICY_PATH
+    else:
+        base, raw = repo.branch_policy(base)
+        source = f"{base}:{POLICY_PATH}"
+    if raw is None:
+        return LoadedPolicy(Policy(), None, base)
+    try:
+        return LoadedPolicy(parse_policy(raw), source, base)
+    except PolicyError as exc:
+        raise PolicyError(f"{source}: {exc}") from exc
 
 
 def visible(value: str) -> str:
@@ -150,16 +176,16 @@ def make_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "mode",
-        choices=("review", "demo", "replay"),
+        choices=("review", "demo", "replay", "config"),
         nargs="?",
         default="review",
-        help="review staged files (default), try a disposable demo, or replay history",
+        help="review changes (default), try the demo, replay history, or show effective config",
     )
     scope = parser.add_mutually_exclusive_group()
     scope.add_argument(
         "--base",
         metavar="REF",
-        help="review merge-base to HEAD; train at the merge base",
+        help="review merge-base to HEAD; load policy from REF and train at the merge base",
     )
     scope.add_argument(
         "--worktree",
@@ -168,7 +194,7 @@ def make_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--follow-renames",
-        action="store_true",
+        action=argparse.BooleanOptionalAction,
         help="use earlier paths across exact Git renames when reviewing a change",
     )
     parser.add_argument(
@@ -176,42 +202,42 @@ def make_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--broader",
-        action="store_true",
+        action=argparse.BooleanOptionalAction,
         help="fill open slots with weaker but historically supported suggestions",
+    )
+    parser.add_argument(
+        "--no-config",
+        action="store_true",
+        help="ignore .whatelse.json and use built-in defaults plus explicit flags",
     )
     parser.add_argument(
         "--history",
         type=int,
-        default=500,
         metavar="N",
         help="inspect up to N first-parent commits (default 500)",
     )
     parser.add_argument(
         "--top",
         type=int,
-        default=3,
         metavar="K",
         help="maximum number of suggestions (default 3)",
     )
     parser.add_argument(
-        "--min-support", type=int, default=3, help="minimum joint commits (default 3)"
+        "--min-support", type=int, help="minimum joint commits (default 3)"
     )
     parser.add_argument(
         "--min-confidence",
         type=float,
-        default=0.6,
         help="minimum fraction of trigger changes accompanied by a file (default 0.6)",
     )
     parser.add_argument(
         "--min-lift",
         type=float,
-        default=1.2,
         help="minimum multiple of a file's baseline frequency (default 1.2)",
     )
     parser.add_argument(
         "--max-files",
         type=int,
-        default=25,
         help="ignore historical commits touching more paths (default 25)",
     )
     parser.add_argument(
@@ -231,93 +257,136 @@ def make_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    parser = make_parser()
-    args = parser.parse_args(argv)
-    if args.base is not None and args.mode != "review":
-        parser.error("--base applies to review mode")
+def validate_flags(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
+    if args.base is not None and args.mode not in ("review", "config"):
+        parser.error("--base applies to review mode and config")
     if args.worktree and args.mode != "review":
         parser.error("--worktree applies to review mode")
-    if args.follow_renames and args.mode != "review":
-        parser.error("--follow-renames applies to review mode")
+    if args.follow_renames is not None and args.mode not in ("review", "config"):
+        parser.error("--follow-renames applies to review mode and config")
     if args.trials is not None and (args.mode != "replay" or args.trials < 1):
         parser.error("--trials requires replay mode and a positive integer")
     if args.details and (args.mode != "replay" or not args.json):
         parser.error("--details requires replay mode and --json")
-    if min(args.history, args.top, args.min_support, args.max_files) < 1:
-        parser.error("--history, --top, --min-support and --max-files must be positive")
-    if (
-        not 0 <= args.min_confidence <= 1
-        or not math.isfinite(args.min_lift)
-        or args.min_lift <= 0
+    if any(
+        value is not None and value < 1
+        for value in (args.history, args.top, args.min_support, args.max_files)
     ):
-        parser.error(
-            "--min-confidence must be between 0 and 1 and --min-lift must be positive and finite"
-        )
-    settings = Settings(
-        min_support=args.min_support,
-        min_confidence=args.min_confidence,
-        min_lift=args.min_lift,
-        max_files=args.max_files,
-        top=args.top,
-        broader=args.broader,
-    )
+        parser.error("--history, --top, --min-support and --max-files must be positive")
+    if args.history is not None and args.history > 2**31 - 1:
+        parser.error("--history must be at most 2147483647")
+    if args.min_confidence is not None and not 0 <= args.min_confidence <= 1:
+        parser.error("--min-confidence must be between 0 and 1")
+    if args.min_lift is not None and (
+        not math.isfinite(args.min_lift) or args.min_lift <= 0
+    ):
+        parser.error("--min-lift must be positive and finite")
+
+
+def show_config(policy: Policy, source: str | None, *, as_json: bool) -> None:
+    settings = {key.replace("_", "-"): value for key, value in asdict(policy).items()}
+    if as_json:
+        print(json.dumps({"source": source, "settings": settings}, indent=2))
+    else:
+        print(f"Policy source: {visible(source) if source else 'built-in defaults'}")
+        print(json.dumps(settings, indent=2))
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = make_parser()
+    args = parser.parse_args(argv)
+    validate_flags(parser, args)
+    overrides = {
+        field.name: value
+        for field in fields(Policy)
+        if (value := getattr(args, field.name)) is not None
+    }
+    source = None
     try:
         if args.mode == "demo":
+            policy = replace(Policy(), **overrides)
             with demo_repository() as path:
                 result = inspect_diff(
                     Repository.discover(path, env=demo_environment()),
-                    settings,
-                    args.history,
+                    policy.settings(),
+                    policy.history,
                     None,
                 )
             if not args.json:
                 print("Demo: src/parser.py is staged in a temporary repository.\n")
-        elif args.mode == "replay":
-            repo = Repository.discover()
-            tip = repo.head()
-            history = repo.history(tip, args.history) if tip else []
-            score = replay(history, settings, args.trials or 30, details=args.details)
-            shallow = repo.shallow()
-            if args.json:
-                report = asdict(score)
-                if not args.details:
-                    del report["details"]
-                if settings.broader:
-                    report["broader"] = True
-                print(
-                    json.dumps(
-                        {
-                            "history_tip": tip,
-                            "shallow": shallow,
-                            "top": settings.top,
-                            **report,
-                        },
-                        indent=2,
-                    )
-                )
-            else:
-                show_replay(score, settings.top)
-                if shallow:
-                    print("Shallow clone: replay uses the available history.")
-            return 0
         else:
+            repo = Repository.discover()
+            loaded = load_policy(repo, args.base, enabled=not args.no_config)
+            policy = replace(loaded.policy, **overrides)
+            source = loaded.source
+            if args.mode == "config":
+                show_config(policy, source, as_json=args.json)
+                return 0
+            if args.mode == "replay":
+                print_replay(
+                    repo,
+                    policy,
+                    args.trials or 30,
+                    source,
+                    details=args.details,
+                    as_json=args.json,
+                )
+                return 0
             result = inspect_diff(
-                Repository.discover(),
-                settings,
-                args.history,
-                args.base,
+                repo,
+                policy.settings(),
+                policy.history,
+                loaded.base,
                 worktree=args.worktree,
-                follow_renames=args.follow_renames,
+                follow_renames=policy.follow_renames,
             )
-    except GitError as error:
+    except (GitError, PolicyError) as error:
         print(f"git whatelse: {visible(str(error))}", file=sys.stderr)
         return 2
     if args.json:
         report = asdict(result)
         if result.previous_paths is None:
             del report["previous_paths"]
+        if source:
+            report["policy_source"] = source
         print(json.dumps(report, indent=2))
     else:
         show_review(result)
+        if source:
+            print(f"Policy source: {visible(source)}")
     return 0
+
+
+def print_replay(
+    repo: Repository,
+    policy: Policy,
+    trials: int,
+    source: str | None,
+    *,
+    details: bool,
+    as_json: bool,
+) -> None:
+    tip = repo.head()
+    history = repo.history(tip, policy.history) if tip else []
+    score = replay(history, policy.settings(), trials, details=details)
+    shallow = repo.shallow()
+    if as_json:
+        report = asdict(score)
+        if not details:
+            del report["details"]
+        if policy.broader:
+            report["broader"] = True
+        if source:
+            report["policy_source"] = source
+        print(
+            json.dumps(
+                {"history_tip": tip, "shallow": shallow, "top": policy.top, **report},
+                indent=2,
+            )
+        )
+    else:
+        show_replay(score, policy.top)
+        if shallow:
+            print("Shallow clone: replay uses the available history.")
+        if source:
+            print(f"Policy source: {visible(source)}")
