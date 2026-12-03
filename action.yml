@@ -1,0 +1,23 @@
+name: Git Whatelse
+description: Show companion files for a pull request using local Git history.
+inputs:
+  base:
+    description: Base commit or local ref to compare with HEAD
+    required: false
+    default: ${{ github.event.pull_request.base.sha }}
+runs:
+  using: composite
+  steps:
+    - name: Review companion files
+      shell: bash
+      env:
+        WHATELSE_BASE: ${{ inputs.base }}
+      run: |
+        set -euo pipefail
+        : "${WHATELSE_BASE:?Supply the base input outside a pull_request event}"
+        result=$(python3 -I "$GITHUB_ACTION_PATH/git-whatelse" --base="$WHATELSE_BASE")
+        {
+          echo '### Git Whatelse'
+          echo
+          printf '%s\n' "$result" | sed 's/^/    /'
+        } >> "$GITHUB_STEP_SUMMARY"

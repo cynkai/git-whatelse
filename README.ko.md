@@ -1,0 +1,30 @@
+# git whatelse
+
+커밋하기 전에 **함께 확인할 파일**을 찾아주는 Git 명령입니다. 스테이징한 파일과 과거에 자주 함께 바뀌었던 파일을 추천하고, 판단 근거가 된 커밋을 보여줍니다. 로컬 Git 기록만 읽으므로 오프라인에서도 쓸 수 있습니다. [English](README.md)
+
+![예제 커밋 10개에서 파서는 5번 바뀌었고, 그중 4번은 테스트도 함께 바뀌었습니다.](docs/parser-history.png)
+
+## 바로 실행하기
+
+Python 3.10 이상과 Git 2.31 이상이 필요합니다. 데모는 임시 저장소를 만들고 실행 후 정리합니다.
+
+```sh
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.1.0/git-whatelse.pyz
+python3 git-whatelse.pyz demo
+```
+
+예제에서 테스트는 전체 커밋의 40%에서 바뀌었고, 파서를 수정한 커밋의 80%에서 바뀌었습니다. 파서를 고칠 때 이 테스트가 함께 바뀐 비율이 평소의 두 배여서 추천 목록에 올라옵니다.
+
+## 내 저장소에서 사용하기
+
+```sh
+uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.1.0'
+git whatelse                        # 스테이징한 변경 검토
+git whatelse --base origin/main      # 브랜치에서 커밋한 변경 검토
+git whatelse --json                 # 파일별 점수와 근거 커밋 출력
+git whatelse replay --trials 30      # 과거 커밋에서 추천 적중률 확인
+```
+
+기본값은 최근 커밋 최대 500개, 공동 변경 3회 이상, 동반 수정 비율 60% 이상, 평소 빈도 대비 1.2배 이상입니다. 후보 파일은 세 개까지 보여줍니다. 근거가 충분하지 않으면 빈 목록을 반환합니다. 실제 수정이 필요한지는 해당 커밋과 현재 변경을 보고 판단할 수 있습니다.
+
+`replay`는 각 커밋에서 파일 하나를 가린 뒤 그보다 오래된 기록만으로 파일을 찾습니다. Pallets Click의 고정된 시점에서 30회 평가했을 때, 함께 바뀐 이력을 사용한 추천은 4회, 많이 바뀐 파일 순으로 고른 기준은 7회 적중했습니다. 같은 명령으로 자신의 저장소에서도 두 방식을 비교할 수 있습니다. [재현 명령과 GitHub Actions 설정](README.md#does-it-work-in-your-repository)

@@ -1,0 +1,149 @@
+"""Read Git path lists and first-parent history without checking out files."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from .analysis import Commit
+
+
+class GitError(Exception):
+    """A repository could not be read or a revision could not be resolved."""
+
+
+def _paths(raw: bytes) -> set[str]:
+    return {os.fsdecode(path) for path in raw.split(b"\0") if path}
+
+
+_DIFF_OPTIONS = (
+    "--name-only",
+    "-z",
+    "--no-color",
+    "--no-relative",
+    "--no-renames",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--ignore-submodules=none",
+)
+
+
+@dataclass(frozen=True, slots=True)
+class Repository:
+    root: Path
+    env: Mapping[str, str] | None = field(default=None, repr=False, compare=False)
+
+    def _git(
+        self, *args: str, allow_missing: bool = False
+    ) -> subprocess.CompletedProcess[bytes]:
+        command = [
+            "git",
+            "--no-pager",
+            "--no-optional-locks",
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "log.follow=false",
+            *args,
+        ]
+        environment = dict(os.environ if self.env is None else self.env)
+        # Older Git versions can implicitly fetch missing trees from a partial clone.
+        environment.update(
+            GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="", GIT_TERMINAL_PROMPT="0"
+        )
+        try:
+            result = subprocess.run(
+                command,
+                cwd=self.root,
+                env=environment,
+                check=False,
+                capture_output=True,
+            )
+        except OSError as exc:
+            raise GitError(f"Could not run Git: {exc}") from exc
+        if result.returncode and not (allow_missing and result.returncode == 1):
+            detail = result.stderr.decode(errors="replace").strip()
+            raise GitError(
+                detail or f"git {args[0]} exited with status {result.returncode}"
+            )
+        return result
+
+    @classmethod
+    def discover(
+        cls, cwd: Path | None = None, *, env: Mapping[str, str] | None = None
+    ) -> Repository:
+        location = cls(cwd or Path.cwd(), env)
+        raw = location._git("rev-parse", "--show-toplevel").stdout
+        return cls(Path(os.fsdecode(raw.removesuffix(b"\n"))), env)
+
+    def _resolve(self, revision: str) -> str:
+        if not revision or "\0" in revision:
+            raise GitError("Expected a Git revision.")
+        args = ("rev-parse", "--verify", "--end-of-options", revision + "^{commit}")
+        return self._git(*args).stdout.decode("ascii").strip()
+
+    def head(self) -> str | None:
+        result = self._git(
+            "rev-parse", "--verify", "--quiet", "HEAD^{commit}", allow_missing=True
+        )
+        return None if result.returncode else result.stdout.decode("ascii").strip()
+
+    def shallow(self) -> bool:
+        return (
+            self._git("rev-parse", "--is-shallow-repository").stdout.strip() == b"true"
+        )
+
+    def staged(self) -> set[str]:
+        return _paths(self._git("diff", "--cached", *_DIFF_OPTIONS, "--").stdout)
+
+    def tracked(self) -> set[str]:
+        return _paths(
+            self._git("ls-files", "--cached", "--full-name", "-z", "--").stdout
+        )
+
+    def head_paths(self) -> set[str]:
+        args = ("ls-tree", "--full-tree", "--name-only", "-r", "-z", "HEAD", "--")
+        return _paths(self._git(*args).stdout)
+
+    def merge_base(self, ref: str) -> str:
+        result = self._git("merge-base", self._resolve(ref), "HEAD", allow_missing=True)
+        if result.returncode:
+            raise GitError(
+                f"HEAD and {ref!r} have no common ancestor in the available history."
+            )
+        return result.stdout.decode("ascii").strip()
+
+    def branch_changes(self, base_oid: str) -> set[str]:
+        args = ("diff", *_DIFF_OPTIONS, self._resolve(base_oid), "HEAD", "--")
+        return _paths(self._git(*args).stdout)
+
+    def history(self, revision: str, limit: int) -> list[Commit]:
+        """Read newest first, measuring each change against its first parent."""
+        if not 1 <= limit <= 2**31 - 1:
+            raise GitError("The history limit must be between 1 and 2147483647.")
+        raw = self._git(
+            "log",
+            "--first-parent",
+            "--diff-merges=first-parent",
+            "--min-parents=1",
+            f"--max-count={limit}",
+            "--format=tformat:%x00%H",
+            "--no-decorate",
+            "--no-notes",
+            "--no-show-signature",
+            *_DIFF_OPTIONS,
+            self._resolve(revision),
+            "--",
+        ).stdout
+        if not raw:
+            return []
+        # A NUL at the start of each header meets the preceding record's terminator.
+        # Git separates that header from the first path with a NUL and a newline.
+        commits: list[Commit] = []
+        for record in raw[1:-1].split(b"\0\0"):
+            oid, _, names = record.partition(b"\0\n")
+            commits.append(Commit(oid.decode("ascii"), frozenset(_paths(names))))
+        return commits

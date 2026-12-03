@@ -1,0 +1,141 @@
+"""Regression tests for co-change scoring and historical evaluation."""
+
+import unittest
+from dataclasses import replace
+
+from whatelse.analysis import Commit, Replay, Settings, rank, replay
+
+
+def history_of(*rows: str) -> list[Commit]:
+    return [
+        Commit(f"{index:040x}", frozenset(row.split()))
+        for index, row in enumerate(rows, start=1)
+    ]
+
+
+class RankingTests(unittest.TestCase):
+    def test_counts_exclude_bulk_and_empty_commits_and_evidence_is_recent(self) -> None:
+        history = history_of("a b", "a c d e", "a b", "", "a b", "a b", "c", "c")
+        found = rank(history, {"a"}, None, Settings(max_files=3))
+        self.assertEqual([item.path for item in found], ["b"])
+        item = found[0]
+        self.assertEqual(
+            (item.together, item.trigger_commits, item.candidate_commits), (4, 4, 4)
+        )
+        self.assertEqual(item.eligible_commits, 6)
+        self.assertEqual((item.confidence, item.lift), (1.0, 1.5))
+        self.assertEqual(item.evidence, tuple(history[i].oid for i in (0, 2, 4)))
+
+    def test_baseline_frequency_screens_ubiquitous_companions(self) -> None:
+        history = history_of("a b lock", "a b lock", "a b lock", "c lock", "d lock")
+        found = rank(history, {"a"}, None, Settings())
+        self.assertEqual([item.path for item in found], ["b"])
+
+    def test_support_and_confidence_are_independent_inclusive_filters(self) -> None:
+        history = history_of("a b x", "a b x", "a b", "a", "a", "x", "x", "x", "x", "x")
+        settings = Settings(min_lift=0)
+        self.assertEqual([s.path for s in rank(history, {"a"}, None, settings)], ["b"])
+        self.assertEqual(
+            rank(history, {"a"}, None, replace(settings, min_confidence=0.61)), []
+        )
+        self.assertEqual(
+            rank(history, {"a"}, None, replace(settings, min_support=4)), []
+        )
+
+    def test_lexical_ties_choose_one_trigger_and_candidates_before_limit(self) -> None:
+        history = history_of("z a d c b", "z a d c b", "z a d c b", "x", "y", "q")
+        found = rank(history, {"z", "a"}, {"z", "a", "c", "d"}, Settings(top=1))
+        self.assertEqual([(item.path, item.trigger) for item in found], [("c", "a")])
+
+    def test_more_confident_trigger_wins_independent_of_extra_staged_paths(
+        self,
+    ) -> None:
+        history = history_of("a b t", "a b t", "a b t", "a", "x", "x", "x")
+        found = rank(history, {"a", "b", "unseen"}, None, Settings())
+        self.assertEqual(
+            [(item.path, item.trigger, item.confidence) for item in found],
+            [
+                ("t", "b", 1),
+            ],
+        )
+
+    def test_changed_or_untracked_paths_cannot_be_suggested(self) -> None:
+        history = history_of("a b c", "a b c", "a b c", "d", "e")
+        self.assertEqual(rank(history, {"a", "b"}, {"a", "b", "d"}, Settings()), [])
+        self.assertEqual(rank(history, set(), None, Settings()), [])
+
+
+class ReplayTests(unittest.TestCase):
+    def test_score_counts_cold_start_and_abstentions(self) -> None:
+        history = history_of("a b", "a b", "a b", "a b", "c", "d", "e")
+        self.assertEqual(
+            replay(history, Settings(), 10),
+            Replay(
+                trials=4,
+                covered=1,
+                hits=1,
+                frequency_hits=3,
+                frequency_covered=4,
+            ),
+        )
+
+    def test_replay_uses_neither_held_out_nor_newer_commits_to_train(self) -> None:
+        history = history_of("a b", "a b", "a b", "a b", "c", "d", "e")
+        self.assertEqual(
+            replay(history[1:], Settings(), 1),
+            Replay(
+                trials=1,
+                covered=0,
+                hits=0,
+                frequency_hits=1,
+                frequency_covered=1,
+            ),
+        )
+
+    def test_records_suggestions_that_miss_for_a_new_pair(self) -> None:
+        # Both possible visible paths have an established alternative partner.
+        history = history_of("a b", "a x", "a x", "a x", "b y", "b y", "b y")
+        self.assertEqual(
+            replay(history, Settings(), 1),
+            Replay(
+                trials=1,
+                covered=1,
+                hits=0,
+                frequency_hits=1,
+                frequency_covered=1,
+            ),
+        )
+
+    def test_limit_counts_eligible_trials_and_skips_bulk_or_singletons(self) -> None:
+        history = history_of("a b c", "a", "", "a b", "a b", "a b", "x", "y")
+        settings = Settings(max_files=2, min_support=2)
+        self.assertEqual(
+            replay(history, settings, 1),
+            Replay(
+                trials=1,
+                covered=1,
+                hits=1,
+                frequency_hits=1,
+                frequency_covered=1,
+            ),
+        )
+        self.assertEqual(
+            replay(history, settings, 0), Replay(trials=0, covered=0, hits=0)
+        )
+
+    def test_first_observation_still_counts_when_no_paths_have_history(self) -> None:
+        self.assertEqual(
+            replay(history_of("new files"), Settings(), 1), Replay(1, 0, 0)
+        )
+
+    def test_frequency_uses_lexical_ties_after_excluding_visible_paths(self) -> None:
+        # The first commit's digest selects "a". The visible file is most frequent.
+        history = history_of("a visible", "visible", "z", "a", "visible")
+        result = replay(history, Settings(top=1), 1)
+        self.assertEqual((result.frequency_hits, result.frequency_covered), (1, 1))
+
+    def test_frequency_excludes_newer_held_out_and_bulk_commits(self) -> None:
+        # The second commit's digest selects "b". Only "z" is eligible and older.
+        history = history_of("b", "a b", "b c d", "z")
+        result = replay(history, Settings(top=1, max_files=2), 1)
+        self.assertEqual((result.frequency_hits, result.frequency_covered), (0, 1))

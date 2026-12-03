@@ -1,0 +1,149 @@
+import json
+import os
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from whatelse import __version__
+from whatelse.demo import demo_environment, demo_repository
+
+LAUNCHER = Path(__file__).resolve().parents[1] / "git-whatelse"
+
+
+def cli(
+    root: Path,
+    *args: str,
+    extra_env: dict[str, str] | None = None,
+) -> subprocess.CompletedProcess[str]:
+    env = demo_environment()
+    env["GIT_CEILING_DIRECTORIES"] = str(root.parent.resolve())
+    if extra_env:
+        env.update(extra_env)
+    return subprocess.run(
+        [sys.executable, "-I", str(LAUNCHER), *args],
+        cwd=root,
+        env=env,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+
+def git(root: Path, *args: str) -> str:
+    return subprocess.check_output(
+        ["git", *args],
+        cwd=root,
+        env=demo_environment(),
+        text=True,
+    ).strip()
+
+
+class CliTests(unittest.TestCase):
+    def test_demo_from_outside_a_repository(self) -> None:
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            result = cli(
+                root, "demo", "--json", extra_env={"GIT_DIR": str(root / "foreign.git")}
+            )
+            self.assertEqual(list(Path(temporary).iterdir()), [])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["changed"], ["src/parser.py"])
+        self.assertEqual(report["eligible_commits"], 10)
+        self.assertEqual(
+            [s["path"] for s in report["suggestions"]], ["tests/test_parser.py"]
+        )
+        suggestion = report["suggestions"][0]
+        self.assertEqual(
+            (suggestion["together"], suggestion["trigger_commits"]), (4, 5)
+        )
+        self.assertEqual((suggestion["confidence"], suggestion["lift"]), (0.8, 2.0))
+
+    def test_branch_uses_merge_base_evidence_and_committed_files(self) -> None:
+        with demo_repository() as root:
+            base = git(root, "rev-parse", "HEAD")
+            git(root, "switch", "--quiet", "-c", "topic")
+            git(root, "commit", "-qm", "Add one untested parser alias")
+            git(root, "switch", "--quiet", "main")
+            (root / "README.md").write_text("New documentation\n", encoding="utf-8")
+            git(root, "commit", "-qam", "Rewrite documentation")
+            git(root, "switch", "--quiet", "topic")
+            git(root, "rm", "--quiet", "tests/test_parser.py")
+
+            result = cli(root, "--base", "main", "--min-confidence", ".79", "--json")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual((report["scope"], report["history_tip"]), ("branch", base))
+        self.assertEqual(report["changed"], ["src/parser.py"])
+        self.assertEqual(
+            [s["path"] for s in report["suggestions"]], ["tests/test_parser.py"]
+        )
+        self.assertEqual(report["suggestions"][0]["trigger_commits"], 5)
+
+    def test_replay_counts_silence_in_the_denominator(self) -> None:
+        with demo_repository() as root:
+            result = cli(root, "replay", "--trials", "4", "--json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        score = json.loads(result.stdout)
+        self.assertEqual((score["trials"], score["covered"], score["hits"]), (4, 1, 1))
+
+    def test_staged_file_before_first_commit(self) -> None:
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            git(root, "init", "-q", "--template=", "-b", "main")
+            (root / "first").write_bytes(b"hello")
+            git(root, "add", "--force", "first")
+            result = cli(root, "--json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertIsNone(report["history_tip"])
+        self.assertEqual((report["changed"], report["suggestions"]), (["first"], []))
+
+    def test_errors_and_version_from_outside_a_repository(self) -> None:
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for args, diagnostic in (
+                ((), "git whatelse:"),
+                (("replay", "--base", "main"), "--base applies"),
+                (("--trials", "1"), "--trials requires"),
+                (("--top", "0"), "must be positive"),
+                (("--min-lift", "inf"), "finite"),
+                (("--min-confidence", "nan"), "between 0 and 1"),
+            ):
+                with self.subTest(args=args):
+                    result = cli(root, *args)
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertIn(diagnostic, result.stderr)
+                    self.assertNotIn("Traceback", result.stderr)
+            result = cli(root, "--version")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), f"git whatelse {__version__}")
+
+    @unittest.skipIf(
+        os.name == "nt", "Windows forbids control characters in file names"
+    )
+    def test_terminal_escapes_controls_but_json_round_trips_the_name(self) -> None:
+        candidate = "suite\nwith\x1bcontrol"
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            git(root, "init", "-q", "--template=", "-b", "main")
+            git(root, "commit", "-qm", "Initial", "--allow-empty")
+            for path in ("parser", candidate):
+                (root / path).write_bytes(b"initial")
+            git(root, "add", "--force", ".")
+            git(root, "commit", "-qm", "Add parser and suite")
+            (root / "parser").write_bytes(b"changed")
+            git(root, "add", "parser")
+            options = ("--min-support", "1", "--min-lift", "1")
+            terminal = cli(root, *options)
+            machine = cli(root, "--json", *options)
+        self.assertEqual(terminal.returncode, 0, terminal.stderr)
+        self.assertEqual(machine.returncode, 0, machine.stderr)
+        self.assertIn(r"suite\nwith\x1bcontrol", terminal.stdout)
+        self.assertNotIn("\x1b", terminal.stdout)
+        self.assertEqual(
+            json.loads(machine.stdout)["suggestions"][0]["path"], candidate
+        )

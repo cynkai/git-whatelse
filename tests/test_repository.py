@@ -1,0 +1,194 @@
+import os
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from whatelse.repository import GitError, Repository
+
+
+class RepositoryTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name, "source")
+        self.root.mkdir()
+        environment = patch.dict(
+            os.environ,
+            {
+                "GIT_CONFIG_GLOBAL": os.devnull,
+                "GIT_CONFIG_NOSYSTEM": "1",
+                "GIT_AUTHOR_NAME": "Example",
+                "GIT_AUTHOR_EMAIL": "example@example.invalid",
+                "GIT_COMMITTER_NAME": "Example",
+                "GIT_COMMITTER_EMAIL": "example@example.invalid",
+            },
+        )
+        environment.start()
+        self.addCleanup(environment.stop)
+        self.git("init", "-q", "-b", "main")
+        self.repo = Repository.discover(self.root)
+
+    def git(self, *args: str) -> str:
+        return subprocess.check_output(["git", *args], cwd=self.root).decode().strip()
+
+    def commit(self, *names: str) -> str:
+        for name in names:
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("ab") as file:
+                file.write(b"one more line\n")
+        self.git("add", "-A")
+        self.git("commit", "--allow-empty", "-qm", "record change")
+        return self.git("rev-parse", "HEAD")
+
+    def test_staged_paths_before_first_commit(self) -> None:
+        (self.root / "new file").write_bytes(b"x")
+        self.git("add", ".")
+        self.assertIsNone(self.repo.head())
+        self.assertEqual(self.repo.staged(), {"new file"})
+
+    def test_merge_covers_side_branch_once_and_window_counts_first_parents(
+        self,
+    ) -> None:
+        self.commit("base")
+        main_change = self.commit("one")
+        self.git("switch", "-qc", "feature")
+        self.commit("two")
+        self.commit("three")
+        self.git("switch", "-q", "main")
+        self.git("merge", "--no-ff", "-qm", "integrate feature", "feature")
+        merge = self.repo.head()
+
+        history = self.repo.history("main", 30)
+        self.assertEqual([commit.oid for commit in history], [merge, main_change])
+        self.assertEqual(history[0].paths, {"two", "three"})
+        self.assertEqual(self.repo.history("main", 1), history[:1])
+
+    def test_shallow_boundary_is_not_an_initial_change_to_every_file(self) -> None:
+        self.commit("already-here")
+        self.commit("boundary")
+        tip = self.commit("new")
+        dest = Path(self.temp.name, "shallow")
+        self.git("clone", "-q", "--depth=2", self.root.resolve().as_uri(), str(dest))
+        shallow = Repository.discover(dest)
+
+        self.assertTrue(shallow.shallow())
+        self.assertFalse(self.repo.shallow())
+        self.assertEqual([c.oid for c in shallow.history("HEAD", 100)], [tip])
+
+    def test_branch_changes_and_head_paths_use_commits_even_with_dirty_index(
+        self,
+    ) -> None:
+        base = self.commit("old", "shared")
+        self.git("switch", "-qc", "topic")
+        self.git("mv", "old", "renamed")
+        self.commit("topic-only")
+        self.git("rm", "-q", "shared")
+        self.git("mv", "topic-only", "pending")
+        (self.root / "sub").mkdir()
+        repo = Repository.discover(self.root / "sub")
+
+        self.assertEqual(repo.root.resolve(), self.root.resolve())
+        self.assertEqual(repo.merge_base("main"), base)
+        self.assertEqual(repo.branch_changes(base), {"old", "renamed", "topic-only"})
+        self.assertEqual(repo.head_paths(), {"renamed", "shared", "topic-only"})
+        self.assertEqual(repo.staged(), {"shared", "pending", "topic-only"})
+        self.assertEqual(repo.tracked(), {"renamed", "pending"})
+
+    @unittest.skipIf(os.name == "nt", "NTFS forbids newline and tab in file names")
+    def test_path_framing_survives_git_settings_empty_commits_and_newlines(
+        self,
+    ) -> None:
+        self.commit("root")
+        blank1 = self.commit()
+        names = {"nested/x\ty", "\nstarts with newline", "a" * 40, "trailing\n", "-x"}
+        files = self.commit(*names)
+        blank2 = self.commit()
+        for key, value in (
+            ("color.ui", "always"),
+            ("diff.relative", "true"),
+            ("diff.external", "should-never-run"),
+            ("log.showSignature", "true"),
+            ("log.decorate", "full"),
+            ("log.follow", "true"),
+        ):
+            self.git("config", key, value)
+        repo = Repository.discover(self.root / "nested")
+
+        self.assertEqual(
+            [(c.oid, c.paths) for c in repo.history("HEAD", 20)],
+            [(blank2, set()), (files, names), (blank1, set())],
+        )
+
+    def test_option_looking_revision_is_handled_as_input(self) -> None:
+        self.commit("root")
+        with self.assertRaises(GitError):
+            self.repo.merge_base("--all")
+
+    def test_changed_git_limits_have_clear_diagnostics(self) -> None:
+        self.commit("root")
+        for limit in (0, 2**31):
+            with (
+                self.subTest(limit=limit),
+                self.assertRaisesRegex(GitError, "history limit"),
+            ):
+                self.repo.history("HEAD", limit)
+
+    @unittest.skipIf(os.name == "nt", "NTFS forbids newline in directory names")
+    def test_discovery_preserves_trailing_newline_in_repository_root(self) -> None:
+        odd = self.root.with_name("trailing\n")
+        self.root.rename(odd)
+        self.assertEqual(Repository.discover(odd).root.resolve(), odd.resolve())
+
+    def test_metadata_queries_preserve_index_and_suppress_configured_programs(
+        self,
+    ) -> None:
+        self.commit("docs")
+        tip = self.commit("src")
+        self.git("mv", "docs", "manual")
+        marker = self.root / "metadata-hook-ran"
+        hook = self.root / "fsmonitor-hook"
+        hook.write_bytes(b"#!/bin/sh\necho ran >metadata-hook-ran\n")
+        hook.chmod(0o755)
+        self.git("config", "core.fsmonitor", str(hook))
+        self.git("config", "diff.external", str(hook))
+        index = self.root / ".git" / "index"
+        before = (index.read_bytes(), index.stat().st_mtime_ns)
+
+        self.repo.staged()
+        self.repo.tracked()
+        self.repo.branch_changes(tip)
+        self.repo.history(tip, 10)
+
+        self.assertEqual((index.read_bytes(), index.stat().st_mtime_ns), before)
+        self.assertFalse(marker.exists())
+
+    def test_explicit_environment_applies_to_discovery_and_later_reads(self) -> None:
+        expected = self.commit("hello")
+        fixture_env = dict(os.environ)
+        with patch.dict(os.environ, {"GIT_DIR": str(self.root / "missing")}):
+            repo = Repository.discover(self.root, env=fixture_env)
+            self.assertEqual(repo.head(), expected)
+
+    def test_sha256_commits_use_the_full_object_name(self) -> None:
+        self.root = Path(self.temp.name, "sha256")
+        self.root.mkdir()
+        initialized = subprocess.run(
+            ["git", "init", "-q", "--object-format=sha256"],
+            cwd=self.root,
+            check=False,
+            capture_output=True,
+        )
+        if initialized.returncode:
+            self.skipTest("installed Git has no SHA-256 repository support")
+        self.commit("root")
+        tip = self.commit("b" * 64)
+        history = Repository.discover(self.root).history("HEAD", 10)
+        self.assertEqual([(c.oid, c.paths) for c in history], [(tip, {"b" * 64})])
+        self.assertEqual(len(tip), 64)
+
+    def test_outside_work_tree_reports_git_error(self) -> None:
+        with self.assertRaises(GitError):
+            Repository.discover(Path(self.temp.name))

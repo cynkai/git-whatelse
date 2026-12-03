@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "git-whatelse"
+version = "0.1.0"
+description = "Find files your diff may have missed, with evidence from Git history."
+readme = "README.md"
+license = {text = "MIT"}
+requires-python = ">=3.10"
+dependencies = []
+keywords = ["git", "code-review", "change-coupling", "cli"]
+
+[project.scripts]
+git-whatelse = "whatelse.cli:main"
+
+[project.urls]
+Repository = "https://github.com/cynkai/git-whatelse"
+Issues = "https://github.com/cynkai/git-whatelse/issues"
+
+[tool.setuptools]
+packages = ["whatelse"]
