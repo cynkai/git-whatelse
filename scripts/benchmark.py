@@ -7,26 +7,14 @@
 from __future__ import annotations
 
 import argparse
-from dataclasses import dataclass
 from pathlib import Path
 
 from whatelse.analysis import Settings, replay
+from whatelse.replay_comparison import compare_replays
 from whatelse.repository import GitError, Repository
 
 LOOKBACK = 150
 TRIALS = 60
-
-
-@dataclass(slots=True)
-class Scores:
-    hits: int = 0
-    covered: int = 0
-    suggestions: int = 0
-
-    def record(self, hidden: str, paths: tuple[str, ...]) -> None:
-        self.hits += hidden in paths
-        self.covered += bool(paths)
-        self.suggestions += len(paths)
 
 
 def main() -> None:
@@ -45,7 +33,7 @@ def main() -> None:
     original = replay(
         history, Settings(), TRIALS, details=True, lookback=LOOKBACK, skip_trials=start
     )
-    if original.details is None or original.trials < TRIALS:
+    if original.trials < TRIALS:
         parser.error(
             "Insufficient local Git history for 60 trials with 150 earlier commits each"
         )
@@ -57,21 +45,22 @@ def main() -> None:
         lookback=LOOKBACK,
         skip_trials=start,
     )
-    if expanded.details is None:
-        raise RuntimeError("Expected replay details")
-    results = {"default": Scores(), "frequency": Scores(), "broader": Scores()}
-    for default_trial, broader_trial in zip(
-        original.details, expanded.details, strict=True
-    ):
-        results["default"].record(default_trial.hidden, default_trial.suggestions)
-        results["frequency"].record(default_trial.hidden, default_trial.frequency)
-        results["broader"].record(broader_trial.hidden, broader_trial.suggestions)
+    comparison = compare_replays(original, expanded)
+    baseline, variant = comparison.baseline, comparison.variant
+    results = (
+        ("default", baseline.hits, baseline.covered, baseline.suggestions),
+        (
+            "frequency",
+            baseline.frequency_hits,
+            baseline.frequency_covered,
+            baseline.frequency_suggestions,
+        ),
+        ("broader", variant.hits, variant.covered, variant.suggestions),
+    )
 
     print("mode       top-3 hits  trials with results  suggestions")
-    for name, scores in results.items():
-        print(
-            f"{name:10} {scores.hits:>4}/{TRIALS} {scores.covered:>12}/{TRIALS} {scores.suggestions:>14}"
-        )
+    for name, hits, covered, suggestions in results:
+        print(f"{name:10} {hits:>4}/{TRIALS} {covered:>12}/{TRIALS} {suggestions:>14}")
 
 
 if __name__ == "__main__":

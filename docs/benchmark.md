@@ -71,3 +71,25 @@ git -C packaging whatelse replay --no-config --broader --follow-renames \
 ```
 
 Use `--tracked-only` in place of `--follow-renames` to compare the same hidden file using literal paths.
+
+## Compare one setting at a time
+
+The comparison command pairs every trial by commit, hidden file, visible paths and training depth.
+
+| Setting changed | Baseline hits | Variant hits | Gained | Lost | Suggestions displayed |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Broader suggestions | 119/420 | 186/420 | 67 | 0 | 274 → 754 |
+| Tracked candidates, with broader suggestions | 186/420 | 189/420 | 3 | 0 | 754 → 740 |
+| Exact renames, with broader and tracked candidates | 189/420 | 191/420 | 2 | 0 | 740 → 745 |
+
+These are paired outcomes for the pinned public sample above. Suggestion totals count displayed entries across trials, including repeats. The evaluation observes whether a prediction contains one hidden path. It does not measure how useful each other suggestion is to a reviewer.
+
+For example, run the first comparison on Click.
+
+```sh
+git -C click whatelse replay --compare broader --no-config \
+  --revision 08b803cf32ceb2ae6a772c62d5da42757a897d44 \
+  --history 1200 --lookback 150 --trials 60 --details --json
+```
+
+Use `--compare tracked-only --broader` or `--compare follow-renames --broader` for the other rows.

@@ -1,0 +1,170 @@
+import unittest
+from dataclasses import replace
+from unittest.mock import patch
+
+from whatelse.analysis import Commit, replay
+from whatelse.demo import demo_environment, demo_repository
+from whatelse.policy import Policy
+from whatelse.rename_replay import replay_with_renames
+from whatelse.replay_comparison import ReplayComparisonError, compare_replays
+from whatelse.replay_run import ReplayProfile, comparison_profiles, run_replays
+from whatelse.repository import Repository
+
+
+class ReplayRunTests(unittest.TestCase):
+    def test_comparison_profiles_vary_only_the_requested_feature(self) -> None:
+        active = ReplayProfile(True, False, False)
+        self.assertEqual(
+            comparison_profiles("broader", active),
+            (ReplayProfile(False, False, False), active),
+        )
+        self.assertEqual(
+            comparison_profiles("tracked-only", active),
+            (active, ReplayProfile(True, True, False)),
+        )
+        self.assertEqual(
+            comparison_profiles("follow-renames", active),
+            (ReplayProfile(True, True, False), ReplayProfile(True, True, True)),
+        )
+        with self.assertRaises(ReplayComparisonError):
+            comparison_profiles("tracked-only", ReplayProfile(False, True, True))
+
+    def test_shared_tracked_comparison_matches_individual_replays(self) -> None:
+        with demo_repository() as root:
+            repo = Repository.discover(root, env=demo_environment())
+            tip = repo.head()
+            history = repo.lifecycle_history(tip, 500)
+            tracked = repo.tree_paths(tip)
+            profiles = comparison_profiles(
+                "tracked-only", ReplayProfile(False, False, False)
+            )
+            with patch.object(
+                Repository, "lifecycle_history", return_value=history
+            ) as reads:
+                result, count = run_replays(
+                    repo,
+                    tip,
+                    Policy(),
+                    profiles,
+                    trials=3,
+                    lookback=3,
+                    skip_trials=1,
+                    details=True,
+                )
+            self.assertEqual(reads.call_count, 1)
+            expected = [
+                replay(
+                    history,
+                    Policy().settings(),
+                    3,
+                    details=True,
+                    lookback=3,
+                    skip_trials=1,
+                    tracked_at_tip=tracked if p.tracked_only else None,
+                )
+                for p in profiles
+            ]
+            self.assertEqual(result, expected)
+            self.assertEqual(count, len(history))
+            compare_replays(*result)
+
+    def test_broader_rename_profiles_share_reads_and_match_direct_calls(self) -> None:
+        with demo_repository() as root:
+            repo = Repository.discover(root, env=demo_environment())
+            tip = repo.head()
+            history = repo.rename_history(tip, 500)
+            tracked = repo.tree_paths(tip)
+            profiles = comparison_profiles("broader", ReplayProfile(False, True, True))
+            with (
+                patch.object(
+                    Repository, "rename_history", return_value=history
+                ) as reads,
+                patch.object(Repository, "tree_paths", return_value=tracked) as trees,
+                patch.object(
+                    Repository,
+                    "lifecycle_history",
+                    side_effect=AssertionError("extra read"),
+                ),
+            ):
+                result, count = run_replays(
+                    repo,
+                    tip,
+                    Policy(),
+                    profiles,
+                    trials=4,
+                    lookback=None,
+                    skip_trials=0,
+                    details=True,
+                )
+            self.assertEqual((reads.call_count, trees.call_count), (1, 1))
+            expected = [
+                replay_with_renames(
+                    history,
+                    replace(Policy().settings(), broader=p.broader),
+                    4,
+                    tracked_at_tip=tracked,
+                    details=True,
+                )
+                for p in profiles
+            ]
+            self.assertEqual(result, expected)
+            self.assertEqual(count, len(history))
+            compare_replays(*result)
+
+    def test_rename_comparison_rejects_a_changed_raw_sample(self) -> None:
+        with demo_repository() as root:
+            repo = Repository.discover(root, env=demo_environment())
+            profiles = comparison_profiles(
+                "follow-renames", ReplayProfile(False, False, False)
+            )
+            result, _ = run_replays(
+                repo,
+                repo.head(),
+                Policy(),
+                profiles,
+                trials=4,
+                lookback=None,
+                skip_trials=0,
+                details=True,
+            )
+            compare_replays(*result)
+            with (
+                patch.object(
+                    Repository,
+                    "lifecycle_history",
+                    return_value=[Commit("different", frozenset())],
+                ),
+                self.assertRaisesRegex(ReplayComparisonError, "raw commit samples"),
+            ):
+                run_replays(
+                    repo,
+                    repo.head(),
+                    Policy(),
+                    profiles,
+                    trials=4,
+                    lookback=None,
+                    skip_trials=0,
+                    details=True,
+                )
+
+    def test_empty_tip_has_no_history_or_tree_reads(self) -> None:
+        with demo_repository() as root:
+            repo = Repository.discover(root, env=demo_environment())
+            with patch.object(
+                Repository, "_git", side_effect=AssertionError("unexpected git read")
+            ):
+                result, count = run_replays(
+                    repo,
+                    None,
+                    Policy(),
+                    comparison_profiles(
+                        "follow-renames", ReplayProfile(False, False, False)
+                    ),
+                    trials=4,
+                    lookback=None,
+                    skip_trials=0,
+                    details=True,
+                )
+            self.assertEqual(count, 0)
+            self.assertEqual([row.trials for row in result], [0, 0])
+            compare_replays(*result)

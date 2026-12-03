@@ -9,7 +9,7 @@
 Python 3.10 이상과 Git 2.31 이상이 필요합니다. 데모는 임시 저장소를 만들고 실행 후 정리합니다.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.9.0/git-whatelse.pyz
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.10.0/git-whatelse.pyz
 python3 git-whatelse.pyz demo
 ```
 
@@ -18,7 +18,7 @@ python3 git-whatelse.pyz demo
 ## 내 저장소에서 사용하기
 
 ```sh
-uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.9.0'
+uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.10.0'
 git whatelse                        # 스테이징한 변경 검토
 git whatelse --worktree             # 스테이징 전 변경과 새 파일까지 검토
 git whatelse --worktree --broader   # 빈 추천 자리에 근거가 있는 후보 추가
@@ -73,3 +73,7 @@ PR에서는 작업 요약에서 근거 커밋을 바로 열 수 있고, Action �
 ## 과거 이름 변경을 반영해 평가하기
 
 `git whatelse replay --follow-renames --lookback 150 --details --json`은 각 평가의 학습 구간에서 내용이 동일한 파일 이동을 따라갑니다. 후보는 해당 커밋의 첫 부모에서 추적하던 경로이며, 평가 대상과 가리는 파일은 기존과 같습니다. 이름 변경 반영은 명령에서 직접 켤 수 있습니다. [Packaging 사례와 공개 벤치마크](docs/benchmark.md#evaluate-exact-renames)
+
+## 같은 평가 표본에서 옵션 비교하기
+
+`git whatelse replay --compare broader --lookback 150`은 같은 커밋과 숨김 파일에 대해 확장 추천을 끈 경우와 켠 경우를 한 번에 평가합니다. `--compare tracked-only`와 `--compare follow-renames`도 지원합니다. 적중을 새로 얻거나 잃은 횟수와 전체 표시 후보 수가 함께 나오며, `--details --json`으로 회차별 두 후보 목록을 볼 수 있습니다. [비교 기준과 재현 명령](docs/benchmark.md#compare-one-setting-at-a-time)

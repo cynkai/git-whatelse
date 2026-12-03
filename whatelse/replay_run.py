@@ -1,0 +1,104 @@
+"""Read pinned Git data once and run comparable replay profiles."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
+from typing import Literal
+
+from .analysis import Replay, replay
+from .policy import Policy
+from .rename_replay import _raw_commit, replay_with_renames
+from .replay_comparison import ReplayComparisonError
+from .repository import Repository
+
+ReplayAxis = Literal["broader", "tracked-only", "follow-renames"]
+
+
+@dataclass(frozen=True, slots=True)
+class ReplayProfile:
+    broader: bool
+    tracked_only: bool
+    follow_renames: bool
+
+
+def comparison_profiles(
+    axis: ReplayAxis, active: ReplayProfile
+) -> tuple[ReplayProfile, ReplayProfile]:
+    """Vary one feature while holding the other evaluation settings fixed."""
+    match axis:
+        case "broader":
+            return replace(active, broader=False), replace(active, broader=True)
+        case "tracked-only":
+            if active.follow_renames:
+                raise ReplayComparisonError(
+                    "Comparing tracked-only requires follow-renames to be disabled."
+                )
+            return (
+                replace(active, tracked_only=False),
+                replace(active, tracked_only=True),
+            )
+        case "follow-renames":
+            return (
+                replace(active, tracked_only=True, follow_renames=False),
+                replace(active, tracked_only=True, follow_renames=True),
+            )
+
+
+def run_replays(
+    repo: Repository,
+    tip: str | None,
+    policy: Policy,
+    profiles: tuple[ReplayProfile, ...],
+    *,
+    trials: int,
+    lookback: int | None,
+    skip_trials: int,
+    details: bool,
+) -> tuple[list[Replay], int]:
+    """Evaluate profiles from the same tip, sharing each required Git read."""
+    if any(profile.follow_renames and not profile.tracked_only for profile in profiles):
+        raise ReplayComparisonError("Following renames requires tracked-only replay.")
+    if not profiles:
+        return [], 0
+    needs_renames = any(profile.follow_renames for profile in profiles)
+    needs_raw = any(not profile.follow_renames for profile in profiles)
+    needs_tracking = any(profile.tracked_only for profile in profiles)
+    tracked = repo.tree_paths(tip) if tip and needs_tracking else set()
+    renamed = repo.rename_history(tip, policy.history) if tip and needs_renames else []
+    raw = []
+    if tip and needs_raw:
+        raw = (
+            repo.lifecycle_history(tip, policy.history)
+            if needs_tracking
+            else repo.history(tip, policy.history)
+        )
+    if needs_renames and needs_raw and [_raw_commit(row) for row in renamed] != raw:
+        raise ReplayComparisonError(
+            "Exact-rename and lifecycle histories have different raw commit samples."
+        )
+
+    results: list[Replay] = []
+    for profile in profiles:
+        settings = replace(policy.settings(), broader=profile.broader)
+        if profile.follow_renames:
+            result = replay_with_renames(
+                renamed,
+                settings,
+                trials,
+                tracked_at_tip=tracked,
+                details=details,
+                lookback=lookback,
+                skip_trials=skip_trials,
+            )
+        else:
+            result = replay(
+                raw,
+                settings,
+                trials,
+                tracked_at_tip=tracked if profile.tracked_only else None,
+                details=details,
+                lookback=lookback,
+                skip_trials=skip_trials,
+            )
+        results.append(result)
+    return results, len(renamed) if needs_renames else len(raw)
