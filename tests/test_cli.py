@@ -850,12 +850,13 @@ class CliTests(unittest.TestCase):
             batch = cli(root, *args, *flags, "--json", "--details")
             summary = cli(root, *args, *flags, "--json")
             human = cli(root, *args, *flags)
+            markdown = cli(root, *args, *flags, "--markdown")
             singles = [
                 cli(root, *args, "--compare-policy", name, "--json", "--details")
                 for name in candidates
             ]
 
-        for result in (batch, summary, human, *singles):
+        for result in (batch, summary, human, markdown, *singles):
             self.assertEqual(result.returncode, 0, result.stderr)
         report = json.loads(batch.stdout)
         self.assertEqual(report["compare"], "policies")
@@ -908,6 +909,14 @@ class CliTests(unittest.TestCase):
         positions = [human.stdout.index(name) for name in candidates]
         self.assertEqual(positions, sorted(positions))
         self.assertIn("Baseline", human.stdout)
+        _, overview_heading, overview = markdown.stdout.partition(
+            "\n#### Policy overview\n"
+        )
+        self.assertTrue(overview_heading)
+        overview, baseline, _ = overview.partition("\n#### Baseline\n")
+        self.assertTrue(baseline)
+        positions = [overview.index(name.removesuffix(".json")) for name in candidates]
+        self.assertEqual(positions, sorted(positions))
 
     def test_replay_reports_the_first_invalid_policy_in_a_batch(self) -> None:
         with demo_repository() as root:

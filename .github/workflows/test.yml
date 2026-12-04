@@ -76,6 +76,12 @@ jobs:
           assert markdown.startswith("### Git Whatelse replay comparison\n")
           assert "https://github.com/example/project/commit/" in markdown
           assert "<summary>Trial details (" in markdown
+          assert "#### Policy overview" not in markdown
+          matrix_markdown = subprocess.check_output([
+              *command[:-1], "--compare-policy", str(alternative), "--markdown",
+          ], encoding="utf-8")
+          assert matrix_markdown.index("#### Policy overview") < matrix_markdown.index("#### Baseline")
+          assert " | Net hits | Gained | Lost | " in matrix_markdown
           for outcome in ("lost", "reranked"):
               filtered = subprocess.check_output([
                   *command[:-1], "--markdown", "--detail-outcome", outcome,
