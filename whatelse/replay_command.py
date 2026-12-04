@@ -4,10 +4,9 @@ from __future__ import annotations
 
 import json
 from dataclasses import asdict, replace
-from pathlib import Path
 
 from .analysis import Replay
-from .policy import Policy, PolicyError, parse_comparison
+from .policy import Policy, load_comparison_policy
 from .replay_comparison import compare_replays
 from .replay_policies import (
     PolicyComparisons,
@@ -19,7 +18,7 @@ from .replay_policies import (
     show_trial_filters,
 )
 from .replay_run import ReplayProfile, comparison_profiles, run_replays
-from .repository import Repository, read_policy_file
+from .repository import Repository
 
 
 def show_replay(result: Replay, top: int) -> None:
@@ -31,16 +30,6 @@ def show_replay(result: Replay, top: int) -> None:
     print(
         f"Frequency-only hits in top {top}    {fraction(result.frequency_hits, result.trials)}"
     )
-
-
-def _load_variant(path: Path, baseline: Policy) -> Policy:
-    raw = read_policy_file(path, label=str(path))
-    if raw is None:
-        raise PolicyError(f"{path}: Comparison policy file does not exist.")
-    try:
-        return parse_comparison(raw, baseline)
-    except PolicyError as error:
-        raise PolicyError(f"{path}: {error}") from error
 
 
 def print_replay(
@@ -58,7 +47,9 @@ def print_replay(
     paired_profiles = (
         comparison_profiles(options.compare, active) if options.compare else None
     )
-    variants = tuple(_load_variant(path, policy) for path in options.compare_policies)
+    variants = tuple(
+        load_comparison_policy(path, policy) for path in options.compare_policies
+    )
     profiles = paired_profiles if paired_profiles is not None else (active,)
     if variants:
         profiles = (

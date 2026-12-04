@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 
+from .analysis import Suggestion
 from .review import Review
 
 
@@ -40,6 +42,33 @@ def normalize_repository_url(url: str) -> str:
     if port is not None and (len(port) > 5 or not 1 <= int(port) <= 65535):
         raise MarkdownError("Repository URL port must be between 1 and 65535.")
     return "https://" + url[len("https://") :].removesuffix("/")
+
+
+def suggestion_lines(
+    suggestions: Sequence[Suggestion], url: str | None, *, numbered: bool = False
+) -> list[str]:
+    """Render ranked evidence using an already normalized repository URL."""
+    lines: list[str] = []
+    for position, item in enumerate(suggestions, 1):
+        evidence: list[str] = []
+        for oid in item.evidence:
+            if not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", oid):
+                raise MarkdownError("CLI returned an invalid evidence commit ID.")
+            evidence.append(
+                code(oid) if url is None else f"[{oid[:12]}]({url}/commit/{oid})"
+            )
+        marker = f"{position}." if numbered else "-"
+        lines.extend(
+            [
+                f"{marker} {code(item.path)} changed with {code(item.trigger)} in "
+                f"{item.together}/{item.trigger_commits} commits "
+                f"({item.confidence:.0%}), {item.lift:.2f}× baseline."
+                + (" Broader suggestion." if item.broader else ""),
+                f"  Evidence {' · '.join(evidence)}",
+                "",
+            ]
+        )
+    return lines
 
 
 def render_review_markdown(
@@ -96,24 +125,7 @@ def render_review_markdown(
         lines.append("No changed paths match the focus patterns.")
     elif not review.suggestions:
         lines.append("No companion files matched the review settings.")
-    for item in review.suggestions:
-        evidence: list[str] = []
-        for oid in item.evidence:
-            if not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", oid):
-                raise MarkdownError("CLI returned an invalid evidence commit ID.")
-            evidence.append(
-                code(oid) if url is None else f"[{oid[:12]}]({url}/commit/{oid})"
-            )
-        lines.extend(
-            [
-                f"- {code(item.path)} changed with {code(item.trigger)} in "
-                f"{item.together}/{item.trigger_commits} commits "
-                f"({item.confidence:.0%}), {item.lift:.2f}× baseline."
-                + (" Broader suggestion." if item.broader else ""),
-                f"  Evidence {' · '.join(evidence)}",
-                "",
-            ]
-        )
+    lines.extend(suggestion_lines(review.suggestions, url))
     if review.shallow:
         lines.append("Shallow clone. The available history limits the evidence.")
     for path, previous in sorted((review.previous_paths or {}).items()):

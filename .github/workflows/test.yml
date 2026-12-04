@@ -121,6 +121,17 @@ jobs:
           assert report["status"] == "excluded"
           assert report["matched_patterns"] == ["**/*.lock"]
           '
+          printf '%s\n' '{"exclude-suggestions":[".whatelse-ci/test.txt"]}' > .git/review-policy.json
+          git whatelse --base="$WHATELSE_TEST_BASE" --focus .whatelse-ci/moved.txt --include-suggestion ".whatelse-ci/*.txt" --compare-policy .git/review-policy.json --json | python3 -c '
+          import json, sys
+          report = json.load(sys.stdin)
+          assert report["scope"] == "branch"
+          assert report["focus_paths"] == [".whatelse-ci/moved.txt"]
+          assert [row["path"] for row in report["baseline"]["suggestions"]] == [".whatelse-ci/test.txt"]
+          candidate, = report["candidates"]
+          assert candidate["removed"] == [".whatelse-ci/test.txt"]
+          assert candidate["suggestions"] == []
+          '
       - uses: ./
         id: review
         if: runner.os == 'Linux'

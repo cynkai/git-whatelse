@@ -5,10 +5,12 @@ from __future__ import annotations
 import json
 import math
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TypeAlias
 
 from .analysis import Settings
 from .path_patterns import PathPatternError, validate_patterns
+from .repository import read_policy_file
 
 JsonValue: TypeAlias = (
     "str | int | float | bool | None | list[JsonValue] | dict[str, JsonValue]"
@@ -112,6 +114,17 @@ def parse(raw: bytes) -> Policy:
 def parse_comparison(raw: bytes, baseline: Policy) -> Policy:
     """Apply a partial ranking policy to the effective baseline settings."""
     return _parse(raw, baseline, comparison=True)
+
+
+def load_comparison_policy(path: Path, baseline: Policy) -> Policy:
+    """Read a proposed ranking policy over the effective baseline."""
+    raw = read_policy_file(path, label=str(path))
+    if raw is None:
+        raise PolicyError(f"{path}: Comparison policy file does not exist.")
+    try:
+        return parse_comparison(raw, baseline)
+    except PolicyError as error:
+        raise PolicyError(f"{path}: {error}") from error
 
 
 def _parse(raw: bytes, defaults: Policy, *, comparison: bool) -> Policy:

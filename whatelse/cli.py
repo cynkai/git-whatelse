@@ -14,12 +14,18 @@ from . import __version__
 from .analysis import Settings, TriggerExplanation, explain
 from .demo import demo_environment, demo_repository
 from .path_patterns import PathPatternError, validate_patterns
-from .policy import Policy, PolicyError
+from .policy import Policy, PolicyError, load_comparison_policy
 from .policy import parse as parse_policy
 from .replay_command import ReplayOptions, print_replay
 from .replay_comparison import ReplayComparisonError
 from .repository import POLICY_PATH, GitError, Repository
 from .review import Review, ReviewSnapshot, collect_review, inspect_diff
+from .review_comparison import compare_review_policies
+from .review_comparison_output import (
+    render_review_comparison_json,
+    render_review_comparison_markdown,
+    render_review_comparison_text,
+)
 from .review_markdown import (
     MarkdownError,
     normalize_repository_url,
@@ -411,7 +417,7 @@ def make_parser() -> argparse.ArgumentParser:
         action="append",
         type=Path,
         metavar="PATH",
-        help="compare a JSON ranking policy with the baseline. Repeat for more policies.",
+        help="compare a JSON ranking policy in review or replay. Repeat for more policies.",
     )
     parser.add_argument(
         "--details",
@@ -493,8 +499,8 @@ def validate_flags(parser: argparse.ArgumentParser, args: argparse.Namespace) ->
         parser.error("--tracked-only applies to replay mode")
     if args.compare is not None and args.mode != "replay":
         parser.error("--compare applies to replay mode")
-    if args.compare_policy is not None and args.mode != "replay":
-        parser.error("--compare-policy applies to replay mode")
+    if args.compare_policy is not None and args.mode not in ("review", "replay"):
+        parser.error("--compare-policy applies to review and replay")
     if args.compare == "tracked-only" and args.follow_renames is True:
         parser.error(
             "--compare tracked-only requires literal paths without --follow-renames"
@@ -542,6 +548,14 @@ def show_config(policy: Policy, source: str | None, *, as_json: bool) -> None:
     else:
         print(f"Policy source: {visible(source) if source else 'built-in defaults'}")
         print(json.dumps(settings, indent=2))
+
+
+def _write_markdown(markdown: str) -> None:
+    stream = getattr(sys.stdout, "buffer", None)
+    if stream is None:
+        sys.stdout.write(markdown)
+    else:
+        stream.write(markdown.encode("utf-8"))
 
 
 def main(
@@ -621,6 +635,35 @@ def main(
                     all_triggers=args.all_triggers,
                 )
                 return 0
+            if args.compare_policy:
+                candidates = tuple(
+                    (path, load_comparison_policy(path, policy))
+                    for path in args.compare_policy
+                )
+                snapshot = collect_review(
+                    repo,
+                    policy.history,
+                    loaded.base,
+                    worktree=args.worktree,
+                    follow_renames=policy.follow_renames,
+                )
+                comparison = compare_review_policies(
+                    snapshot, policy, candidates, focus_patterns=focus_patterns
+                )
+                if args.markdown:
+                    _write_markdown(
+                        render_review_comparison_markdown(
+                            comparison, args.repository_url, policy_source=source
+                        )
+                    )
+                else:
+                    render = (
+                        render_review_comparison_json
+                        if args.json
+                        else render_review_comparison_text
+                    )
+                    sys.stdout.write(render(comparison, policy_source=source))
+                return 0
             result = inspect_diff(
                 repo,
                 policy.settings(),
@@ -641,11 +684,7 @@ def main(
             if markdown_writer is not None:
                 markdown_writer(markdown, result)
             else:
-                stream = getattr(sys.stdout, "buffer", None)
-                if stream is None:
-                    sys.stdout.write(markdown)
-                else:
-                    stream.write(markdown.encode("utf-8"))
+                _write_markdown(markdown)
             return 0
     except (GitError, PolicyError, ReplayComparisonError, MarkdownError) as error:
         print(f"git whatelse: {visible(str(error))}", file=sys.stderr)

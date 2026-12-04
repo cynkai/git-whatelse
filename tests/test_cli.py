@@ -291,6 +291,94 @@ class CliTests(unittest.TestCase):
         self.assertEqual((score["trials"], score["covered"], score["hits"]), (4, 1, 1))
         self.assertNotIn("details", score)
 
+    def test_review_compares_independent_policies_on_the_same_focused_diff(
+        self,
+    ) -> None:
+        with demo_repository() as root:
+            git(root, "commit", "-qm", "Record the staged parser edit")
+            for path in ("src/parser.py", "README.md"):
+                with (root / path).open("a", encoding="utf-8") as file:
+                    file.write("\n# Document the parser settings\n")
+            git(root, "commit", "-qam", "Update parser and documentation together")
+            with (root / "src/parser.py").open("a", encoding="utf-8") as source:
+                source.write("\n# Edit for this review\n")
+            git(root, "add", "src/parser.py")
+            (root / "no-tests.json").write_text(
+                '{"exclude-suggestions":["tests/**"]}', encoding="utf-8"
+            )
+            (root / "tests-only.json").write_text(
+                '{"include-suggestions":["tests/**"]}', encoding="utf-8"
+            )
+            args = (
+                "--no-config",
+                "--min-support",
+                "1",
+                "--min-confidence",
+                "0",
+                "--min-lift",
+                "0.01",
+                "--focus",
+                "src/**",
+            )
+            policies = (
+                "--compare-policy",
+                "no-tests.json",
+                "--compare-policy",
+                "tests-only.json",
+            )
+            baseline = cli(root, *args, "--json")
+            after = cli(root, *args, "--exclude-suggestion", "tests/**", "--json")
+            kept = cli(root, *args, "--include-suggestion", "tests/**", "--json")
+            compared = cli(root, *args, *policies, "--json")
+            human = cli(root, *args, *policies)
+            markdown = cli(
+                root,
+                *args,
+                *policies,
+                "--markdown",
+                "--repository-url",
+                "https://github.com/acme/project",
+            )
+            invalid = cli(root, *args, *policies, "--compare-policy", "missing.json")
+
+        for result in (baseline, after, kept, compared, human, markdown):
+            self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(compared.stdout)
+        original = json.loads(baseline.stdout)
+        self.assertEqual(report["scope"], "staged")
+        for key in (
+            "changed",
+            "focus_paths",
+            "focus_patterns",
+            "history_tip",
+            "eligible_commits",
+        ):
+            self.assertEqual(report[key], original[key])
+        self.assertEqual(report["baseline"]["suggestions"], original["suggestions"])
+        without_tests, tests_only = report["candidates"]
+        self.assertEqual(without_tests["comparison_policy"], "no-tests.json")
+        self.assertEqual(
+            without_tests["suggestions"], json.loads(after.stdout)["suggestions"]
+        )
+        self.assertEqual(without_tests["added"], [])
+        self.assertEqual(without_tests["removed"], ["tests/test_parser.py"])
+        self.assertEqual(
+            without_tests["rank_changes"],
+            [{"path": "README.md", "before": 2, "after": 1}],
+        )
+        self.assertEqual(tests_only["comparison_policy"], "tests-only.json")
+        self.assertEqual(
+            tests_only["suggestions"], json.loads(kept.stdout)["suggestions"]
+        )
+        self.assertEqual(tests_only["removed"], ["README.md"])
+        self.assertEqual(tests_only["rank_changes"], [])
+        self.assertIn("no-tests.json", human.stdout)
+        self.assertIn("README.md", human.stdout)
+        self.assertIn("https://github.com/acme/project/commit/", markdown.stdout)
+        self.assertEqual(invalid.returncode, 2)
+        self.assertIn("missing.json", invalid.stderr)
+        self.assertEqual(invalid.stdout, "")
+
     def test_replay_top_curve_matches_separate_limits_on_the_same_trials(self) -> None:
         with demo_repository() as root:
             args = ("replay", "--no-config", "--lookback", "3", "--broader")
@@ -1370,7 +1458,7 @@ class CliTests(unittest.TestCase):
                 (("replay", "--lookback", "0"), "--lookback requires"),
                 (("review", "--tracked-only"), "--tracked-only applies"),
                 (("review", "--compare", "broader"), "--compare applies"),
-                (("review", "--compare-policy", "policy"), "--compare-policy applies"),
+                (("config", "--compare-policy", "policy"), "--compare-policy applies"),
                 (
                     ("replay", "--compare-policy", "policy", "--compare", "broader"),
                     "not allowed with argument",
