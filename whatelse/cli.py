@@ -20,7 +20,7 @@ from .replay_command import ReplayOptions, print_replay
 from .replay_comparison import ReplayComparisonError
 from .repository import POLICY_PATH, GitError, Repository
 from .review import Review, ReviewSnapshot, collect_review, inspect_diff
-from .review_comparison import compare_review_policies
+from .review_comparison import ReviewComparison, compare_review_policies
 from .review_comparison_output import (
     render_review_comparison_json,
     render_review_comparison_markdown,
@@ -569,6 +569,7 @@ def main(
     argv: Sequence[str] | None = None,
     *,
     markdown_writer: Callable[[str, Review], None] | None = None,
+    comparison_writer: Callable[[str, ReviewComparison], None] | None = None,
 ) -> int:
     parser = make_parser()
     args = parser.parse_intermixed_args(argv)
@@ -658,13 +659,13 @@ def main(
                     snapshot, policy, candidates, focus_patterns=focus_patterns
                 )
                 if args.markdown:
-                    _write_markdown(
-                        render_review_comparison_markdown(
-                            comparison, args.repository_url, policy_source=source
-                        ),
-                        comparison.baseline,
-                        markdown_writer,
+                    markdown = render_review_comparison_markdown(
+                        comparison, args.repository_url, policy_source=source
                     )
+                    if comparison_writer is not None:
+                        comparison_writer(markdown, comparison)
+                    else:
+                        _write_markdown(markdown, comparison.baseline, markdown_writer)
                 else:
                     render = (
                         render_review_comparison_json

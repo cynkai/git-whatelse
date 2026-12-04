@@ -9,7 +9,7 @@
 Python 3.10 이상과 Git 2.31 이상이 필요합니다. 데모는 임시 저장소를 만들고 실행 후 정리합니다.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.25.0/git-whatelse.pyz
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.26.0/git-whatelse.pyz
 python3 git-whatelse.pyz demo
 ```
 
@@ -18,7 +18,7 @@ python3 git-whatelse.pyz demo
 ## 내 저장소에서 사용하기
 
 ```sh
-uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.25.0'
+uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.26.0'
 git whatelse                        # 스테이징한 변경 검토
 git whatelse --worktree             # 스테이징 전 변경과 새 파일까지 검토
 git whatelse --worktree --focus 'src/**'  # 소스 변경을 기준으로 추천
@@ -40,6 +40,8 @@ PR에서는 작업 요약에서 근거 커밋을 바로 열 수 있고, Action �
 Action의 `suggestion-count`는 추천 개수를 제공합니다. `suggested-paths`는 작업 요약에 표시한 경로를 추천 순서대로 담은 JSON 배열입니다. 후속 단계에서 추천이 있을 때만 작업을 실행하거나 배열을 읽어 추가 검토에 사용할 수 있습니다. 추천이 없으면 `0`과 `[]`입니다. [후속 단계 예시](README.md#use-suggestions-in-later-workflow-steps)
 
 Action에 `compare-policies: '[".github/whatelse-tests.json"]'`를 지정하면 같은 PR 변경에 후보 정책을 적용해 추가·제외된 추천과 순위 변화를 작업 요약에서 볼 수 있습니다. 후속 단계에 전달되는 추천 개수와 경로는 기준 정책의 결과입니다. [Action 정책 비교 예시](README.md#preview-policies-in-the-job-summary)
+
+후속 단계에서는 `policy-comparison`의 `changed`로 추천 목록이 바뀌었는지 확인하고, `candidates`에서 정책별 추천 경로와 추가·제외·순위 변화를 읽을 수 있습니다. 후보 정책을 지정하지 않으면 `changed`는 `false`이고 `candidates`는 빈 배열입니다. [조건부 실행 예시](README.md#use-suggestions-in-later-workflow-steps)
 
 `--focus 'src/**'`를 쓰면 소스 변경을 기준으로 추천을 계산합니다. 다른 디렉터리의 테스트나 문서도 후보가 될 수 있고, 이미 수정한 파일은 전체 변경 목록을 기준으로 추천에서 제외합니다. 같은 패턴을 `explain`에 쓰거나 Action의 `focus: '["src/**"]'` 입력에 지정할 수 있습니다. [경로 예시](README.md#focus-on-part-of-a-change)
 

@@ -4,19 +4,113 @@ import os
 import subprocess
 import sys
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
-from scripts.action_summary import repository_url
+from scripts.action_summary import append_comparison, repository_url
 from whatelse.analysis import Suggestion
 from whatelse.demo import demo_environment, demo_repository
+from whatelse.policy import Policy
 from whatelse.review import Review
+from whatelse.review_comparison import CandidateReview, RankChange, ReviewComparison
 from whatelse.review_markdown import code, render_review_markdown
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "action_summary.py"
 
 
 class ActionSummaryTests(unittest.TestCase):
+    def test_comparison_output_tracks_rank_changes_but_not_evidence_only_changes(
+        self,
+    ) -> None:
+        first = Suggestion(
+            "first.py", "trigger.py", 3, 4, 3, 10, 0.75, 2.5, ("a" * 40,)
+        )
+        second = replace(first, path="second.py")
+        baseline = Review(
+            "branch", "b" * 40, 10, False, ["trigger.py"], [first, second]
+        )
+        same = CandidateReview(
+            Path("policies") / "same.json",
+            Policy(),
+            replace(
+                baseline, suggestions=[replace(first, evidence=("c" * 40,)), second]
+            ),
+            (),
+            (),
+            (),
+        )
+        reordered = CandidateReview(
+            Path("policies") / "reordered.json",
+            Policy(),
+            replace(baseline, suggestions=[second, first]),
+            (),
+            (),
+            (RankChange("second.py", 2, 1), RankChange("first.py", 1, 2)),
+        )
+        with TemporaryDirectory() as temporary:
+            summary = Path(temporary) / "summary.md"
+            output = Path(temporary) / "output.txt"
+            for candidates in ((same,), (same, reordered)):
+                with (
+                    self.subTest(count=len(candidates)),
+                    patch.dict(
+                        os.environ,
+                        {
+                            "GITHUB_STEP_SUMMARY": str(summary),
+                            "GITHUB_OUTPUT": str(output),
+                        },
+                    ),
+                ):
+                    summary.write_text("", encoding="utf-8")
+                    output.write_text("", encoding="utf-8")
+
+                    append_comparison(
+                        "Rendered comparison\n",
+                        ReviewComparison(Policy(), baseline, candidates),
+                    )
+
+                    self.assertEqual(
+                        summary.read_text(encoding="utf-8"), "Rendered comparison\n"
+                    )
+                    records = output.read_text(encoding="ascii").splitlines()
+                    self.assertEqual(len(records), 3)
+                    self.assertEqual(
+                        records[:2],
+                        [
+                            "suggestion-count=2",
+                            'suggested-paths=["first.py","second.py"]',
+                        ],
+                    )
+                    payload = json.loads(records[2].removeprefix("policy-comparison="))
+                    expected = [
+                        {
+                            "comparison_policy": "policies/same.json",
+                            "suggested_paths": ["first.py", "second.py"],
+                            "added": [],
+                            "removed": [],
+                            "rank_changes": [],
+                        }
+                    ]
+                    if len(candidates) == 2:
+                        expected.append(
+                            {
+                                "comparison_policy": "policies/reordered.json",
+                                "suggested_paths": ["second.py", "first.py"],
+                                "added": [],
+                                "removed": [],
+                                "rank_changes": [
+                                    {"path": "second.py", "before": 2, "after": 1},
+                                    {"path": "first.py", "before": 1, "after": 2},
+                                ],
+                            }
+                        )
+                    self.assertEqual(
+                        payload,
+                        {"changed": len(candidates) == 2, "candidates": expected},
+                    )
+
     def test_action_compares_policies_in_order_and_keeps_baseline_outputs(self) -> None:
         with demo_repository() as root, TemporaryDirectory() as temporary:
             env = demo_environment()
@@ -55,7 +149,7 @@ class ActionSummaryTests(unittest.TestCase):
                 item["path"] for item in json.loads(baseline.stdout)["suggestions"]
             ]
             self.assertEqual(paths, ["tests/test_parser.py"])
-            for value in (None, "", "[]", json.dumps(names)):
+            for value in (None, "", "[]", json.dumps(names[:1]), json.dumps(names)):
                 with self.subTest(value=value):
                     summary.write_text("", encoding="utf-8")
                     output.write_text("", encoding="utf-8")
@@ -68,8 +162,8 @@ class ActionSummaryTests(unittest.TestCase):
                         "--repository-url=https://github.com/example/project",
                         f"--base={base}",
                     ]
-                    if value == json.dumps(names):
-                        args.extend(f"--compare-policy={name}" for name in names)
+                    selected = json.loads(value) if value else []
+                    args.extend(f"--compare-policy={name}" for name in selected)
 
                     result = subprocess.run(
                         [sys.executable, "-I", str(SCRIPT)],
@@ -92,9 +186,23 @@ class ActionSummaryTests(unittest.TestCase):
                     self.assertEqual(direct.returncode, 0, direct.stderr)
                     content = summary.read_text(encoding="utf-8")
                     self.assertEqual(content, direct.stdout)
+                    payload = {
+                        "changed": names[1] in selected,
+                        "candidates": [
+                            {
+                                "comparison_policy": name,
+                                "suggested_paths": paths if name == names[0] else [],
+                                "added": [],
+                                "removed": [] if name == names[0] else paths,
+                                "rank_changes": [],
+                            }
+                            for name in selected
+                        ],
+                    }
                     self.assertEqual(
                         output.read_text(encoding="utf-8"),
-                        f"suggestion-count={len(paths)}\nsuggested-paths={json.dumps(paths, separators=(',', ':'))}\n",
+                        f"suggestion-count={len(paths)}\nsuggested-paths={json.dumps(paths, separators=(',', ':'))}\n"
+                        f"policy-comparison={json.dumps(payload, separators=(',', ':'))}\n",
                     )
                     if value == json.dumps(names):
                         titles = [
@@ -289,7 +397,8 @@ class ActionSummaryTests(unittest.TestCase):
                         output.read_text(encoding="utf-8"),
                         "existing=value\n"
                         f"suggestion-count={len(paths)}\n"
-                        f"suggested-paths={json.dumps(paths, separators=(',', ':'))}\n",
+                        f"suggested-paths={json.dumps(paths, separators=(',', ':'))}\n"
+                        'policy-comparison={"changed":false,"candidates":[]}\n',
                     )
 
     @unittest.skipUnless(
@@ -307,6 +416,7 @@ class ActionSummaryTests(unittest.TestCase):
                 check=True,
             )
             name = 'tests/검사\nsuggestion-count=99\r\t"\\\x1b\u2028.py'
+            (root / "same.json").write_text("{}", encoding="utf-8")
             try:
                 (root / "tests/test_parser.py").rename(root / name)
             except OSError as error:
@@ -326,6 +436,7 @@ class ActionSummaryTests(unittest.TestCase):
             env.update(
                 WHATELSE_BASE=base,
                 WHATELSE_FOLLOW_RENAMES="true",
+                WHATELSE_COMPARE_POLICIES='["same.json"]',
                 GITHUB_SERVER_URL="https://github.com",
                 GITHUB_REPOSITORY="example/project",
                 GITHUB_STEP_SUMMARY=str(summary),
@@ -343,10 +454,23 @@ class ActionSummaryTests(unittest.TestCase):
 
             self.assertEqual(result.returncode, 0, result.stderr)
             content = output.read_text(encoding="ascii")
-            self.assertEqual(len(content.splitlines()), 2)
+            self.assertEqual(len(content.splitlines()), 3)
+            payload = {
+                "changed": False,
+                "candidates": [
+                    {
+                        "comparison_policy": "same.json",
+                        "suggested_paths": [name],
+                        "added": [],
+                        "removed": [],
+                        "rank_changes": [],
+                    }
+                ],
+            }
             self.assertEqual(
                 content,
-                f"suggestion-count=1\nsuggested-paths={json.dumps([name], ensure_ascii=True, separators=(',', ':'))}\n",
+                f"suggestion-count=1\nsuggested-paths={json.dumps([name], ensure_ascii=True, separators=(',', ':'))}\n"
+                f"policy-comparison={json.dumps(payload, ensure_ascii=True, separators=(',', ':'))}\n",
             )
             self.assertEqual(
                 json.loads(content.splitlines()[1].split("=", 1)[1]), [name]
@@ -816,7 +940,9 @@ class ActionSummaryTests(unittest.TestCase):
                         text=True,
                     )
                     self.assertEqual(result.returncode, 0, result.stderr)
-                    self.assertIn("No companion files", summary.read_text())
+                    self.assertIn(
+                        "No companion files", summary.read_text(encoding="utf-8")
+                    )
 
             summary.write_text("")
             result = subprocess.run(
@@ -828,7 +954,7 @@ class ActionSummaryTests(unittest.TestCase):
                 text=True,
             )
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn("Broader suggestion.", summary.read_text())
+            self.assertIn("Broader suggestion.", summary.read_text(encoding="utf-8"))
 
             summary.write_text("existing\n")
             result = subprocess.run(
@@ -841,7 +967,7 @@ class ActionSummaryTests(unittest.TestCase):
             )
             self.assertEqual(result.returncode, 2)
             self.assertIn("must be positive", result.stderr)
-            self.assertEqual(summary.read_text(), "existing\n")
+            self.assertEqual(summary.read_text(encoding="utf-8"), "existing\n")
 
     def test_broader_suggestions_have_a_visible_label(self) -> None:
         content = render_review_markdown(
@@ -911,7 +1037,7 @@ class ActionSummaryTests(unittest.TestCase):
             )
             self.assertEqual(result.returncode, 2)
             self.assertIn("follow-renames input must be true or false", result.stderr)
-            self.assertEqual(summary.read_text(), "existing\n")
+            self.assertEqual(summary.read_text(encoding="utf-8"), "existing\n")
 
     def test_policy_source_is_escaped_and_optional(self) -> None:
         source = "base:</code>[policy](https://other.invalid)\n<script>"
@@ -1043,7 +1169,7 @@ class ActionSummaryTests(unittest.TestCase):
                 text=True,
             )
             self.assertEqual(result.returncode, 0, result.stderr)
-            content = summary.read_text()
+            content = summary.read_text(encoding="utf-8")
             self.assertIn("4/5 commits (80%)", content)
             self.assertIn(code("src/flags.py"), content)
             self.assertIn(code("src/parser.py"), content)
@@ -1094,8 +1220,12 @@ class ActionSummaryTests(unittest.TestCase):
             self.assertTrue(content.startswith("Existing section\n### Git Whatelse\n"))
             self.assertIn(code("tests/검사.py"), content)
             self.assertIn("4/5 commits (80%)", content)
-            count, paths = output.read_text(encoding="ascii").splitlines()
+            count, paths, comparison = output.read_text(encoding="ascii").splitlines()
             self.assertEqual(count, "suggestion-count=1")
             self.assertEqual(
                 json.loads(paths.removeprefix("suggested-paths=")), ["tests/검사.py"]
+            )
+            self.assertEqual(
+                json.loads(comparison.removeprefix("policy-comparison=")),
+                {"changed": False, "candidates": []},
             )
