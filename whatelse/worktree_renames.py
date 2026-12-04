@@ -108,13 +108,18 @@ def find_worktree_moves(
 ) -> tuple[PathChange, ...]:
     """Return exact raw-byte moves with one source and destination per blob."""
     sources: dict[str, list[str]] = defaultdict(list)
-    sizes: dict[int, set[int]] = defaultdict(set)
-    for source, (oid, size) in deleted_blobs.items():
+    for source, (oid, _) in deleted_blobs.items():
         if _relative_parts(source) is not None:
             sources[oid].append(source)
-            sizes[size].add(len(oid))
-    if not sources or not untracked:
+    unique_sources = {
+        oid: paths[0] for oid, paths in sources.items() if len(paths) == 1
+    }
+    if not unique_sources or not untracked:
         return ()
+    sizes: dict[int, set[int]] = defaultdict(set)
+    for source in unique_sources.values():
+        oid, size = deleted_blobs[source]
+        sizes[size].add(len(oid))
     try:
         resolved_root = root.resolve(strict=True)
     except (OSError, RuntimeError):
@@ -125,14 +130,14 @@ def find_worktree_moves(
         if parts is None:
             continue
         for oid in _blob_hashes(resolved_root, parts, sizes):
-            if oid in sources:
+            if oid in unique_sources:
                 destinations[oid].append(destination)
     return tuple(
         sorted(
             (
-                PathChange("R", paths[0], sources[oid][0])
+                PathChange("R", paths[0], unique_sources[oid])
                 for oid, paths in destinations.items()
-                if len(paths) == len(sources[oid]) == 1
+                if len(paths) == 1
             ),
             key=lambda change: change.path,
         )

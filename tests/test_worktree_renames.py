@@ -118,6 +118,57 @@ class WorktreeMoveTests(unittest.TestCase):
 
         self.assertEqual(result, ())
 
+    def test_does_not_open_candidates_when_all_sources_are_ambiguous(self) -> None:
+        (self.root / "new").write_bytes(b"same")
+        deleted = {name: self.blob(b"same") for name in ("first", "second")}
+
+        with patch("whatelse.worktree_renames.os.open", wraps=os.open) as opened:
+            result = find_worktree_moves(self.root, deleted, {"new"})
+
+        self.assertEqual(result, ())
+        opened.assert_not_called()
+
+    def test_only_opens_sizes_with_an_unambiguous_source(self) -> None:
+        (self.root / "ambiguous").write_bytes(b"same")
+        (self.root / "unique-new").write_bytes(b"unique")
+        deleted = {name: self.blob(b"same") for name in ("first", "second")}
+        deleted["unique-old"] = self.blob(b"unique")
+
+        with patch("whatelse.worktree_renames.os.open", wraps=os.open) as opened:
+            result = find_worktree_moves(
+                self.root, deleted, {"ambiguous", "unique-new"}
+            )
+
+        self.assertEqual(result, (PathChange("R", "unique-new", "unique-old"),))
+        self.assertEqual(
+            [call.args[0].name for call in opened.call_args_list], ["unique-new"]
+        )
+
+    def test_keeps_unique_sources_that_share_an_ambiguous_blob_size(self) -> None:
+        (self.root / "ambiguous").write_bytes(b"same")
+        (self.root / "unique-new").write_bytes(b"else")
+        deleted = {name: self.blob(b"same") for name in ("first", "second")}
+        deleted["unique-old"] = self.blob(b"else")
+
+        result = find_worktree_moves(self.root, deleted, {"ambiguous", "unique-new"})
+
+        self.assertEqual(result, (PathChange("R", "unique-new", "unique-old"),))
+
+    def test_rejects_duplicate_destinations_beside_same_size_ambiguous_sources(
+        self,
+    ) -> None:
+        (self.root / "ambiguous").write_bytes(b"same")
+        for name in ("copy-one", "copy-two"):
+            (self.root / name).write_bytes(b"else")
+        deleted = {name: self.blob(b"same") for name in ("first", "second")}
+        deleted["unique-old"] = self.blob(b"else")
+
+        result = find_worktree_moves(
+            self.root, deleted, {"ambiguous", "copy-one", "copy-two"}
+        )
+
+        self.assertEqual(result, ())
+
     def test_ignores_changed_content_with_same_size(self) -> None:
         (self.root / "new").write_bytes(b"edit")
 
