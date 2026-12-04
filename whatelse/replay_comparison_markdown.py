@@ -95,8 +95,21 @@ def _trial_details_lines(
         "both_hit": "Both hit",
         "neither": "Neither hit",
     }
+    selected = comparison.details or ()
+    label: str | None
+    match options.detail_outcome:
+        case "changed":
+            selected = tuple(
+                trial for trial in selected if trial.outcome in ("gained", "lost")
+            )
+            label = "gained or lost"
+        case "gained" | "lost" as outcome:
+            selected = tuple(trial for trial in selected if trial.outcome == outcome)
+            label = outcome
+        case None:
+            label = None
     rows: list[tuple[str, ...]] = []
-    for trial in comparison.details or ():
+    for trial in selected:
         baseline = _predictions_cell(
             trial.baseline_suggestions,
             trial.baseline_frequency,
@@ -135,7 +148,7 @@ def _trial_details_lines(
             )
         )
     return details_table(
-        comparison.trials,
+        comparison.trials if label is None else len(selected),
         (
             "Commit",
             "Hidden path",
@@ -146,6 +159,12 @@ def _trial_details_lines(
             "Training commits",
         ),
         rows,
+        summary=None
+        if label is None
+        else f"Trial details ({len(selected)} of {comparison.trials}, {label})",
+        empty_message="No trials to show."
+        if label is None
+        else "No trials match this outcome filter.",
     )
 
 

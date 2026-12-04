@@ -76,6 +76,13 @@ jobs:
           assert markdown.startswith("### Git Whatelse replay comparison\n")
           assert "https://github.com/example/project/commit/" in markdown
           assert "<summary>Trial details (" in markdown
+          filtered = subprocess.check_output([
+              *command[:-1], "--markdown", "--detail-outcome", "lost",
+              "--repository-url", "https://github.com/example/project",
+          ], encoding="utf-8")
+          assert filtered.split("<details>", 1)[0] == markdown.split("<details>", 1)[0]
+          assert f"<summary>Trial details (0 of {report['trials']}, lost)</summary>" in filtered
+          assert "No trials match this outcome filter." in filtered
       - name: Prepare a pull request with a missing companion
         id: fixture
         if: runner.os == 'Linux'

@@ -204,6 +204,8 @@ Add `--focus 'src/click/**'` to require a visible source edit as well. Replay se
 
 To share these results in a PR, keep `--details` and replace `--json` with `--markdown --repository-url https://github.com/pallets/click`. Open **Trial details** and look for **Gained** to see the two hidden files and their trial commits. Add `--diagnose` to see the ranks and evidence discussed below.
 
+To show just those two trials, replace `--details --json` with `--markdown --detail-outcome gained --repository-url https://github.com/pallets/click`. The section shows two of the 30 trials, while the comparison still reports recovery across all 30.
+
 ### Explain the two gained hits
 
 Add `--diagnose` to the test-only comparison above. Four hidden tests qualified for ranking on the baseline and fell outside the top three. The test-only policy recovered two of those four. Both policies missed nine tests below the enabled thresholds and three with no joint edits with a visible path. One other test was unseen in eligible training history, and one was absent from its trial's first parent.
