@@ -917,6 +917,7 @@ class CliTests(unittest.TestCase):
         self.assertTrue(baseline)
         positions = [overview.index(name.removesuffix(".json")) for name in candidates]
         self.assertEqual(positions, sorted(positions))
+        self.assertEqual(overview.count("| On frontier |"), 1 + len(candidates))
 
     def test_replay_reports_the_first_invalid_policy_in_a_batch(self) -> None:
         with demo_repository() as root:
