@@ -35,6 +35,8 @@ class ReplayOptions:
     repository_url: str | None = None
     detail_outcome: ReplayDetailOutcome | None = None
     group_trials: int | None = None
+    min_net_hits: int | None = None
+    max_lost_hits: int | None = None
 
 
 @dataclass(frozen=True, slots=True)

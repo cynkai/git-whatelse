@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from dataclasses import asdict, replace
 
 from .analysis import Replay
@@ -35,12 +36,50 @@ def show_replay(result: Replay, top: int) -> None:
     )
 
 
+def _criteria_exit_code(result: PolicyComparisons, options: ReplayOptions) -> int:
+    """Evaluate optional inclusive criteria after the complete paired report."""
+    if options.min_net_hits is None and options.max_lost_hits is None:
+        return 0
+    sys.stdout.flush()
+    if not result.comparisons[0].trials:
+        print(
+            "git whatelse: replay criteria could not be evaluated (no trials selected).",
+            file=sys.stderr,
+        )
+        return 1
+    labels = (
+        tuple(ascii(str(path)) for path in options.compare_policies)
+        if options.compare_policies
+        else (f"--compare {options.compare}",)
+    )
+    failed = False
+    for comparison, label in zip(result.comparisons, labels, strict=True):
+        reasons: list[str] = []
+        net_hits = comparison.gained - comparison.lost
+        if options.min_net_hits is not None and net_hits < options.min_net_hits:
+            reasons.append(f"net hits {net_hits} below minimum {options.min_net_hits}")
+        if (
+            options.max_lost_hits is not None
+            and comparison.lost > options.max_lost_hits
+        ):
+            reasons.append(
+                f"lost hits {comparison.lost} above maximum {options.max_lost_hits}"
+            )
+        if reasons:
+            failed = True
+            print(
+                f"git whatelse: replay criteria failed for {label} ({', '.join(reasons)}).",
+                file=sys.stderr,
+            )
+    return int(failed)
+
+
 def print_replay(
     repo: Repository,
     policy: Policy,
     source: str | None,
     options: ReplayOptions,
-) -> None:
+) -> int:
     tip = (
         repo.head()
         if options.revision is None
@@ -100,7 +139,7 @@ def print_replay(
             write_markdown(render_replay_comparison_markdown(report, options))
         else:
             print_comparisons(report, options)
-        return
+        return _criteria_exit_code(report, options)
     score = scores[0]
     if options.as_markdown:
         write_markdown(
@@ -114,7 +153,7 @@ def print_replay(
                 policy_source=source,
             )
         )
-        return
+        return 0
     show_training = bool(
         options.lookback is not None
         or options.follow_renames
@@ -216,3 +255,4 @@ def print_replay(
             print(
                 f"Hidden paths outside suggestion inclusions  {fraction(score.outside_inclusions_hidden, score.trials)}"
             )
+    return 0
