@@ -65,6 +65,20 @@ def _metrics_lines(metrics: ReplayMetrics, trials: int) -> list[str]:
 def _overview_lines(result: PolicyComparisons, labels: tuple[str, ...]) -> list[str]:
     """Summarize existing comparisons using already escaped policy labels."""
     first = result.comparisons[0]
+    points = {(first.baseline.suggestions, first.baseline.hits)}
+    points.update(
+        (comparison.variant.suggestions, comparison.variant.hits)
+        for comparison in result.comparisons
+    )
+    tradeoffs = dict.fromkeys(points, "—")
+    if first.trials:
+        best_hits = -1
+        for point in sorted(points, key=lambda item: (item[0], -item[1])):
+            if point[1] > best_hits:
+                tradeoffs[point] = "On frontier"
+                best_hits = point[1]
+            else:
+                tradeoffs[point] = "Dominated"
     rows = [
         (
             "Baseline",
@@ -74,6 +88,7 @@ def _overview_lines(result: PolicyComparisons, labels: tuple[str, ...]) -> list[
             "—",
             str(first.baseline.suggestions),
             fraction(first.baseline.frequency_hits, first.trials),
+            tradeoffs[(first.baseline.suggestions, first.baseline.hits)],
         )
     ]
     for label, comparison in zip(labels, result.comparisons, strict=True):
@@ -87,6 +102,7 @@ def _overview_lines(result: PolicyComparisons, labels: tuple[str, ...]) -> list[
                 str(comparison.lost),
                 str(comparison.variant.suggestions),
                 fraction(comparison.variant.frequency_hits, comparison.trials),
+                tradeoffs[(comparison.variant.suggestions, comparison.variant.hits)],
             )
         )
     return [
@@ -102,9 +118,12 @@ def _overview_lines(result: PolicyComparisons, labels: tuple[str, ...]) -> list[
                 "Lost",
                 "Co-change suggestions",
                 "Frequency-only recovery",
+                "Co-change trade-off",
             ),
             rows,
         ),
+        "",
+        "A dominated policy has an alternative with at least as many co-change hits and at most as many suggestions, with an improvement on either measure.",
     ]
 
 

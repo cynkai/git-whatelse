@@ -182,21 +182,62 @@ class ReplayComparisonMarkdownTests(unittest.TestCase):
                 "Lost",
                 "Co-change suggestions",
                 "Frequency-only recovery",
+                "Co-change trade-off",
             ],
         )
         self.assertEqual(
             rows[2:],
             [
-                ["Baseline", "1/4 (25%)", "—", "—", "—", "3", "2/4 (50%)"],
-                [code(str(paths[0])), "2/4 (50%)", "+1", "1", "0", "6", "1/4 (25%)"],
-                [code(str(paths[1])), "0/4 (0%)", "-1", "0", "1", "0", "2/4 (50%)"],
-                [code(str(paths[2])), "1/4 (25%)", "0", "1", "1", "4", "0/4 (0%)"],
+                [
+                    "Baseline",
+                    "1/4 (25%)",
+                    "—",
+                    "—",
+                    "—",
+                    "3",
+                    "2/4 (50%)",
+                    "On frontier",
+                ],
+                [
+                    code(str(paths[0])),
+                    "2/4 (50%)",
+                    "+1",
+                    "1",
+                    "0",
+                    "6",
+                    "1/4 (25%)",
+                    "On frontier",
+                ],
+                [
+                    code(str(paths[1])),
+                    "0/4 (0%)",
+                    "-1",
+                    "0",
+                    "1",
+                    "0",
+                    "2/4 (50%)",
+                    "On frontier",
+                ],
+                [
+                    code(str(paths[2])),
+                    "1/4 (25%)",
+                    "0",
+                    "1",
+                    "1",
+                    "4",
+                    "0/4 (0%)",
+                    "Dominated",
+                ],
             ],
         )
-        self.assertTrue(all(len(row) == 7 for row in rows))
+        self.assertTrue(all(len(row) == 8 for row in rows))
         self.assertNotIn("<script>", overview)
         self.assertNotIn(str(paths[0]), overview)
         self.assertEqual(markdown.count("\n#### Baseline\n"), 1)
+        self.assertIn(
+            "\n\nA dominated policy has an alternative with at least as many co-change hits and at most as many suggestions, with an improvement on either measure.\n\n#### Baseline",
+            markdown,
+        )
 
     def test_policy_overview_is_absent_for_builtin_and_single_policy_comparisons(
         self,
@@ -208,6 +249,74 @@ class ReplayComparisonMarkdownTests(unittest.TestCase):
             with self.subTest(compare=options.compare):
                 markdown = render_replay_comparison_markdown(_result(), options)
                 self.assertNotIn("#### Policy overview", markdown)
+
+    def test_tradeoff_labels_handle_duplicates_shared_hits_shared_volume_and_tradeoffs(
+        self,
+    ) -> None:
+        cases = (
+            ("identical", ((2, 4), (2, 4), (2, 4)), ("On frontier",) * 3),
+            (
+                "shared hits",
+                ((2, 4), (2, 3), (2, 3)),
+                ("Dominated", "On frontier", "On frontier"),
+            ),
+            (
+                "shared volume",
+                ((2, 4), (3, 4), (1, 4)),
+                ("Dominated", "On frontier", "Dominated"),
+            ),
+            ("tradeoffs", ((2, 4), (1, 2), (3, 6), (2, 4)), ("On frontier",) * 4),
+            (
+                "dominated duplicates",
+                ((2, 4), (2, 4), (3, 3)),
+                ("Dominated", "Dominated", "On frontier"),
+            ),
+        )
+        for name, points, expected in cases:
+            with self.subTest(case=name):
+                baseline_hits, baseline_suggestions = points[0]
+                baseline = ReplayMetrics(
+                    baseline_hits, baseline_hits, baseline_suggestions, 4, 4, 8
+                )
+                comparisons = tuple(
+                    ReplayComparison(
+                        4,
+                        baseline,
+                        ReplayMetrics(hits, hits, suggestions, 0, 0, 0),
+                        max(0, hits - baseline_hits),
+                        max(0, baseline_hits - hits),
+                        min(hits, baseline_hits),
+                        4 - max(hits, baseline_hits),
+                    )
+                    for hits, suggestions in points[1:]
+                )
+                paths = tuple(
+                    Path(f"candidate-{index}.json") for index in range(len(comparisons))
+                )
+                result = replace(
+                    _result(),
+                    comparisons=comparisons,
+                    policies=(Policy(),) * len(points),
+                    profiles=(ReplayProfile(False, False, False),) * len(points),
+                )
+
+                markdown = render_replay_comparison_markdown(
+                    result, replace(_options(), compare=None, compare_policies=paths)
+                )
+
+                overview = markdown.split("#### Policy overview\n", 1)[1].split(
+                    "#### Baseline\n", 1
+                )[0]
+                rows = _table_rows(overview)[2:]
+                self.assertEqual(tuple(row[-1] for row in rows), expected)
+                self.assertEqual(
+                    [row[0] for row in rows],
+                    ["Baseline", *(code(str(path)) for path in paths)],
+                )
+                self.assertEqual(
+                    [row[5] for row in rows],
+                    [str(suggestions) for _, suggestions in points],
+                )
 
     def test_zero_trial_policy_overview_remains_independent_of_detail_filters(
         self,
@@ -224,9 +333,9 @@ class ReplayComparisonMarkdownTests(unittest.TestCase):
         )
         paths = (Path("first.json"), Path("second.json"))
         expected = [
-            ["Baseline", "0/0 (n/a)", "—", "—", "—", "0", "0/0 (n/a)"],
-            [code(str(paths[0])), "0/0 (n/a)", "0", "0", "0", "0", "0/0 (n/a)"],
-            [code(str(paths[1])), "0/0 (n/a)", "0", "0", "0", "0", "0/0 (n/a)"],
+            ["Baseline", "0/0 (n/a)", "—", "—", "—", "0", "0/0 (n/a)", "—"],
+            [code(str(paths[0])), "0/0 (n/a)", "0", "0", "0", "0", "0/0 (n/a)", "—"],
+            [code(str(paths[1])), "0/0 (n/a)", "0", "0", "0", "0", "0/0 (n/a)", "—"],
         ]
         for details, outcome in (
             (False, None),

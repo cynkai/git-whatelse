@@ -11,7 +11,7 @@
 Download the single-file CLI and run the built-in example. You need Python 3.10+ and Git 2.31+. The demo creates its own temporary repository and cleans it up when it finishes.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.31.0/git-whatelse.pyz
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.32.0/git-whatelse.pyz
 python3 git-whatelse.pyz demo
 ```
 
@@ -30,7 +30,7 @@ On your own repository, the evidence IDs open with `git show <id>`. The CLI read
 Install the Git subcommand with [uv](https://docs.astral.sh/uv/) or `pipx`. Git finds the installed `git-whatelse` executable on your PATH.
 
 ```sh
-uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.31.0'
+uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.32.0'
 ```
 
 | From a working tree | What you get |
@@ -388,6 +388,8 @@ The report records the history revision, trial sample, ranking settings and reco
 
 With multiple `--compare-policy` files, the **Policy overview** puts them next to the baseline in command-line order. Compare recovered files, gains and losses, and the number of suggestions each policy would display. [Click policy overview](docs/benchmark.md#scan-several-candidate-policies)
 
+**Co-change trade-off** marks a policy **Dominated** when another row recovers at least as many hidden paths and displays at most as many co-change suggestions, with a strict improvement on either measure. Rows on the frontier are labeled **On frontier**. Equal results share the same label.
+
 Add `--details` to include a collapsible **Trial details** section with each hidden path, the predictions and the training counts. In a comparison, each candidate has its own section showing where co-change recommendations gained or lost hits. Add `--diagnose` to see the status and available evidence for each hidden path. The repository URL links the history revision, trial commits and any evidence commits shown in the report. [Click comparison example](docs/benchmark.md#evaluate-a-subset-of-hidden-files)
 
 In a Markdown comparison, use `--detail-outcome changed` to show only trials where the candidate gains or loses a co-change hit. Choose `gained` or `lost` to focus on one outcome. This option includes trial details and shows how many trials matched for each candidate. Summary counts and recovery rates still cover the full sample.
@@ -412,7 +414,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: cynkai/git-whatelse@v0.31.0
+      - uses: cynkai/git-whatelse@v0.32.0
         id: whatelse
 ```
 
@@ -425,7 +427,7 @@ Set `focus: '["src/**", "packages/ui/**"]'` under `with` to focus the Action on 
 Save a proposed policy such as `{"include-suggestions":["tests/**"]}` in `.github/whatelse-tests.json` in the checkout and pass its path to the Action.
 
 ```yaml
-      - uses: cynkai/git-whatelse@v0.31.0
+      - uses: cynkai/git-whatelse@v0.32.0
         id: whatelse
         with:
           compare-policies: '[".github/whatelse-tests.json"]'

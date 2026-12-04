@@ -231,6 +231,8 @@ Replace `--details --json` in the comparison above with `--markdown --detail-out
 
 The Markdown comparison starts with a **Policy overview** when you supply multiple candidates. On the same 30 Click trials, the test-only policy adds two hits and shows 23 fewer co-change suggestions. Increasing the limit to five adds one hit and 45 suggestions. Lowering it to two loses four hits and shows 27 fewer suggestions.
 
+The **Co-change trade-off** column marks the baseline and top-five policy **Dominated** because the test-only policy gets more hits with fewer suggestions. The top-two and test-only policies are both **On frontier**. They show 57 and 61 suggestions for eight and 14 hits, respectively.
+
 ```sh
 printf '%s\n' '{"include-suggestions":["tests/**"]}' > tests-only.json
 printf '%s\n' '{"top":5}' > top-five.json
