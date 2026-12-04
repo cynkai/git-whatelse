@@ -15,6 +15,7 @@ from .replay_policies import (
     fraction,
     print_comparisons,
     show_diagnostics,
+    show_top_curve,
     show_trial_filters,
 )
 from .replay_run import ReplayProfile, comparison_profiles, run_replays
@@ -77,6 +78,7 @@ def print_replay(
         details=options.details or len(profiles) > 1,
         diagnose=options.diagnose,
         diagnostic_evidence=options.details,
+        top_curve=options.top_curve,
         variant_policies=variants,
     )
     shallow = repo.shallow()
@@ -110,6 +112,8 @@ def print_replay(
         report = asdict(score)
         if score.diagnostics is None:
             del report["diagnostics"]
+        if not score.top_curve:
+            del report["top_curve"]
         if show_sample:
             report.update(
                 lookback=options.lookback,
@@ -184,6 +188,8 @@ def print_replay(
         show_replay(score, policy.top)
         if score.diagnostics is not None:
             show_diagnostics(score.diagnostics)
+        if score.top_curve:
+            show_top_curve(score.top_curve, score.trials)
         if shallow:
             print("Shallow clone: replay uses the available history.")
         if source:

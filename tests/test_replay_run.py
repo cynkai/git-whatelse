@@ -2,7 +2,7 @@ import unittest
 from dataclasses import replace
 from unittest.mock import patch
 
-from whatelse.analysis import Commit, replay
+from whatelse.analysis import Commit, ReplayTopPoint, replay
 from whatelse.demo import _git, demo_environment, demo_repository
 from whatelse.policy import Policy
 from whatelse.rename_replay import replay_with_renames
@@ -12,6 +12,85 @@ from whatelse.repository import Repository
 
 
 class ReplayRunTests(unittest.TestCase):
+    def test_top_curves_match_individual_limits_in_raw_and_rename_profiles(
+        self,
+    ) -> None:
+        with demo_repository() as root:
+            env = demo_environment()
+            env.update(
+                GIT_AUTHOR_DATE="2025-02-01T12:00:00+00:00",
+                GIT_COMMITTER_DATE="2025-02-01T12:00:00+00:00",
+            )
+            _git(root, env, "restore", "--source=HEAD", "--staged", "--worktree", ".")
+            _git(root, env, "mv", "src/parser.py", "src/flags.py")
+            _git(root, env, "commit", "-qm", "Rename parser for curve evaluation")
+            repo = Repository.discover(root, env=env)
+            tip = repo.head()
+            policy = Policy(top=2, min_support=1, min_confidence=0, min_lift=0.01)
+            profiles = comparison_profiles(
+                "follow-renames", ReplayProfile(False, False, False)
+            )
+            ordinary, ordinary_count = run_replays(
+                repo,
+                tip,
+                policy,
+                profiles,
+                trials=5,
+                lookback=None,
+                skip_trials=0,
+                details=True,
+            )
+
+            curved, count = run_replays(
+                repo,
+                tip,
+                policy,
+                profiles,
+                trials=5,
+                lookback=None,
+                skip_trials=0,
+                details=True,
+                top_curve=(1, 3, 5),
+            )
+
+            self.assertEqual(count, ordinary_count)
+            self.assertEqual(
+                [replace(result, top_curve=()) for result in curved], ordinary
+            )
+            for result in curved:
+                self.assertEqual(
+                    tuple(point.top for point in result.top_curve), (1, 3, 5)
+                )
+            for position, limit in enumerate((1, 3, 5)):
+                singles, _ = run_replays(
+                    repo,
+                    tip,
+                    replace(policy, top=limit),
+                    profiles,
+                    trials=5,
+                    lookback=None,
+                    skip_trials=0,
+                    details=True,
+                )
+                for result, single in zip(curved, singles, strict=True):
+                    assert single.details is not None
+                    self.assertEqual(
+                        result.top_curve[position],
+                        ReplayTopPoint(
+                            top=limit,
+                            hits=single.hits,
+                            covered=single.covered,
+                            suggestions=sum(
+                                len(row.suggestions) for row in single.details
+                            ),
+                            frequency_hits=single.frequency_hits,
+                            frequency_covered=single.frequency_covered,
+                            frequency_suggestions=sum(
+                                len(row.frequency) for row in single.details
+                            ),
+                        ),
+                    )
+
     def test_diagnostic_evidence_can_be_disabled_for_paired_raw_and_rename_rows(
         self,
     ) -> None:

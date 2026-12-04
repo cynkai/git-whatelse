@@ -4,11 +4,13 @@ import unittest
 from dataclasses import replace
 from unittest.mock import patch
 
+from whatelse import analysis
 from whatelse.analysis import (
     Commit,
     Explanation,
     Replay,
     ReplayRangeError,
+    ReplayTopPoint,
     Settings,
     explain,
     rank,
@@ -706,6 +708,161 @@ class ExplanationTests(unittest.TestCase):
 
 
 class ReplayTests(unittest.TestCase):
+    def test_top_curve_ranks_each_predictor_once_per_trial(self) -> None:
+        history = history_of(*("a b visible",) * 5, "noise")
+        with (
+            patch.object(
+                analysis._History,
+                "_qualifying",
+                autospec=True,
+                side_effect=analysis._History._qualifying,
+            ) as qualifying,
+            patch.object(
+                analysis._Qualifying,
+                "shortlist",
+                autospec=True,
+                side_effect=analysis._Qualifying.shortlist,
+            ) as shortlist,
+            patch.object(
+                analysis._History,
+                "frequent_paths",
+                autospec=True,
+                side_effect=analysis._History.frequent_paths,
+            ) as frequency,
+        ):
+            result = replay(history, Settings(top=7), 4, top_curve=(1, 3, 5))
+        self.assertEqual(result.trials, 4)
+        self.assertEqual(qualifying.call_count, result.trials)
+        self.assertEqual(shortlist.call_count, result.trials)
+        self.assertEqual(frequency.call_count, result.trials)
+        self.assertEqual(
+            [call.args[1] for call in shortlist.call_args_list], [7] * result.trials
+        )
+        self.assertEqual(
+            [call.kwargs["top"] for call in frequency.call_args_list],
+            [7] * result.trials,
+        )
+
+    def test_top_curve_matches_independent_replays_with_broader_and_output_policies(
+        self,
+    ) -> None:
+        history = history_of(
+            "a visible",
+            *("visible a b excluded untracked",) * 3,
+            *("visible keep",) * 2,
+            "noise",
+            "noise2",
+        )
+        settings = Settings(
+            top=1,
+            broader=True,
+            min_lift=0,
+            include_suggestions=("a", "b", "keep", "excluded", "untracked"),
+            exclude_suggestions=("excluded",),
+        )
+        tracked = {"a", "b", "keep", "excluded", "visible", "noise", "noise2"}
+        for lookback in (None, 4):
+            with self.subTest(lookback=lookback):
+                curve = replay(
+                    history,
+                    settings,
+                    5,
+                    details=True,
+                    diagnose=True,
+                    lookback=lookback,
+                    tracked_at_tip=tracked,
+                    top_curve=(4, 1, 2, 4),
+                )
+                baseline = replay(
+                    history,
+                    settings,
+                    5,
+                    details=True,
+                    diagnose=True,
+                    lookback=lookback,
+                    tracked_at_tip=tracked,
+                )
+                self.assertEqual(replace(curve, top_curve=()), baseline)
+                self.assertEqual([point.top for point in curve.top_curve], [1, 2, 4])
+                for point in curve.top_curve:
+                    oracle = replay(
+                        history,
+                        replace(settings, top=point.top),
+                        5,
+                        details=True,
+                        lookback=lookback,
+                        tracked_at_tip=tracked,
+                    )
+                    assert oracle.details is not None
+                    self.assertEqual(
+                        point,
+                        ReplayTopPoint(
+                            point.top,
+                            oracle.hits,
+                            oracle.covered,
+                            sum(len(row.suggestions) for row in oracle.details),
+                            oracle.frequency_hits,
+                            oracle.frequency_covered,
+                            sum(len(row.frequency) for row in oracle.details),
+                        ),
+                    )
+
+    def test_top_curve_is_independent_of_configured_cap_and_diagnostic_evidence(
+        self,
+    ) -> None:
+        history = history_of("n visible", *("a n visible",) * 3, "noise")
+        settings = Settings(top=1)
+        small = replay(
+            history, settings, 1, details=True, diagnose=True, top_curve=(1, 3)
+        )
+        large = replay(
+            history,
+            replace(settings, top=5),
+            1,
+            details=True,
+            diagnose=True,
+            top_curve=(1, 3),
+        )
+        self.assertEqual(small.top_curve, large.top_curve)
+        self.assertEqual([point.hits for point in small.top_curve], [0, 1])
+        assert small.details is not None and large.details is not None
+        self.assertEqual(small.details[0].hidden_status, "outside_top")
+        self.assertEqual(large.details[0].hidden_status, "recommended")
+        self.assertEqual(
+            small.details[0].hidden_evidence, large.details[0].hidden_evidence
+        )
+        with patch(
+            "whatelse.analysis._History.hidden_evidence",
+            side_effect=AssertionError("curve must not enable evidence"),
+        ):
+            aggregate = replay(history, settings, 1, diagnose=True, top_curve=(1, 3))
+            disabled = replay(
+                history,
+                settings,
+                1,
+                details=True,
+                diagnose=True,
+                diagnostic_evidence=False,
+                top_curve=(1, 3),
+            )
+        self.assertEqual(aggregate, replace(small, details=None))
+        assert disabled.details is not None
+        self.assertIsNone(disabled.details[0].hidden_evidence)
+        self.assertEqual(disabled.top_curve, small.top_curve)
+
+    def test_top_curve_empty_sample_and_invalid_levels(self) -> None:
+        self.assertEqual(replay([], Settings(), 1).top_curve, ())
+        self.assertEqual(
+            replay([], Settings(), 1, top_curve=(5, 2, 5)).top_curve,
+            (ReplayTopPoint(2, 0, 0, 0, 0, 0, 0), ReplayTopPoint(5, 0, 0, 0, 0, 0, 0)),
+        )
+        for levels in ((0,), (-1,), (2, 0)):
+            with (
+                self.subTest(levels=levels),
+                self.assertRaisesRegex(ReplayRangeError, "positive"),
+            ):
+                replay([], Settings(), 1, top_curve=levels)
+
     def test_diagnostic_evidence_positions_match_expanded_top_with_ties_and_dedup(
         self,
     ) -> None:

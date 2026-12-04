@@ -94,6 +94,27 @@ git -C click whatelse replay --compare broader --no-config \
 
 Use `--compare tracked-only --broader` or `--compare follow-renames --broader` for the other rows.
 
+## Compare recommendation limits
+
+The same 60 Click trials show how recovery and list length change as more slots are available. This run uses broader suggestions and tracked candidates for every limit.
+
+| Limit | Co-change hits | Co-change suggestions | Frequency hits | Frequency suggestions |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 10/60 | 57 | 8/60 | 60 |
+| 2 | 18/60 | 112 | 11/60 | 120 |
+| 3 | 19/60 | 159 | 15/60 | 180 |
+| 5 | 23/60 | 244 | 18/60 | 300 |
+| 10 | 27/60 | 388 | 29/60 | 600 |
+
+Going from a limit of two to three recovered one more file and displayed 47 more suggestions on this sample. Suggestions count each displayed entry across trials, including repeats.
+
+```sh
+git -C click whatelse replay --no-config \
+  --revision 08b803cf32ceb2ae6a772c62d5da42757a897d44 \
+  --history 1200 --lookback 150 --trials 60 --broader --tracked-only \
+  --top-curve 1 --top-curve 2 --top-curve 3 --top-curve 5 --top-curve 10
+```
+
 ## Compare a proposed ranking policy
 
 The baseline below uses broader suggestions and tracked candidates with the default top three and minimum confidence of 0.60. Each candidate JSON overrides one setting. All four policies use the same 420 held-out commits, hidden paths and training windows.

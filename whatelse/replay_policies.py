@@ -6,7 +6,7 @@ import json
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from .analysis import ReplayStatus
+from .analysis import ReplayStatus, ReplayTopPoint
 from .policy import Policy
 from .replay_comparison import ReplayComparison
 from .replay_run import ReplayAxis, ReplayProfile
@@ -26,6 +26,7 @@ class ReplayOptions:
     compare_policies: tuple[Path, ...]
     details: bool
     diagnose: bool
+    top_curve: tuple[int, ...]
     as_json: bool
 
 
@@ -79,10 +80,32 @@ def show_diagnostics(
             print(f"  {count:>4}  {labels[status]}")
 
 
+def show_top_curve(
+    points: tuple[ReplayTopPoint, ...],
+    trials: int,
+    heading: str = "Recovery by recommendation limit",
+) -> None:
+    print(f"\n{heading}")
+    print(
+        f"{'K':>3}  {'Co-change hits':>16}  {'With suggestions':>16}  {'Displayed':>9}"
+        f"  {'Frequency hits':>16}  {'Frequency shown':>15}"
+    )
+    for point in points:
+        print(
+            f"{point.top:>3}  {fraction(point.hits, trials):>16}"
+            f"  {fraction(point.covered, trials):>16}  {point.suggestions:>9}"
+            f"  {fraction(point.frequency_hits, trials):>16}"
+            f"  {point.frequency_suggestions:>15}"
+        )
+
+
 def _comparison_json(comparison: ReplayComparison) -> dict[str, object]:
     report = asdict(comparison)
     for key in ("baseline_diagnostics", "variant_diagnostics"):
         if report[key] is None:
+            del report[key]
+    for key in ("baseline_top_curve", "variant_top_curve"):
+        if not report[key]:
             del report[key]
     if comparison.details is None:
         del report["details"]
@@ -127,7 +150,12 @@ def print_comparisons(result: PolicyComparisons, options: ReplayOptions) -> None
                 strict=True,
             ):
                 pair = _comparison_json(compared)
-                for key in ("trials", "baseline", "baseline_diagnostics"):
+                for key in (
+                    "trials",
+                    "baseline",
+                    "baseline_diagnostics",
+                    "baseline_top_curve",
+                ):
                     pair.pop(key, None)
                 candidate = {
                     "comparison_policy": str(path),
@@ -148,6 +176,10 @@ def print_comparisons(result: PolicyComparisons, options: ReplayOptions) -> None
             )
             if comparison.baseline_diagnostics is not None:
                 report["baseline_diagnostics"] = comparison.baseline_diagnostics
+            if comparison.baseline_top_curve:
+                report["baseline_top_curve"] = [
+                    asdict(point) for point in comparison.baseline_top_curve
+                ]
             if result.policy_source:
                 report["policy_source"] = result.policy_source
         else:
@@ -189,6 +221,12 @@ def print_comparisons(result: PolicyComparisons, options: ReplayOptions) -> None
             show_diagnostics(
                 comparison.baseline_diagnostics, "Baseline hidden-file outcomes"
             )
+        if comparison.baseline_top_curve:
+            show_top_curve(
+                comparison.baseline_top_curve,
+                comparison.trials,
+                "Baseline recovery by recommendation limit",
+            )
         labels = (
             tuple(ascii(str(path)) for path in options.compare_policies)
             if options.compare_policies
@@ -198,6 +236,12 @@ def print_comparisons(result: PolicyComparisons, options: ReplayOptions) -> None
             if compared.variant_diagnostics is not None:
                 show_diagnostics(
                     compared.variant_diagnostics, f"{label} hidden-file outcomes"
+                )
+            if compared.variant_top_curve:
+                show_top_curve(
+                    compared.variant_top_curve,
+                    compared.trials,
+                    f"{label} recovery by recommendation limit",
                 )
         if result.shallow:
             print("Shallow clone: replay uses the available history.")

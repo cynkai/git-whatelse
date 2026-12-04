@@ -6,7 +6,14 @@ from collections import Counter
 from dataclasses import dataclass
 from typing import Literal
 
-from .analysis import REPLAY_STATUSES, Replay, ReplayEvidence, ReplayStatus, ReplayTrial
+from .analysis import (
+    REPLAY_STATUSES,
+    Replay,
+    ReplayEvidence,
+    ReplayStatus,
+    ReplayTopPoint,
+    ReplayTrial,
+)
 
 ReplayOutcome = Literal["gained", "lost", "both_hit", "neither"]
 
@@ -56,6 +63,8 @@ class ReplayComparison:
     details: tuple[PairedTrial, ...] | None = None
     baseline_diagnostics: dict[ReplayStatus, int] | None = None
     variant_diagnostics: dict[ReplayStatus, int] | None = None
+    baseline_top_curve: tuple[ReplayTopPoint, ...] = ()
+    variant_top_curve: tuple[ReplayTopPoint, ...] = ()
 
 
 def _metrics(replay: Replay, rows: tuple[ReplayTrial, ...], name: str) -> ReplayMetrics:
@@ -189,4 +198,6 @@ def compare_replays(
         details=tuple(paired) if details else None,
         baseline_diagnostics=baseline.diagnostics,
         variant_diagnostics=variant.diagnostics,
+        baseline_top_curve=baseline.top_curve,
+        variant_top_curve=variant.top_curve,
     )
