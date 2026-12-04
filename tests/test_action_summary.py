@@ -856,6 +856,7 @@ class ActionSummaryTests(unittest.TestCase):
                 check=True,
             )
             summary = Path(temporary) / "summary.md"
+            output = Path(temporary) / "output.txt"
             summary.write_text("Existing section\n", encoding="utf-8")
             env.update(
                 WHATELSE_BASE=base,
@@ -863,6 +864,7 @@ class ActionSummaryTests(unittest.TestCase):
                 GITHUB_SERVER_URL="https://github.com",
                 GITHUB_REPOSITORY="example/project",
                 GITHUB_STEP_SUMMARY=str(summary),
+                GITHUB_OUTPUT=str(output),
                 PYTHONIOENCODING="ascii",
                 LC_ALL="C",
             )
@@ -878,3 +880,8 @@ class ActionSummaryTests(unittest.TestCase):
             self.assertTrue(content.startswith("Existing section\n### Git Whatelse\n"))
             self.assertIn(code("tests/검사.py"), content)
             self.assertIn("4/5 commits (80%)", content)
+            count, paths = output.read_text(encoding="ascii").splitlines()
+            self.assertEqual(count, "suggestion-count=1")
+            self.assertEqual(
+                json.loads(paths.removeprefix("suggested-paths=")), ["tests/검사.py"]
+            )

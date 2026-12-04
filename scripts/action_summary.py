@@ -128,4 +128,10 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    if sys.getfilesystemencoding() != "utf-8":
+        # Decode Git's path bytes in UTF-8 even when the runner's locale is ASCII.
+        os.execv(
+            sys.executable,
+            [sys.executable, "-I", "-X", "utf8", str(Path(__file__).resolve())],
+        )
     raise SystemExit(main())
