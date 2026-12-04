@@ -79,10 +79,12 @@ jobs:
           assert "#### Policy overview" not in markdown
           matrix_markdown = subprocess.check_output([
               *command[:-1], "--compare-policy", str(alternative), "--markdown",
+              "--group-trials", "10",
           ], encoding="utf-8")
           assert matrix_markdown.index("#### Policy overview") < matrix_markdown.index("#### Baseline")
           assert " | Net hits | Gained | Lost | " in matrix_markdown
           assert " | Co-change trade-off |" in matrix_markdown
+          assert matrix_markdown.count("Trial groups (up to 10 trials each, newest first)") == 2
           for outcome in ("lost", "reranked"):
               filtered = subprocess.check_output([
                   *command[:-1], "--markdown", "--detail-outcome", outcome,

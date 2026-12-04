@@ -3,7 +3,12 @@
 from __future__ import annotations
 
 from .policy import Policy
-from .replay_comparison import ReplayComparison, ReplayMetrics, ReplayOutcome
+from .replay_comparison import (
+    ReplayComparison,
+    ReplayMetrics,
+    ReplayOutcome,
+    ReplayTrialGroup,
+)
 from .replay_markdown import (
     diagnostics_lines,
     replay_context_lines,
@@ -125,6 +130,41 @@ def _overview_lines(result: PolicyComparisons, labels: tuple[str, ...]) -> list[
         "",
         "A dominated policy has an alternative with at least as many co-change hits and at most as many suggestions, with an improvement on either measure.",
     ]
+
+
+def _group_lines(groups: tuple[ReplayTrialGroup, ...], size: int) -> list[str]:
+    lines = ["", f"Trial groups (up to {size} trials each, newest first)", ""]
+    if not groups:
+        return [*lines, "No trials in the selected sample."]
+    rows = []
+    for group in groups:
+        trials = group.last_trial - group.first_trial + 1
+        rows.append(
+            (
+                f"{group.first_trial}–{group.last_trial}",
+                fraction(group.baseline_hits, trials),
+                fraction(group.variant_hits, trials),
+                str(group.gained),
+                str(group.lost),
+                str(group.baseline_suggestions),
+                str(group.variant_suggestions),
+            )
+        )
+    lines.extend(
+        table(
+            (
+                "Trial range",
+                "Baseline hits",
+                "Candidate hits",
+                "Gained",
+                "Lost",
+                "Baseline suggestions",
+                "Candidate suggestions",
+            ),
+            rows,
+        )
+    )
+    return lines
 
 
 def _variant_label(options: ReplayOptions) -> str:
@@ -326,6 +366,8 @@ def render_replay_comparison_markdown(
                 ),
             )
         )
+        if options.group_trials is not None and comparison.trial_groups is not None:
+            lines.extend(_group_lines(comparison.trial_groups, options.group_trials))
         if comparison.variant_diagnostics is not None:
             lines.extend(
                 diagnostics_lines(

@@ -393,6 +393,12 @@ def make_parser() -> argparse.ArgumentParser:
         help="skip the newest N eligible trials before running replay",
     )
     parser.add_argument(
+        "--group-trials",
+        type=int,
+        metavar="N",
+        help="summarize consecutive groups of N eligible trials in replay comparisons",
+    )
+    parser.add_argument(
         "--focus",
         action="append",
         metavar="PATTERN",
@@ -509,6 +515,15 @@ def validate_flags(parser: argparse.ArgumentParser, args: argparse.Namespace) ->
         parser.error("--compare applies to replay mode")
     if args.compare_policy is not None and args.mode not in ("review", "replay"):
         parser.error("--compare-policy applies to review and replay")
+    if args.group_trials is not None and (
+        args.group_trials < 1
+        or args.mode != "replay"
+        or not (args.compare or args.compare_policy)
+        or not (args.json or args.markdown)
+    ):
+        parser.error(
+            "--group-trials requires a positive integer and replay comparison with --json or --markdown"
+        )
     if args.compare == "tracked-only" and args.follow_renames is True:
         parser.error(
             "--compare tracked-only requires literal paths without --follow-renames"
@@ -637,6 +652,7 @@ def main(
                         as_markdown=args.markdown,
                         repository_url=args.repository_url,
                         detail_outcome=args.detail_outcome,
+                        group_trials=args.group_trials,
                     ),
                 )
                 return 0

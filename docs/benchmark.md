@@ -244,3 +244,15 @@ git -C click whatelse replay --no-config \
   --compare-policy "$PWD/top-five.json" --compare-policy "$PWD/top-two.json" \
   --markdown --repository-url https://github.com/pallets/click
 ```
+
+### Compare recent and older trials
+
+Add `--group-trials 10` to the multi-policy Markdown comparison above to break down the same sample by age. The test-only policy recovers one additional file in each of the two older groups of 10. The top-two policy loses three hits in the oldest group.
+
+| Eligible trials, newest first | Baseline hits | Test-only hits | Top-two hits |
+| --- | ---: | ---: | ---: |
+| 1–10 | 4/10 | 4/10 | 3/10 |
+| 11–20 | 3/10 | 4/10 | 3/10 |
+| 21–30 | 5/10 | 6/10 | 2/10 |
+
+The groups use the selected trials after the path filters and skip offset. Each trial uses its original training window. Use `--json` for group totals in `trial_groups`.

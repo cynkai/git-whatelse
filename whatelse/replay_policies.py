@@ -34,6 +34,7 @@ class ReplayOptions:
     as_markdown: bool = False
     repository_url: str | None = None
     detail_outcome: ReplayDetailOutcome | None = None
+    group_trials: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,6 +110,8 @@ def show_top_curve(
 
 def _comparison_json(comparison: ReplayComparison) -> dict[str, object]:
     report = asdict(comparison)
+    if comparison.trial_groups is None:
+        del report["trial_groups"]
     for key in ("baseline_diagnostics", "variant_diagnostics"):
         if report[key] is None:
             del report[key]
@@ -148,6 +151,8 @@ def print_comparisons(result: PolicyComparisons, options: ReplayOptions) -> None
             "skip_trials": options.skip_trials,
             "requested_trials": options.trials,
         }
+        if options.group_trials is not None:
+            context["group_trials"] = options.group_trials
         if len(options.compare_policies) > 1:
             candidates = []
             for path, candidate_settings, profile, compared in zip(

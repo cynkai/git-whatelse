@@ -15,6 +15,7 @@ from whatelse.replay_comparison import (
     ReplayComparison,
     ReplayComparisonError,
     ReplayMetrics,
+    ReplayTrialGroup,
     compare_replays,
 )
 
@@ -81,6 +82,115 @@ def _diagnosed(rows: tuple[ReplayTrial, ...]) -> Replay:
 
 
 class ReplayComparisonTests(unittest.TestCase):
+    def test_trial_groups_keep_selected_order_offset_and_partial_final_batch(
+        self,
+    ) -> None:
+        baseline, variant = _paired_rows()
+        left, right = _diagnosed(baseline), _diagnosed(variant)
+        for details in (False, True):
+            with self.subTest(details=details):
+                result = compare_replays(
+                    left, right, details=details, group_trials=3, skip_trials=5
+                )
+                self.assertEqual(
+                    result.trial_groups,
+                    (
+                        ReplayTrialGroup(6, 8, 2, 2, 1, 1, 3, 5),
+                        ReplayTrialGroup(9, 9, 0, 0, 0, 0, 1, 0),
+                    ),
+                )
+                self.assertEqual(
+                    replace(result, trial_groups=None),
+                    compare_replays(left, right, details=details),
+                )
+                assert result.trial_groups is not None
+                self.assertEqual(
+                    sum(group.baseline_hits for group in result.trial_groups),
+                    result.baseline.hits,
+                )
+                self.assertEqual(
+                    sum(group.variant_hits for group in result.trial_groups),
+                    result.variant.hits,
+                )
+                self.assertEqual(
+                    sum(group.gained for group in result.trial_groups), result.gained
+                )
+                self.assertEqual(
+                    sum(group.lost for group in result.trial_groups), result.lost
+                )
+                self.assertEqual(
+                    sum(group.baseline_suggestions for group in result.trial_groups),
+                    result.baseline.suggestions,
+                )
+                self.assertEqual(
+                    sum(group.variant_suggestions for group in result.trial_groups),
+                    result.variant.suggestions,
+                )
+
+    def test_trial_groups_support_single_trials_and_whole_sample(self) -> None:
+        baseline, variant = _paired_rows()
+        left, right = _report(baseline), _report(variant)
+        individual = compare_replays(left, right, group_trials=1)
+        self.assertEqual(
+            individual.trial_groups,
+            (
+                ReplayTrialGroup(1, 1, 1, 0, 0, 1, 2, 1),
+                ReplayTrialGroup(2, 2, 0, 1, 1, 0, 0, 2),
+                ReplayTrialGroup(3, 3, 1, 1, 0, 0, 1, 2),
+                ReplayTrialGroup(4, 4, 0, 0, 0, 0, 1, 0),
+            ),
+        )
+        for size in (4, 10):
+            with self.subTest(size=size):
+                self.assertEqual(
+                    compare_replays(left, right, group_trials=size).trial_groups,
+                    (ReplayTrialGroup(1, 4, 2, 2, 1, 1, 4, 5),),
+                )
+
+    def test_trial_groups_distinguish_unrequested_empty_and_no_hit_samples(
+        self,
+    ) -> None:
+        empty = _report(())
+        self.assertIsNone(compare_replays(empty, empty).trial_groups)
+        self.assertEqual(
+            compare_replays(empty, empty, group_trials=3, skip_trials=7).trial_groups,
+            (),
+        )
+        baseline, variant = _paired_rows()
+        no_hits = compare_replays(
+            _report(baseline[3:]), _report(variant[3:]), group_trials=4, skip_trials=2
+        )
+        self.assertEqual(
+            no_hits.trial_groups, (ReplayTrialGroup(3, 3, 0, 0, 0, 0, 1, 0),)
+        )
+        self.assertIsNone(
+            compare_replays(
+                _report(baseline), _report(variant), skip_trials=2
+            ).trial_groups
+        )
+
+    def test_trial_groups_reject_invalid_ranges_and_preserve_sample_validation(
+        self,
+    ) -> None:
+        baseline, variant = _paired_rows()
+        left, right = _report(baseline), _report(variant)
+        for size in (0, -1):
+            with (
+                self.subTest(size=size),
+                self.assertRaisesRegex(ReplayComparisonError, "positive"),
+            ):
+                compare_replays(left, right, group_trials=size)
+        for size in (None, 2):
+            with (
+                self.subTest(size=size),
+                self.assertRaisesRegex(ReplayComparisonError, "nonnegative"),
+            ):
+                compare_replays(left, right, group_trials=size, skip_trials=-1)
+        with self.assertRaisesRegex(ReplayComparisonError, "trial 1 differs"):
+            compare_replays(left, _report(tuple(reversed(variant))), group_trials=2)
+        with self.assertRaisesRegex(ReplayComparisonError, "variant replay totals"):
+            compare_replays(left, replace(right, hits=0), group_trials=2)
+
     def test_top_curves_preserve_each_side_without_changing_configured_top_results(
         self,
     ) -> None:
