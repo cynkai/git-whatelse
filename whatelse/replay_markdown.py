@@ -52,6 +52,10 @@ def replay_context_lines(
             lines.append(
                 f"- {label} {', '.join(code(pattern) for pattern in patterns)}."
             )
+    if options.focus_triggers:
+        lines.append(
+            "- Co-change scoring uses only matching visible paths as triggers."
+        )
     if policy_source is not None:
         lines.append(f"- Settings from {code(policy_source)}.")
     if shallow:
