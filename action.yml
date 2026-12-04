@@ -24,6 +24,9 @@ inputs:
   focus:
     description: JSON array of repository-relative path patterns for focused reviews
     required: false
+  compare-policies:
+    description: JSON array of repository-relative candidate policy JSON paths
+    required: false
   history:
     description: Maximum first-parent commits to inspect (CLI default 500)
     required: false
@@ -63,6 +66,7 @@ runs:
         WHATELSE_EXCLUDE_SUGGESTIONS: ${{ inputs.exclude-suggestions }}
         WHATELSE_INCLUDE_SUGGESTIONS: ${{ inputs.include-suggestions }}
         WHATELSE_FOCUS: ${{ inputs.focus }}
+        WHATELSE_COMPARE_POLICIES: ${{ inputs.compare-policies }}
         WHATELSE_HISTORY: ${{ inputs.history }}
         WHATELSE_TOP: ${{ inputs.top }}
         WHATELSE_MIN_SUPPORT: ${{ inputs.min-support }}

@@ -17,6 +17,220 @@ SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "action_summary.py"
 
 
 class ActionSummaryTests(unittest.TestCase):
+    def test_action_compares_policies_in_order_and_keeps_baseline_outputs(self) -> None:
+        with demo_repository() as root, TemporaryDirectory() as temporary:
+            env = demo_environment()
+            base = subprocess.check_output(
+                ["git", "rev-parse", "HEAD"], cwd=root, env=env, text=True
+            ).strip()
+            subprocess.run(
+                ["git", "commit", "-qm", "Edit parser"], cwd=root, env=env, check=True
+            )
+            (root / "policies").mkdir()
+            names = ["policies/keep spaced.json", "-remove"]
+            (root / names[0]).write_text("{}", encoding="utf-8")
+            (root / names[1]).write_text(
+                '{"exclude-suggestions":["tests/**"]}', encoding="utf-8"
+            )
+            summary = Path(temporary) / "summary.md"
+            output = Path(temporary) / "output.txt"
+            env.update(
+                WHATELSE_BASE=base,
+                GITHUB_SERVER_URL="https://github.com",
+                GITHUB_REPOSITORY="example/project",
+                GITHUB_STEP_SUMMARY=str(summary),
+                GITHUB_OUTPUT=str(output),
+            )
+            launcher = [sys.executable, "-I", str(SCRIPT.parents[1] / "git-whatelse")]
+            baseline = subprocess.run(
+                [*launcher, "--json", f"--base={base}"],
+                cwd=root,
+                env=env,
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(baseline.returncode, 0, baseline.stderr)
+            paths = [
+                item["path"] for item in json.loads(baseline.stdout)["suggestions"]
+            ]
+            self.assertEqual(paths, ["tests/test_parser.py"])
+            for value in (None, "", "[]", json.dumps(names)):
+                with self.subTest(value=value):
+                    summary.write_text("", encoding="utf-8")
+                    output.write_text("", encoding="utf-8")
+                    active_env = {**env}
+                    if value is not None:
+                        active_env["WHATELSE_COMPARE_POLICIES"] = value
+                    args = [
+                        *launcher,
+                        "--markdown",
+                        "--repository-url=https://github.com/example/project",
+                        f"--base={base}",
+                    ]
+                    if value == json.dumps(names):
+                        args.extend(f"--compare-policy={name}" for name in names)
+
+                    result = subprocess.run(
+                        [sys.executable, "-I", str(SCRIPT)],
+                        cwd=root,
+                        env=active_env,
+                        check=False,
+                        capture_output=True,
+                        text=True,
+                    )
+                    direct = subprocess.run(
+                        args,
+                        cwd=root,
+                        env=env,
+                        check=False,
+                        capture_output=True,
+                        encoding="utf-8",
+                    )
+
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(direct.returncode, 0, direct.stderr)
+                    content = summary.read_text(encoding="utf-8")
+                    self.assertEqual(content, direct.stdout)
+                    self.assertEqual(
+                        output.read_text(encoding="utf-8"),
+                        f"suggestion-count={len(paths)}\nsuggested-paths={json.dumps(paths, separators=(',', ':'))}\n",
+                    )
+                    if value == json.dumps(names):
+                        titles = [
+                            f"#### Policy {code(str(Path(name)))}" for name in names
+                        ]
+                        self.assertLess(
+                            content.index(titles[0]), content.index(titles[1])
+                        )
+                        self.assertIn(f"Removed {code(paths[0])}", content)
+
+    def test_invalid_comparison_inputs_preserve_both_output_files(self) -> None:
+        with demo_repository() as root, TemporaryDirectory() as temporary:
+            (root / "valid.json").write_text("{}", encoding="utf-8")
+            (root / "bad.json").write_text('{"top":0}', encoding="utf-8")
+            summary = Path(temporary) / "summary.md"
+            output = Path(temporary) / "output.txt"
+            env = demo_environment()
+            env.update(
+                WHATELSE_BASE="HEAD",
+                GITHUB_SERVER_URL="https://github.com",
+                GITHUB_REPOSITORY="example/project",
+                GITHUB_STEP_SUMMARY=str(summary),
+                GITHUB_OUTPUT=str(output),
+            )
+            invalid = [
+                "[",
+                '"valid.json"',
+                "null",
+                "{}",
+                "[1]",
+                "[true]",
+                "[null]",
+                "[" * 2000 + "]" * 2000,
+            ]
+            invalid.extend(
+                json.dumps(["valid.json", name])
+                for name in (
+                    "",
+                    ".",
+                    "..",
+                    "../valid.json",
+                    "sub/../valid.json",
+                    "./valid.json",
+                    "sub//valid.json",
+                    "sub/",
+                    "C:valid.json",
+                    "C:/valid.json",
+                    "sub\\valid.json",
+                    "bad\nname",
+                    "bad\x00name",
+                    "bad\x7fname",
+                    str(root / "valid.json"),
+                    "missing.json",
+                    "bad.json",
+                )
+            )
+            for value in invalid:
+                with self.subTest(value=value):
+                    summary.write_text("existing summary\n", encoding="utf-8")
+                    output.write_text("existing=value\n", encoding="utf-8")
+
+                    result = subprocess.run(
+                        [sys.executable, "-I", str(SCRIPT)],
+                        cwd=root,
+                        env={**env, "WHATELSE_COMPARE_POLICIES": value},
+                        check=False,
+                        capture_output=True,
+                        text=True,
+                    )
+
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertTrue(result.stderr)
+                    self.assertNotIn("Traceback", result.stderr)
+                    self.assertEqual(
+                        summary.read_text(encoding="utf-8"), "existing summary\n"
+                    )
+                    self.assertEqual(
+                        output.read_text(encoding="utf-8"), "existing=value\n"
+                    )
+
+    def test_tracked_comparison_symlinks_and_loops_preserve_output_files(self) -> None:
+        with demo_repository() as root, TemporaryDirectory() as temporary:
+            outside = Path(temporary)
+            (outside / "external.json").write_text("{}", encoding="utf-8")
+            (root / "valid.json").write_text("{}", encoding="utf-8")
+            try:
+                (root / "escape.json").symlink_to(outside / "external.json")
+                (root / "escape-dir").symlink_to(outside, target_is_directory=True)
+                (root / "leaf.json").symlink_to("valid.json")
+                (root / "loop.json").symlink_to("loop.json")
+            except OSError as error:
+                self.skipTest(f"Symlinks unavailable: {error!a}")
+            env = demo_environment()
+            for args in (
+                ("add", "escape.json", "escape-dir", "leaf.json", "loop.json"),
+                ("commit", "-qm", "Track policy symlinks"),
+            ):
+                subprocess.run(["git", *args], cwd=root, env=env, check=True)
+            summary = outside / "summary.md"
+            output = outside / "output.txt"
+            env.update(
+                WHATELSE_BASE="HEAD",
+                GITHUB_SERVER_URL="https://github.com",
+                GITHUB_REPOSITORY="example/project",
+                GITHUB_STEP_SUMMARY=str(summary),
+                GITHUB_OUTPUT=str(output),
+            )
+            for name in (
+                "escape.json",
+                "escape-dir/external.json",
+                "leaf.json",
+                "loop.json",
+            ):
+                with self.subTest(name=name):
+                    summary.write_text("existing summary\n", encoding="utf-8")
+                    output.write_text("existing=value\n", encoding="utf-8")
+
+                    result = subprocess.run(
+                        [sys.executable, "-I", str(SCRIPT)],
+                        cwd=root,
+                        env={**env, "WHATELSE_COMPARE_POLICIES": json.dumps([name])},
+                        check=False,
+                        capture_output=True,
+                        text=True,
+                    )
+
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertTrue(result.stderr)
+                    self.assertNotIn("Traceback", result.stderr)
+                    self.assertEqual(
+                        summary.read_text(encoding="utf-8"), "existing summary\n"
+                    )
+                    self.assertEqual(
+                        output.read_text(encoding="utf-8"), "existing=value\n"
+                    )
+
     def test_action_outputs_preserve_ranking_and_append_empty_results(self) -> None:
         with demo_repository() as root, TemporaryDirectory() as temporary:
             env = demo_environment()

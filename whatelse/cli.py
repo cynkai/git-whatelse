@@ -550,7 +550,14 @@ def show_config(policy: Policy, source: str | None, *, as_json: bool) -> None:
         print(json.dumps(settings, indent=2))
 
 
-def _write_markdown(markdown: str) -> None:
+def _write_markdown(
+    markdown: str,
+    baseline: Review,
+    writer: Callable[[str, Review], None] | None,
+) -> None:
+    if writer is not None:
+        writer(markdown, baseline)
+        return
     stream = getattr(sys.stdout, "buffer", None)
     if stream is None:
         sys.stdout.write(markdown)
@@ -654,7 +661,9 @@ def main(
                     _write_markdown(
                         render_review_comparison_markdown(
                             comparison, args.repository_url, policy_source=source
-                        )
+                        ),
+                        comparison.baseline,
+                        markdown_writer,
                     )
                 else:
                     render = (
@@ -681,10 +690,7 @@ def main(
                 exclude_suggestions=policy.exclude_suggestions,
                 include_suggestions=policy.include_suggestions,
             )
-            if markdown_writer is not None:
-                markdown_writer(markdown, result)
-            else:
-                _write_markdown(markdown)
+            _write_markdown(markdown, result, markdown_writer)
             return 0
     except (GitError, PolicyError, ReplayComparisonError, MarkdownError) as error:
         print(f"git whatelse: {visible(str(error))}", file=sys.stderr)

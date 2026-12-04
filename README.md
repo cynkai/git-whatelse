@@ -11,7 +11,7 @@
 Download the single-file CLI and run the built-in example. You need Python 3.10+ and Git 2.31+. The demo creates its own temporary repository and cleans it up when it finishes.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.24.0/git-whatelse.pyz
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.25.0/git-whatelse.pyz
 python3 git-whatelse.pyz demo
 ```
 
@@ -30,7 +30,7 @@ On your own repository, the evidence IDs open with `git show <id>`. The CLI read
 Install the Git subcommand with [uv](https://docs.astral.sh/uv/) or `pipx`. Git finds the installed `git-whatelse` executable on your PATH.
 
 ```sh
-uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.24.0'
+uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.25.0'
 ```
 
 | From a working tree | What you get |
@@ -393,13 +393,26 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: cynkai/git-whatelse@v0.24.0
+      - uses: cynkai/git-whatelse@v0.25.0
         id: whatelse
 ```
 
 Set `broader: 'true'` under the action's `with` block to include broader suggestions or `follow-renames: 'true'` to trace file moves. Use the target branch's [shared policy](#share-settings-with-your-team) for the whole team, or pass `history`, `top`, `min-support`, `min-confidence`, `min-lift` and `max-files` for a workflow override. For a manual workflow, set `base` to a locally available ref or commit.
 
 Set `focus: '["src/**", "packages/ui/**"]'` under `with` to focus the Action on the changed paths matching either pattern. Use a JSON array of repository-relative patterns.
+
+### Preview policies in the job summary
+
+Save a proposed policy such as `{"include-suggestions":["tests/**"]}` in `.github/whatelse-tests.json` in the checkout and pass its path to the Action.
+
+```yaml
+      - uses: cynkai/git-whatelse@v0.25.0
+        id: whatelse
+        with:
+          compare-policies: '[".github/whatelse-tests.json"]'
+```
+
+The job summary shows the baseline and the added, removed or reordered suggestions for each file. To compare multiple proposals, list their relative paths in the order you want them shown. Each file is an independent overlay on the effective base policy and uses the same PR changes and evidence history. The existing step outputs report the baseline suggestions even when policy previews are enabled. [Supported policy settings](#compare-proposed-policy-files)
 
 ### Use suggestions in later workflow steps
 
