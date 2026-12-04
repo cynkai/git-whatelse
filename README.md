@@ -11,7 +11,7 @@
 Download the single-file CLI and run the built-in example. You need Python 3.10+ and Git 2.31+. The demo creates its own temporary repository and cleans it up when it finishes.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.23.0/git-whatelse.pyz
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.24.0/git-whatelse.pyz
 python3 git-whatelse.pyz demo
 ```
 
@@ -30,7 +30,7 @@ On your own repository, the evidence IDs open with `git show <id>`. The CLI read
 Install the Git subcommand with [uv](https://docs.astral.sh/uv/) or `pipx`. Git finds the installed `git-whatelse` executable on your PATH.
 
 ```sh
-uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.23.0'
+uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.24.0'
 ```
 
 | From a working tree | What you get |
@@ -43,6 +43,7 @@ uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.23.0'
 | `git whatelse --exclude-suggestion 'yarn.lock'` | Fill recommendation slots with other candidates |
 | `git whatelse --include-suggestion 'tests/**'` | Rank recommendations within the test directory |
 | `git whatelse --base origin/main` | Review of committed changes since the merge base, using history up to that base |
+| `git whatelse --base origin/main --compare-policy candidate.json` | See which suggestions a proposed policy changes on this branch |
 | `git whatelse --json` | Paths, counts, scores and full evidence IDs |
 | `git whatelse --markdown` | Copy a review summary into a pull request or a document |
 | `git whatelse explain PATH` | See why one path was suggested or omitted |
@@ -354,6 +355,17 @@ The candidate can set `top`, `min-support`, `min-confidence`, `min-lift`, `broad
 
 Repeat `--compare-policy` to evaluate several files in one run. Each file is applied independently to the shared baseline. With two or more files, JSON contains a `candidates` array in command-line order. Add `--details --json` for each policy's paired predictions. [Policy comparison benchmark](docs/benchmark.md#compare-a-proposed-ranking-policy)
 
+## Compare policies on your current changes
+
+```sh
+printf '%s\n' '{"include-suggestions":["tests/**"]}' > tests-only.json
+git whatelse --base origin/main --compare-policy tests-only.json
+```
+
+The baseline uses the effective review policy, including any command-line overrides. Each candidate JSON overrides its own settings, using the same fields as [replay policy comparisons](#compare-proposed-policy-files). All policies use the same changed paths, earlier history, focus and rename mode.
+
+Omit `--base` to compare staged changes, or use `--worktree` for all local changes. Repeat `--compare-policy` to compare several proposals. The report shows added and removed suggestions and position changes for paths that still appear. JSON includes the baseline and each candidate's full ordered suggestions and evidence. Use `--markdown --repository-url https://github.com/OWNER/REPO` to share the comparison with linked evidence. [Click reproduction](docs/benchmark.md#compare-policies-on-a-real-branch)
+
 ## Share a review as Markdown
 
 ```sh
@@ -381,7 +393,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: cynkai/git-whatelse@v0.23.0
+      - uses: cynkai/git-whatelse@v0.24.0
         id: whatelse
 ```
 

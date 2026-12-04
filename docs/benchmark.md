@@ -142,6 +142,27 @@ git -C jinja whatelse replay --no-config \
 
 For Jinja, the baseline recovers 30 hidden paths and displays 137 suggestions. The three candidates recover 31, 29 and 24, and display 212, 137 and 98 suggestions, respectively. Run the command for the other pinned repositories above to reproduce the full sample.
 
+## Compare policies on a real branch
+
+The pinned Click change below yields these top-three suggestions with broader review. Both runs use the same source triggers and earlier history.
+
+| Position | Baseline | Test-only policy |
+| ---: | --- | --- |
+| 1 | `src/click/termui.py` | `tests/test_termui.py` |
+| 2 | `tests/test_termui.py` | `tests/test_testing.py` |
+| 3 | `src/click/types.py` | `tests/test_utils/test_make_default_short_help.py` |
+
+Two tests enter the shortlist, two source files leave, and `tests/test_termui.py` moves from second to first.
+
+```sh
+git -C click switch --detach 08b803cf32ceb2ae6a772c62d5da42757a897d44
+printf '%s\n' '{"include-suggestions":["tests/**"]}' > tests-only.json
+git -C click whatelse --no-config \
+  --base e38188e9e205005d5af5f9e59df51904c984586a \
+  --history 150 --broader --focus 'src/click/**' --top 3 \
+  --compare-policy "$PWD/tests-only.json"
+```
+
 ## Focus replay on visible paths
 
 On the pinned Click revision, broader suggestions with tracked candidates give these results when each command selects up to 30 matching trials.

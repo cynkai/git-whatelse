@@ -50,6 +50,31 @@ class ReviewSnapshot:
             for path in sorted(paths & self.previous_paths.keys())
         }
 
+    def review(
+        self, settings: Settings, *, focus_patterns: tuple[str, ...] = ()
+    ) -> Review:
+        """Rank one policy against this snapshot without collecting Git state again."""
+        focused = self.focused_paths(focus_patterns)
+        suggestions = rank(
+            self.history,
+            self.changed,
+            self.candidates,
+            settings,
+            triggers=focused,
+        )
+        displayed = self.changed | {item.path for item in suggestions}
+        return Review(
+            self.scope,
+            self.history_tip,
+            self.eligible_count(settings.max_files),
+            self.shallow,
+            sorted(self.changed),
+            suggestions,
+            self.aliases_for(displayed),
+            focus_patterns=focus_patterns,
+            focus_paths=None if focused is None else sorted(focused),
+        )
+
 
 def collect_review(
     repo: Repository,
@@ -113,23 +138,4 @@ def inspect_diff(
     snapshot = collect_review(
         repo, limit, base, worktree=worktree, follow_renames=follow_renames
     )
-    focused = snapshot.focused_paths(focus_patterns)
-    suggestions = rank(
-        snapshot.history,
-        snapshot.changed,
-        snapshot.candidates,
-        settings,
-        triggers=focused,
-    )
-    displayed = snapshot.changed | {item.path for item in suggestions}
-    return Review(
-        snapshot.scope,
-        snapshot.history_tip,
-        snapshot.eligible_count(settings.max_files),
-        snapshot.shallow,
-        sorted(snapshot.changed),
-        suggestions,
-        snapshot.aliases_for(displayed),
-        focus_patterns=focus_patterns,
-        focus_paths=None if focused is None else sorted(focused),
-    )
+    return snapshot.review(settings, focus_patterns=focus_patterns)
