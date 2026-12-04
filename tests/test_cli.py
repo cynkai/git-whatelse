@@ -43,6 +43,44 @@ def git(root: Path, *args: str) -> str:
 
 
 class CliTests(unittest.TestCase):
+    def test_utf8_bom_policy_files_work_in_review_config_and_pinned_replay(
+        self,
+    ) -> None:
+        with demo_repository() as root:
+            policy = root / ".whatelse.json"
+            candidate = root / "candidate.json"
+            policy.write_bytes(b'{"top":1}')
+            candidate.write_bytes(b'{"min-support":1,"broader":true}')
+            commands = (
+                ("config", "--json"),
+                ("review", "--json"),
+                (
+                    "replay",
+                    "--trials",
+                    "4",
+                    "--compare-policy",
+                    "candidate.json",
+                    "--json",
+                ),
+            )
+            ordinary = [cli(root, *args) for args in commands]
+            policy.write_bytes(b"\xef\xbb\xbf" + policy.read_bytes())
+            candidate.write_bytes(b"\xef\xbb\xbf" + candidate.read_bytes())
+            marked = [cli(root, *args) for args in commands]
+            git(root, "add", ".whatelse.json")
+            git(root, "commit", "-qm", "Save UTF-8 policy with BOM")
+            pinned = cli(root, "replay", "--revision", "HEAD", "--json")
+        for before, after in zip(ordinary, marked, strict=True):
+            self.assertEqual(before.returncode, 0, before.stderr)
+            self.assertEqual(after.returncode, 0, after.stderr)
+            self.assertEqual(after.stdout, before.stdout)
+            self.assertEqual(after.stderr, "")
+        self.assertEqual(json.loads(marked[0].stdout)["settings"]["top"], 1)
+        self.assertEqual(pinned.returncode, 0, pinned.stderr)
+        report = json.loads(pinned.stdout)
+        self.assertEqual(report["top"], 1)
+        self.assertTrue(report["policy_source"].endswith(":.whatelse.json"))
+
     def test_demo_from_outside_a_repository(self) -> None:
         with TemporaryDirectory() as temporary:
             root = Path(temporary)

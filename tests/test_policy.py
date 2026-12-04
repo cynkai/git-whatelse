@@ -7,6 +7,34 @@ from whatelse.policy import Policy, PolicyError, parse, parse_comparison
 
 
 class PolicyTests(unittest.TestCase):
+    def test_optional_utf8_bom_preserves_policy_and_comparison_values(self) -> None:
+        raw = '{"top":2,"include-suggestions":["테스트/**","a\\ufeffb"]}'.encode()
+        bom = b"\xef\xbb\xbf"
+        self.assertEqual(parse(bom + raw), parse(raw))
+        baseline = Policy(top=5, min_support=7)
+        self.assertEqual(
+            parse_comparison(bom + raw, baseline), parse_comparison(raw, baseline)
+        )
+        self.assertEqual(
+            parse(bom + raw).include_suggestions, ("테스트/**", "a\ufeffb")
+        )
+        self.assertEqual(parse_comparison(bom + raw, baseline).min_support, 7)
+
+    def test_utf8_bom_does_not_relax_encoding_or_json_validation(self) -> None:
+        for raw, message in (
+            (b"\xef\xbb\xbf\xef\xbb\xbf{}", "Invalid policy JSON"),
+            (b" \xef\xbb\xbf{}", "Invalid policy JSON"),
+            (b'\xef\xbb\xbf{"top":\xff}', "invalid byte at offset 10"),
+            (b'\xef\xbb\xbf{"top":1,"top":2}', "Duplicate policy key"),
+            (b'\xef\xbb\xbf{"top":0}', "must be positive"),
+            ('{"top":1}'.encode("utf-16"), "Policy must be UTF-8"),
+        ):
+            with self.subTest(raw=raw):
+                with self.assertRaisesRegex(PolicyError, message):
+                    parse(raw)
+                with self.assertRaisesRegex(PolicyError, message):
+                    parse_comparison(raw, Policy())
+
     def test_empty_comparison_preserves_every_effective_baseline_setting(self) -> None:
         baseline = Policy(
             history=900,

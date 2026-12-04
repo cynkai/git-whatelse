@@ -129,7 +129,7 @@ def load_comparison_policy(path: Path, baseline: Policy) -> Policy:
 
 def _parse(raw: bytes, defaults: Policy, *, comparison: bool) -> Policy:
     try:
-        text = raw.decode("utf-8")
+        text = raw.decode("utf-8").removeprefix("\ufeff")
     except UnicodeDecodeError as error:
         raise PolicyError(
             f"Policy must be UTF-8 (invalid byte at offset {error.start})."
