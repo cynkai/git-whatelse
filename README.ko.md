@@ -9,7 +9,7 @@
 Python 3.10 이상과 Git 2.31 이상이 필요합니다. 데모는 임시 저장소를 만들고 실행 후 정리합니다.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.22.0/git-whatelse.pyz
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.23.0/git-whatelse.pyz
 python3 git-whatelse.pyz demo
 ```
 
@@ -18,7 +18,7 @@ python3 git-whatelse.pyz demo
 ## 내 저장소에서 사용하기
 
 ```sh
-uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.22.0'
+uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.23.0'
 git whatelse                        # 스테이징한 변경 검토
 git whatelse --worktree             # 스테이징 전 변경과 새 파일까지 검토
 git whatelse --worktree --focus 'src/**'  # 소스 변경을 기준으로 추천
@@ -36,6 +36,8 @@ git whatelse replay --trials 30      # 과거 커밋에서 추천 적중률 확�
 `--broader`는 기본 추천 뒤에 남은 자리만 채웁니다. 추가 후보는 공동 변경 2회와 동반 수정 비율 20% 이상이어야 하며 같은 리프트 기준을 통과해야 합니다. 공개 저장소 7개의 커밋 420개를 평가했을 때 상위 3개 적중은 119회에서 186회로, 전체 표시 후보는 274개에서 754개로 늘었습니다. [벤치마크와 재현 방법](docs/benchmark.md)
 
 PR에서는 작업 요약에서 근거 커밋을 바로 열 수 있고, Action 입력으로 로컬과 같은 기준을 설정할 수 있습니다. [GitHub Actions 설정](README.md#use-in-a-pull-request)
+
+Action의 `suggestion-count`는 추천 개수를 제공합니다. `suggested-paths`는 작업 요약에 표시한 경로를 추천 순서대로 담은 JSON 배열입니다. 후속 단계에서 추천이 있을 때만 작업을 실행하거나 배열을 읽어 추가 검토에 사용할 수 있습니다. 추천이 없으면 `0`과 `[]`입니다. [후속 단계 예시](README.md#use-suggestions-in-later-workflow-steps)
 
 `--focus 'src/**'`를 쓰면 소스 변경을 기준으로 추천을 계산합니다. 다른 디렉터리의 테스트나 문서도 후보가 될 수 있고, 이미 수정한 파일은 전체 변경 목록을 기준으로 추천에서 제외합니다. 같은 패턴을 `explain`에 쓰거나 Action의 `focus: '["src/**"]'` 입력에 지정할 수 있습니다. [경로 예시](README.md#focus-on-part-of-a-change)
 

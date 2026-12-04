@@ -5,10 +5,14 @@ from __future__ import annotations
 import json
 import os
 import re
-import subprocess
 import sys
+from contextlib import ExitStack
 from pathlib import Path
 from urllib.parse import urlsplit
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from whatelse.cli import main as cli_main
+from whatelse.review import Review
 
 
 def repository_url(server: str, repository: str) -> str:
@@ -28,6 +32,28 @@ def repository_url(server: str, repository: str) -> str:
     return f"{parts.scheme}://{parts.netloc}/{repository}"
 
 
+def append_review(markdown: str, review: Review) -> None:
+    """Write one evaluation's summary and safely encoded Action outputs."""
+    paths = [suggestion.path for suggestion in review.suggestions]
+    records = (
+        f"suggestion-count={len(paths)}\n"
+        f"suggested-paths={json.dumps(paths, ensure_ascii=True, separators=(',', ':'))}\n"
+    )
+    with ExitStack() as stack:
+        summary = stack.enter_context(
+            Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8")
+        )
+        output_path = os.environ.get("GITHUB_OUTPUT")
+        output = (
+            stack.enter_context(Path(output_path).open("a", encoding="utf-8"))
+            if output_path is not None
+            else None
+        )
+        summary.write(markdown)
+        if output is not None:
+            output.write(records)
+
+
 def main() -> int:
     try:
         base = os.environ.get("WHATELSE_BASE", "")
@@ -37,13 +63,7 @@ def main() -> int:
         url = repository_url(
             os.environ["GITHUB_SERVER_URL"], os.environ["GITHUB_REPOSITORY"]
         )
-        launcher = Path(__file__).resolve().parents[1] / "git-whatelse"
         command = [
-            sys.executable,
-            "-I",
-            "-X",
-            "utf8",
-            str(launcher),
             "--markdown",
             f"--repository-url={url}",
             f"--base={base}",
@@ -101,21 +121,17 @@ def main() -> int:
             value = os.environ.get("WHATELSE_" + option.upper().replace("-", "_"), "")
             if value:
                 command.append(f"--{option}={value}")
-        result = subprocess.run(
-            command, capture_output=True, check=False, encoding="utf-8"
-        )
-        if result.returncode:
-            sys.stderr.write(result.stderr)
-            return result.returncode
-        with Path(os.environ["GITHUB_STEP_SUMMARY"]).open(
-            "a", encoding="utf-8"
-        ) as file:
-            file.write(result.stdout)
+        return cli_main(command, markdown_writer=append_review)
     except (OSError, ValueError, KeyError) as error:
         print(f"git whatelse action: {str(error)!a}", file=sys.stderr)
         return 2
-    return 0
 
 
 if __name__ == "__main__":
+    if sys.getfilesystemencoding() != "utf-8":
+        # Decode Git's path bytes in UTF-8 even when the runner's locale is ASCII.
+        os.execv(
+            sys.executable,
+            [sys.executable, "-I", "-X", "utf8", str(Path(__file__).resolve())],
+        )
     raise SystemExit(main())
