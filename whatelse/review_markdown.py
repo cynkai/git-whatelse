@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import sys
 from collections.abc import Sequence
 
 from .analysis import Suggestion
@@ -11,6 +12,15 @@ from .review import Review
 
 class MarkdownError(ValueError):
     """A Markdown report contains an invalid repository URL or evidence ID."""
+
+
+def write_markdown(markdown: str) -> None:
+    """Write UTF-8 Markdown even when the terminal uses another encoding."""
+    stream = getattr(sys.stdout, "buffer", None)
+    if stream is None:
+        sys.stdout.write(markdown)
+    else:
+        stream.write(markdown.encode("utf-8"))
 
 
 def code(value: str) -> str:
@@ -44,19 +54,20 @@ def normalize_repository_url(url: str) -> str:
     return "https://" + url[len("https://") :].removesuffix("/")
 
 
+def commit_reference(oid: str, url: str | None) -> str:
+    """Render a full commit ID or link it using an already normalized URL."""
+    if not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", oid):
+        raise MarkdownError("CLI returned an invalid evidence commit ID.")
+    return code(oid) if url is None else f"[{oid[:12]}]({url}/commit/{oid})"
+
+
 def suggestion_lines(
     suggestions: Sequence[Suggestion], url: str | None, *, numbered: bool = False
 ) -> list[str]:
     """Render ranked evidence using an already normalized repository URL."""
     lines: list[str] = []
     for position, item in enumerate(suggestions, 1):
-        evidence: list[str] = []
-        for oid in item.evidence:
-            if not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", oid):
-                raise MarkdownError("CLI returned an invalid evidence commit ID.")
-            evidence.append(
-                code(oid) if url is None else f"[{oid[:12]}]({url}/commit/{oid})"
-            )
+        evidence = [commit_reference(oid, url) for oid in item.evidence]
         marker = f"{position}." if numbered else "-"
         lines.extend(
             [

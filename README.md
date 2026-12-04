@@ -11,7 +11,7 @@
 Download the single-file CLI and run the built-in example. You need Python 3.10+ and Git 2.31+. The demo creates its own temporary repository and cleans it up when it finishes.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.26.0/git-whatelse.pyz
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.27.0/git-whatelse.pyz
 python3 git-whatelse.pyz demo
 ```
 
@@ -30,7 +30,7 @@ On your own repository, the evidence IDs open with `git show <id>`. The CLI read
 Install the Git subcommand with [uv](https://docs.astral.sh/uv/) or `pipx`. Git finds the installed `git-whatelse` executable on your PATH.
 
 ```sh
-uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.26.0'
+uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.27.0'
 ```
 
 | From a working tree | What you get |
@@ -57,6 +57,7 @@ uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.26.0'
 | `git whatelse replay --follow-renames` | Evaluate using exact moves recorded before each trial |
 | `git whatelse replay --compare broader` | Compare two settings on the same held-out trials |
 | `git whatelse replay --compare-policy candidate.json` | Compare one or more proposed ranking policies against the current settings |
+| `git whatelse replay --compare broader --markdown` | Share a replay or paired comparison as Markdown |
 | `git whatelse config` | Show the effective settings and where they came from |
 | `git whatelse --help` | Thresholds and history-window options |
 
@@ -375,6 +376,16 @@ git whatelse --base origin/main --markdown \
 
 Use the HTTPS web URL of a GitHub or GitHub Enterprise repository to include clickable commit evidence. Omit `--repository-url` to print full commit IDs you can look up locally. The command writes UTF-8 Markdown to standard output, ready to paste into a pull request or review note. It also works with staged edits and `--worktree`. Run `git whatelse demo --markdown` for an example.
 
+## Share a replay report as Markdown
+
+```sh
+git whatelse replay --compare broader --history 1200 --lookback 150 --trials 60 \
+  --diagnose --top-curve 3 --top-curve 5 --markdown \
+  --repository-url https://github.com/OWNER/REPO > whatelse-replay.md
+```
+
+The report records the history revision, trial sample, ranking settings and recovery metrics. Use `--compare-policy` for proposed policies, or omit the comparison to share a single run. The repository URL links the history revision to its commit. Use `--details --json` for individual trial predictions and evidence. [Click comparison example](docs/benchmark.md#evaluate-a-subset-of-hidden-files)
+
 ## Use in a pull request
 
 The GitHub Action writes the same Markdown report and clickable evidence commits to the workflow run's **job summary**. It needs read access to repository contents. Fetch full history so the action can find the merge base and earlier changes.
@@ -393,7 +404,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: cynkai/git-whatelse@v0.26.0
+      - uses: cynkai/git-whatelse@v0.27.0
         id: whatelse
 ```
 
@@ -406,7 +417,7 @@ Set `focus: '["src/**", "packages/ui/**"]'` under `with` to focus the Action on 
 Save a proposed policy such as `{"include-suggestions":["tests/**"]}` in `.github/whatelse-tests.json` in the checkout and pass its path to the Action.
 
 ```yaml
-      - uses: cynkai/git-whatelse@v0.26.0
+      - uses: cynkai/git-whatelse@v0.27.0
         id: whatelse
         with:
           compare-policies: '[".github/whatelse-tests.json"]'

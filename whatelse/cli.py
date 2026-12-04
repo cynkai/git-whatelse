@@ -30,6 +30,7 @@ from .review_markdown import (
     MarkdownError,
     normalize_repository_url,
     render_review_markdown,
+    write_markdown,
 )
 
 
@@ -289,7 +290,9 @@ def make_parser() -> argparse.ArgumentParser:
         "--json", action="store_true", help="emit a machine-readable report"
     )
     output.add_argument(
-        "--markdown", action="store_true", help="emit a Markdown review summary"
+        "--markdown",
+        action="store_true",
+        help="emit a Markdown review or replay summary",
     )
     parser.add_argument(
         "--repository-url",
@@ -462,8 +465,8 @@ def validate_flags(parser: argparse.ArgumentParser, args: argparse.Namespace) ->
         parser.error("--base applies to review mode, explain and config")
     if args.worktree and args.mode not in ("review", "explain"):
         parser.error("--worktree applies to review mode and explain")
-    if args.markdown and args.mode not in ("review", "demo"):
-        parser.error("--markdown applies to review and demo")
+    if args.markdown and args.mode not in ("review", "demo", "replay"):
+        parser.error("--markdown applies to review, demo and replay")
     if args.repository_url is not None:
         if not args.markdown:
             parser.error("--repository-url requires --markdown")
@@ -557,12 +560,8 @@ def _write_markdown(
 ) -> None:
     if writer is not None:
         writer(markdown, baseline)
-        return
-    stream = getattr(sys.stdout, "buffer", None)
-    if stream is None:
-        sys.stdout.write(markdown)
     else:
-        stream.write(markdown.encode("utf-8"))
+        write_markdown(markdown)
 
 
 def main(
@@ -622,6 +621,8 @@ def main(
                         diagnose=args.diagnose,
                         top_curve=tuple(args.top_curve or ()),
                         as_json=args.json,
+                        as_markdown=args.markdown,
+                        repository_url=args.repository_url,
                     ),
                 )
                 return 0

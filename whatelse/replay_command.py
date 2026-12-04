@@ -8,6 +8,8 @@ from dataclasses import asdict, replace
 from .analysis import Replay
 from .policy import Policy, load_comparison_policy
 from .replay_comparison import compare_replays
+from .replay_comparison_markdown import render_replay_comparison_markdown
+from .replay_markdown import render_replay_markdown
 from .replay_policies import (
     PolicyComparisons,
     ReplayOptions,
@@ -19,6 +21,7 @@ from .replay_policies import (
 )
 from .replay_run import ReplayProfile, comparison_profiles, run_replays
 from .repository import Repository
+from .review_markdown import write_markdown
 
 
 def show_replay(result: Replay, top: int) -> None:
@@ -78,20 +81,34 @@ def print_replay(
             compare_replays(scores[0], score, details=options.details)
             for score in scores[1:]
         )
-        print_comparisons(
-            PolicyComparisons(
-                comparisons=comparisons,
-                policies=(policy, *variants) if variants else (policy, policy),
-                profiles=profiles,
+        report = PolicyComparisons(
+            comparisons=comparisons,
+            policies=(policy, *variants) if variants else (policy, policy),
+            profiles=profiles,
+            history_tip=tip,
+            history_commits=history_commits,
+            shallow=shallow,
+            policy_source=source,
+        )
+        if options.as_markdown:
+            write_markdown(render_replay_comparison_markdown(report, options))
+        else:
+            print_comparisons(report, options)
+        return
+    score = scores[0]
+    if options.as_markdown:
+        write_markdown(
+            render_replay_markdown(
+                score,
+                policy,
+                options,
                 history_tip=tip,
                 history_commits=history_commits,
                 shallow=shallow,
                 policy_source=source,
-            ),
-            options,
+            )
         )
         return
-    score = scores[0]
     show_training = bool(
         options.lookback is not None
         or options.follow_renames

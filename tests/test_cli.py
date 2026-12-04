@@ -291,6 +291,52 @@ class CliTests(unittest.TestCase):
         self.assertEqual((score["trials"], score["covered"], score["hits"]), (4, 1, 1))
         self.assertNotIn("details", score)
 
+    def test_replay_markdown_shares_pinned_single_and_policy_reports(self) -> None:
+        with demo_repository() as root:
+            anchor = git(root, "rev-parse", "HEAD")
+            (root / "policy [alt].json").write_text('{"top":1}', encoding="utf-8")
+            args = (
+                "replay",
+                "--revision",
+                anchor,
+                "--lookback",
+                "2",
+                "--trials",
+                "2",
+                "--hidden-path",
+                "**",
+                "--diagnose",
+                "--top-curve",
+                "1",
+                "--markdown",
+            )
+            single = cli(root, *args)
+            linked = cli(
+                root,
+                *args,
+                "--repository-url",
+                "https://github.com/example/project/",
+                "--compare-policy",
+                "policy [alt].json",
+            )
+            pair = cli(root, *args, "--compare", "broader")
+
+        for result in (single, linked, pair):
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("hidden-file outcomes", result.stdout.lower())
+            self.assertIn("recovery by recommendation limit", result.stdout.lower())
+        self.assertTrue(single.stdout.startswith("### Git Whatelse replay\n"))
+        self.assertIn(f"<code>{anchor}</code>", single.stdout)
+        self.assertTrue(
+            linked.stdout.startswith("### Git Whatelse replay comparison\n")
+        )
+        self.assertIn(
+            f"[{anchor[:12]}](https://github.com/example/project/commit/{anchor})",
+            linked.stdout,
+        )
+        self.assertIn("<code>policy &#91;alt&#93;&#46;json</code>", linked.stdout)
+        self.assertIn("Gained", pair.stdout)
+
     def test_review_compares_independent_policies_on_the_same_focused_diff(
         self,
     ) -> None:
@@ -1424,7 +1470,8 @@ class CliTests(unittest.TestCase):
                 ((), "git whatelse:"),
                 (("replay", "--base", "main"), "--base applies"),
                 (("--trials", "1"), "--trials requires"),
-                (("replay", "--markdown"), "--markdown applies"),
+                (("config", "--markdown"), "--markdown applies"),
+                (("replay", "--markdown", "--details"), "--details requires"),
                 (("--markdown", "--json"), "not allowed with argument"),
                 (
                     ("--repository-url", "https://github.com/owner/repo"),

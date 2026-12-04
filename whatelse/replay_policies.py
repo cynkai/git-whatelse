@@ -28,6 +28,8 @@ class ReplayOptions:
     diagnose: bool
     top_curve: tuple[int, ...]
     as_json: bool
+    as_markdown: bool = False
+    repository_url: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -39,6 +41,18 @@ class PolicyComparisons:
     history_commits: int
     shallow: bool
     policy_source: str | None
+
+
+REPLAY_STATUS_LABELS: dict[ReplayStatus, str] = {
+    "recommended": "Recovered in the shortlist",
+    "untracked": "Absent from the first parent",
+    "excluded": "Matched an exclusion",
+    "outside_inclusions": "Outside suggestion inclusions",
+    "unseen_in_history": "Unseen in eligible history",
+    "no_cochanges": "No eligible co-changes",
+    "below_threshold": "Below ranking thresholds",
+    "outside_top": "Qualified and ranked below the shortlist",
+}
 
 
 def fraction(numerator: int, denominator: int) -> str:
@@ -62,22 +76,12 @@ def show_trial_filters(options: ReplayOptions) -> None:
 def show_diagnostics(
     counts: dict[ReplayStatus, int], heading: str = "Hidden-file outcomes"
 ) -> None:
-    labels: dict[ReplayStatus, str] = {
-        "recommended": "Recovered in the shortlist",
-        "untracked": "Absent from the first parent",
-        "excluded": "Matched an exclusion",
-        "outside_inclusions": "Outside suggestion inclusions",
-        "unseen_in_history": "Unseen in eligible history",
-        "no_cochanges": "No eligible co-changes",
-        "below_threshold": "Below ranking thresholds",
-        "outside_top": "Qualified and ranked below the shortlist",
-    }
     print(f"\n{heading}")
     if not any(counts.values()):
         print("No trials.")
     for status, count in counts.items():
         if count:
-            print(f"  {count:>4}  {labels[status]}")
+            print(f"  {count:>4}  {REPLAY_STATUS_LABELS[status]}")
 
 
 def show_top_curve(
