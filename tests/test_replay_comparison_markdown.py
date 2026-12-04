@@ -127,6 +127,118 @@ def _detailed_result() -> PolicyComparisons:
 
 
 class ReplayComparisonMarkdownTests(unittest.TestCase):
+    def test_reranked_uses_displayed_positions_without_changing_the_sample(
+        self,
+    ) -> None:
+        result = _detailed_result()
+        original = result.comparisons[0]
+        assert original.details is not None
+        suggestion = Suggestion(
+            "up.py", "trigger.py", 3, 4, 3, 10, 0.75, 2.5, ("e" * 40,)
+        )
+        improved = PairedTrial(
+            "5" * 40,
+            "up.py",
+            ("trigger.py",),
+            "both_hit",
+            ("one.py", "two.py", "up.py"),
+            ("up.py", "one.py", "two.py"),
+            (),
+            (),
+            14,
+            12,
+            11,
+            "recommended",
+            "recommended",
+            ReplayEvidence(suggestion, 1, ()),
+            ReplayEvidence(suggestion, 4, ()),
+        )
+        worsened = replace(
+            improved,
+            oid="6" * 40,
+            hidden="down.py",
+            baseline_suggestions=("down.py", "one.py", "two.py"),
+            variant_suggestions=("one.py", "two.py", "down.py"),
+            baseline_hidden_evidence=ReplayEvidence(
+                replace(suggestion, path="down.py"), 4, ()
+            ),
+            variant_hidden_evidence=ReplayEvidence(
+                replace(suggestion, path="down.py"), 1, ()
+            ),
+        )
+        tied = replace(
+            improved,
+            oid="7" * 40,
+            hidden="tied.py",
+            baseline_suggestions=("one.py", "tied.py", "two.py"),
+            variant_suggestions=("two.py", "tied.py", "one.py"),
+            baseline_hidden_evidence=ReplayEvidence(
+                replace(suggestion, path="tied.py"), 1, ()
+            ),
+            variant_hidden_evidence=ReplayEvidence(
+                replace(suggestion, path="tied.py"), 4, ()
+            ),
+        )
+        compared = replace(
+            original,
+            trials=7,
+            baseline=replace(original.baseline, hits=5, covered=6, suggestions=13),
+            variant=replace(original.variant, hits=5, covered=6, suggestions=13),
+            both_hit=4,
+            details=(*original.details, improved, worsened, tied),
+        )
+        result = replace(result, comparisons=(compared,))
+        for diagnose in (False, True):
+            with self.subTest(diagnose=diagnose):
+                options = replace(_options(), details=True, diagnose=diagnose)
+                full = render_replay_comparison_markdown(result, options)
+
+                filtered = render_replay_comparison_markdown(
+                    result, replace(options, detail_outcome="reranked")
+                )
+
+                summary = "<summary>Trial details (2 of 7, reranked)</summary>"
+                self.assertIn(summary, filtered)
+                table_rows = _table_rows(filtered.split(summary, 1)[1])
+                self.assertEqual(
+                    table_rows[0][3:6],
+                    [
+                        "Co-change outcome",
+                        "Hidden path position",
+                        "Baseline predictions",
+                    ],
+                )
+                rows = table_rows[2:]
+                self.assertEqual(
+                    [row[0] for row in rows], [code("5" * 40), code("6" * 40)]
+                )
+                self.assertEqual([row[3] for row in rows], ["Both hit", "Both hit"])
+                self.assertEqual([row[4] for row in rows], ["3 → 1", "1 → 3"])
+                self.assertNotIn("Hidden path position", full)
+                self.assertEqual(
+                    re.sub(r"<details>.*?</details>", "", filtered, flags=re.DOTALL),
+                    re.sub(r"<details>.*?</details>", "", full, flags=re.DOTALL),
+                )
+                self.assertEqual(result.comparisons[0], compared)
+
+    def test_reranked_has_explicit_empty_results_for_ties_and_empty_samples(
+        self,
+    ) -> None:
+        result = _detailed_result()
+        zero = ReplayMetrics(0, 0, 0, 0, 0, 0)
+        empty = ReplayComparison(0, zero, zero, 0, 0, 0, 0, ())
+        for comparison in (result.comparisons[0], empty):
+            with self.subTest(trials=comparison.trials):
+                filtered = render_replay_comparison_markdown(
+                    replace(result, comparisons=(comparison,)),
+                    replace(_options(), details=True, detail_outcome="reranked"),
+                )
+                summary = f"<summary>Trial details (0 of {comparison.trials}, reranked)</summary>"
+                self.assertIn(summary, filtered)
+                body = filtered.split(summary, 1)[1].split("</details>", 1)[0]
+                self.assertIn("No trials match this outcome filter.", body)
+                self.assertEqual(_table_rows(body), [])
+
     def test_outcome_filters_keep_matching_rows_in_order_and_preserve_summaries(
         self,
     ) -> None:
