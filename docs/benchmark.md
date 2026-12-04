@@ -262,3 +262,5 @@ The groups use the selected trials after the path filters and skip offset. Each 
 Add `--min-net-hits 0 --max-lost-hits 0` to the same Click comparison. The test-only and top-five policies pass. The top-two policy fails both limits because it loses four baseline hits and gains zero. When all three candidates are supplied, the command exits with status 1 after writing the report.
 
 Use `--min-net-hits -4 --max-lost-hits 4` with the same comparison to allow that result. The thresholds are inclusive.
+
+Add `--min-trials 30` to require all 30 evaluated trials. With `--history 160 --lookback 150` on the same Click comparison, only two trials match the hidden-path filter and have a full training window. The report shows the two evaluated trials and the command exits with status 1.
