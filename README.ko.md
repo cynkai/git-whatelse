@@ -9,7 +9,7 @@
 Python 3.10 이상과 Git 2.31 이상이 필요합니다. 데모는 임시 저장소를 만들고 실행 후 정리합니다.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.35.0/git-whatelse.pyz
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.36.0/git-whatelse.pyz
 python3 git-whatelse.pyz demo
 ```
 
@@ -18,7 +18,7 @@ python3 git-whatelse.pyz demo
 ## 내 저장소에서 사용하기
 
 ```sh
-uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.35.0'
+uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.36.0'
 git whatelse                        # 스테이징한 변경 검토
 git whatelse --worktree             # 스테이징 전 변경과 새 파일까지 검토
 git whatelse --worktree --focus 'src/**'  # 소스 변경을 기준으로 추천
@@ -29,7 +29,7 @@ git whatelse --json                 # 파일별 점수와 근거 커밋 출력
 git whatelse replay --trials 30      # 과거 커밋에서 추천 적중률 확인
 ```
 
-릴리스의 wheel 파일을 내려받아 `uv tool install --offline ./git_whatelse-0.35.0-py3-none-any.whl`로 설치할 수 있습니다. 릴리스의 `SHA256SUMS`에는 wheel과 단일 실행 파일의 체크섬이 함께 제공됩니다. [릴리스 파일](https://github.com/cynkai/git-whatelse/releases/tag/v0.35.0)
+릴리스의 wheel 파일을 내려받아 `uv tool install --offline ./git_whatelse-0.36.0-py3-none-any.whl`로 설치할 수 있습니다. 릴리스의 `SHA256SUMS`에는 wheel과 단일 실행 파일의 체크섬이 함께 제공됩니다. [릴리스 파일](https://github.com/cynkai/git-whatelse/releases/tag/v0.36.0)
 
 기본값은 최근 커밋 최대 500개, 공동 변경 3회 이상, 동반 수정 비율 60% 이상, 평소 빈도 대비 1.2배 이상입니다. 후보 파일은 세 개까지 보여줍니다. 근거가 충분하지 않으면 빈 목록을 반환합니다. 실제 수정이 필요한지는 해당 커밋과 현재 변경을 보고 판단할 수 있습니다.
 
@@ -144,7 +144,7 @@ Markdown 비교 보고서에서 `--detail-outcome changed`를 지정하면 공�
 
 ## CI에서 리플레이 비교 결과 확인하기
 
-비교 명령에 `--min-net-hits 0 --max-lost-hits 0`을 추가하면 새로 얻은 적중에서 잃은 적중을 뺀 값과, 기준 정책이 맞혔으나 후보가 놓친 회차 수를 각각 검사합니다. 기준을 충족하면 종료 코드 `0`을 반환합니다. 후보가 기준에 미달하거나 평가 표본이 비어 있으면 보고서는 표준 출력으로 제공하고 사유는 표준 오류로 출력한 뒤 `1`을 반환합니다. [명령 예시](README.md#check-replay-comparisons-in-ci)
+비교 명령에 `--min-trials 30`을 추가하면 필터와 건너뛰기 조건을 적용한 뒤 실제로 평가한 회차가 30개 이상인지 검사합니다. `--min-net-hits`와 `--max-lost-hits`는 표본 기준을 충족한 뒤 순적중과 잃은 적중을 검사합니다. 기준을 충족하면 종료 코드 `0`을 반환합니다. 기준에 미달하거나 표본이 비어 있으면 보고서는 표준 출력으로 제공하고 사유는 표준 오류로 출력한 뒤 `1`을 반환합니다. [명령 예시](README.md#check-replay-comparisons-in-ci)
 
 ## 특정 파일의 추천 이유 확인하기
 

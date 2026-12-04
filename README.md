@@ -11,7 +11,7 @@
 Download the single-file CLI and run the built-in example. You need Python 3.10+ and Git 2.31+. The demo creates its own temporary repository and cleans it up when it finishes.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.35.0/git-whatelse.pyz
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.36.0/git-whatelse.pyz
 python3 git-whatelse.pyz demo
 ```
 
@@ -30,14 +30,14 @@ On your own repository, the evidence IDs open with `git show <id>`. The CLI read
 Install the Git subcommand with [uv](https://docs.astral.sh/uv/) or `pipx`. Git finds the installed `git-whatelse` executable on your PATH.
 
 ```sh
-uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.35.0'
+uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.36.0'
 ```
 
 For installation without an index, download the wheel from the release and install it locally. The release also provides `SHA256SUMS` for checking the wheel and the standalone executable.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.35.0/git_whatelse-0.35.0-py3-none-any.whl
-uv tool install --offline ./git_whatelse-0.35.0-py3-none-any.whl
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.36.0/git_whatelse-0.36.0-py3-none-any.whl
+uv tool install --offline ./git_whatelse-0.36.0-py3-none-any.whl
 ```
 
 | From a working tree | What you get |
@@ -409,17 +409,20 @@ Use `--detail-outcome reranked` to find trials where both policies recovered the
 
 ```sh
 git whatelse replay --revision REF --lookback 150 --trials 30 \
-  --compare-policy candidate.json --min-net-hits 0 --max-lost-hits 0 \
+  --compare-policy candidate.json --min-trials 30 \
+  --min-net-hits 0 --max-lost-hits 0 \
   --json > whatelse-replay.json
 ```
 
-`--min-net-hits` sets the minimum for gained hits minus lost hits. It accepts negative values. `--max-lost-hits` limits how many baseline hits a candidate can lose, even when it gains hits in other trials. You can use either or both with `--compare` or `--compare-policy`. Each candidate must meet the selected limits on the full sample.
+`--min-trials` requires a minimum number of evaluated trials after skipping and filtering. Use it on its own or with the hit limits. `--min-net-hits` sets the minimum for gained hits minus lost hits and accepts negative values. `--max-lost-hits` limits how many baseline hits a candidate can lose, even when it gains hits in other trials. Use these options with `--compare` or `--compare-policy`.
 
-The command writes the regular report to standard output. It exits with status 1 and explains the failures on standard error if a comparison misses a limit or evaluates zero trials. Successful comparisons exit with status 0. Invalid input or Git errors use status 2. [Click CI check example](docs/benchmark.md#check-candidate-performance-in-ci)
+The command writes the regular report to standard output and checks the sample size before checking candidate hit limits. A missed limit or an empty sample exits with status 1 and explains the result on standard error. Successful comparisons exit with status 0. Invalid input or Git errors use status 2. [Click CI check example](docs/benchmark.md#check-candidate-performance-in-ci)
 
 ## Use in a pull request
 
 The GitHub Action writes the same Markdown report and clickable evidence commits to the workflow run's **job summary**. It needs read access to repository contents. Fetch full history so the action can find the merge base and earlier changes.
+
+If a shallow checkout lacks a usable base, the Action explains how to use `fetch-depth: 0` and check the base ref. [GitHub checkout history options](https://github.com/actions/checkout#fetch-all-history-for-all-tags-and-branches)
 
 ```yaml
 name: Companion files
@@ -435,7 +438,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: cynkai/git-whatelse@v0.35.0
+      - uses: cynkai/git-whatelse@v0.36.0
         id: whatelse
 ```
 
@@ -448,7 +451,7 @@ Set `focus: '["src/**", "packages/ui/**"]'` under `with` to focus the Action on 
 If the checkout step sets `path: source`, set `working-directory: source` on Git Whatelse. Use the checkout root relative to the workflow workspace. Focus patterns, candidate policy paths and suggested paths are relative to the selected repository. [GitHub checkout path examples](https://github.com/actions/checkout#checkout-multiple-repos-side-by-side)
 
 ```yaml
-      - uses: cynkai/git-whatelse@v0.35.0
+      - uses: cynkai/git-whatelse@v0.36.0
         with:
           working-directory: source
 ```
@@ -460,7 +463,7 @@ For a checkout of another repository, also supply `base` from that checkout and 
 Save a proposed policy such as `{"include-suggestions":["tests/**"]}` in `.github/whatelse-tests.json` in the checkout and pass its path to the Action.
 
 ```yaml
-      - uses: cynkai/git-whatelse@v0.35.0
+      - uses: cynkai/git-whatelse@v0.36.0
         id: whatelse
         with:
           compare-policies: '[".github/whatelse-tests.json"]'
@@ -518,5 +521,7 @@ python3 git-whatelse demo
 python3 scripts/build_zipapp.py dist/git-whatelse.pyz
 uv build --wheel --out-dir dist
 ```
+
+Set the distribution version in `whatelse/__init__.py`. The CLI and wheel metadata read the same version. [Setuptools dynamic version metadata](https://setuptools.pypa.io/en/stable/userguide/pyproject_config.html#dynamic-metadata)
 
 The test suite uses real disposable Git repositories and the Python standard library. Contributions are welcome, especially small histories that reproduce a surprising recommendation. [Open an issue](https://github.com/cynkai/git-whatelse/issues) · [MIT license](LICENSE)

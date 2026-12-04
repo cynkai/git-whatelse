@@ -429,6 +429,12 @@ def make_parser() -> argparse.ArgumentParser:
         help="compare a JSON ranking policy in review or replay. Repeat for more policies.",
     )
     parser.add_argument(
+        "--min-trials",
+        type=int,
+        metavar="N",
+        help="require at least N evaluated trials for replay comparison criteria",
+    )
+    parser.add_argument(
         "--min-net-hits",
         type=int,
         metavar="N",
@@ -532,6 +538,13 @@ def validate_flags(parser: argparse.ArgumentParser, args: argparse.Namespace) ->
     )
     if args.max_lost_hits is not None and args.max_lost_hits < 0:
         parser.error("--max-lost-hits requires a nonnegative integer")
+    if args.min_trials is not None:
+        if args.min_trials < 1:
+            parser.error("--min-trials requires a positive integer")
+        if not is_replay_comparison:
+            parser.error(
+                "--min-trials requires replay with --compare or --compare-policy"
+            )
     if (
         args.min_net_hits is not None or args.max_lost_hits is not None
     ) and not is_replay_comparison:
@@ -673,6 +686,7 @@ def main(
                         repository_url=args.repository_url,
                         detail_outcome=args.detail_outcome,
                         group_trials=args.group_trials,
+                        min_trials=args.min_trials,
                         min_net_hits=args.min_net_hits,
                         max_lost_hits=args.max_lost_hits,
                     ),

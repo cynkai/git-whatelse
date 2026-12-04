@@ -49,6 +49,11 @@ jobs:
               sys.executable, "dist/git-whatelse.pyz", "demo", "--json",
           ])
           assert json.loads(installed) == json.loads(standalone)
+          version = f"git whatelse {metadata['Version']}"
+          assert subprocess.check_output(["git", "whatelse", "--version"], text=True).strip() == version
+          assert subprocess.check_output([
+              sys.executable, "dist/git-whatelse.pyz", "--version",
+          ], text=True).strip() == version
       - run: git whatelse demo --markdown --repository-url https://github.com/example/project
       - run: git whatelse replay --revision HEAD --lookback 2 --skip-trials 1 --tracked-only --broader --details --json
       - run: git whatelse replay --revision HEAD --lookback 2 --follow-renames --broader --details --json
@@ -72,7 +77,8 @@ jobs:
           assert report["baseline_settings"]["top"] == 3
           assert report["variant_settings"]["top"] == 5
           passing = subprocess.run([
-              *command, "--min-net-hits", str(-report["trials"]),
+              *command, "--min-trials", str(report["trials"]),
+              "--min-net-hits", str(-report["trials"]),
               "--max-lost-hits", str(report["trials"]),
           ], capture_output=True, text=True)
           assert passing.returncode == 0, passing.stderr
@@ -85,6 +91,14 @@ jobs:
           assert failing.returncode == 1, failing.stderr
           assert json.loads(failing.stdout) == report
           assert "below minimum 99" in failing.stderr
+          insufficient = subprocess.run([
+              *command, "--min-trials", str(report["trials"] + 1),
+              "--min-net-hits", "99",
+          ], capture_output=True, text=True)
+          assert insufficient.returncode == 1, insufficient.stderr
+          assert json.loads(insufficient.stdout) == report
+          assert "replay criteria could not be evaluated (selected" in insufficient.stderr
+          assert "below minimum 99" not in insufficient.stderr
           batch = json.loads(subprocess.check_output([
               *command, "--compare-policy", str(alternative), "--focus", "**",
               "--hidden-path", "**", "--diagnose", "--details",
@@ -307,3 +321,22 @@ jobs:
           assert report["changed"] is True
           assert candidate["comparison_policy"] == "skip-test.json"
           assert candidate["removed"] == ["companion-test.txt"]
+      - name: Diagnose a shallow checkout that lacks the comparison base
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          WHATELSE_BASE: ${{ steps.nested_fixture.outputs.base }}
+          WHATELSE_WORKING_DIRECTORY: .whatelse shallow checkout
+        run: |
+          set -euo pipefail
+          git clone -q --no-local --depth 1 ".whatelse nested checkout" "$WHATELSE_WORKING_DIRECTORY"
+          test "$(git -C "$WHATELSE_WORKING_DIRECTORY" rev-parse --is-shallow-repository)" = true
+          scratch="$(mktemp -d "$RUNNER_TEMP/whatelse-shallow.XXXXXX")"
+          status=0
+          GITHUB_OUTPUT="$scratch/output" GITHUB_STEP_SUMMARY="$scratch/summary" \
+            python3 -I -X utf8 scripts/action_summary.py 2>"$scratch/stderr" || status=$?
+          cat "$scratch/stderr"
+          test "$status" -eq 2
+          [[ $(<"$scratch/stderr") == *"Set fetch-depth: 0"* ]]
+          test ! -e "$scratch/output"
+          test ! -e "$scratch/summary"

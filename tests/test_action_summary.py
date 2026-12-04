@@ -6,7 +6,6 @@ import sys
 import unittest
 from dataclasses import replace
 from pathlib import Path
-from shutil import copytree
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
@@ -22,6 +21,121 @@ SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "action_summary.py"
 
 
 class ActionSummaryTests(unittest.TestCase):
+    def test_shallow_checkout_failure_explains_full_history_fix(self) -> None:
+        with demo_repository() as original, TemporaryDirectory() as temporary:
+            env = demo_environment()
+            base = subprocess.check_output(
+                ["git", "rev-parse", "HEAD"], cwd=original, env=env, text=True
+            ).strip()
+            subprocess.run(
+                ["git", "commit", "-qm", "Parser edit"],
+                cwd=original,
+                env=env,
+                check=True,
+            )
+            workspace = Path(temporary)
+            shallow = workspace / "shallow"
+            full = workspace / "full"
+            for destination, options in ((shallow, ["--depth=1"]), (full, [])):
+                subprocess.run(
+                    ["git", "clone", *options, original.as_uri(), str(destination)],
+                    env=env,
+                    check=True,
+                    capture_output=True,
+                )
+            summary = workspace / "summary.md"
+            output = workspace / "output.txt"
+            env.update(
+                WHATELSE_BASE=base,
+                GITHUB_SERVER_URL="https://github.com",
+                GITHUB_REPOSITORY="example/project",
+                GITHUB_STEP_SUMMARY=str(summary),
+                GITHUB_OUTPUT=str(output),
+                GITHUB_WORKSPACE=str(workspace),
+                WHATELSE_WORKING_DIRECTORY="shallow",
+            )
+            for fetched_base in (False, True):
+                with self.subTest(fetched_base=fetched_base):
+                    if fetched_base:
+                        subprocess.run(
+                            ["git", "fetch", "--depth=1", "origin", base],
+                            cwd=shallow,
+                            env=env,
+                            check=True,
+                            capture_output=True,
+                        )
+                        subprocess.run(
+                            ["git", "cat-file", "-e", base],
+                            cwd=shallow,
+                            env=env,
+                            check=True,
+                        )
+                    summary.write_text("existing summary", encoding="utf-8")
+                    output.write_text("existing output", encoding="utf-8")
+                    result = subprocess.run(
+                        [sys.executable, "-I", str(SCRIPT)],
+                        cwd=workspace,
+                        env=env,
+                        check=False,
+                        capture_output=True,
+                        text=True,
+                    )
+                    self.assertEqual(result.returncode, 2)
+                    self.assertIn("git whatelse:", result.stderr)
+                    self.assertIn(
+                        "Set fetch-depth: 0 on actions/checkout", result.stderr
+                    )
+                    self.assertIn(
+                        "verify base names an available commit or ref", result.stderr
+                    )
+                    self.assertEqual(summary.read_text(), "existing summary")
+                    self.assertEqual(output.read_text(), "existing output")
+            summary.write_text("", encoding="utf-8")
+            output.write_text("", encoding="utf-8")
+            repaired = subprocess.run(
+                [sys.executable, "-I", str(SCRIPT)],
+                cwd=workspace,
+                env={**env, "WHATELSE_WORKING_DIRECTORY": "full"},
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(repaired.returncode, 0, repaired.stderr)
+            self.assertNotIn("fetch-depth", repaired.stderr)
+            self.assertIn("4/5 commits (80%)", summary.read_text(encoding="utf-8"))
+            self.assertIn("suggestion-count=1", output.read_text())
+
+    def test_checkout_hint_is_absent_for_unrelated_input_errors(self) -> None:
+        with demo_repository() as original, TemporaryDirectory() as temporary:
+            env = demo_environment()
+            shallow = Path(temporary) / "shallow"
+            subprocess.run(
+                ["git", "clone", "--depth=1", original.as_uri(), str(shallow)],
+                env=env,
+                check=True,
+                capture_output=True,
+            )
+            env.update(
+                GITHUB_SERVER_URL="https://github.com",
+                GITHUB_REPOSITORY="example/project",
+            )
+            for cwd, overrides in (
+                (shallow, {"WHATELSE_BASE": "HEAD", "WHATELSE_TOP": "0"}),
+                (original, {"WHATELSE_BASE": "missing-ref"}),
+            ):
+                with self.subTest(cwd=cwd):
+                    result = subprocess.run(
+                        [sys.executable, "-I", str(SCRIPT)],
+                        cwd=cwd,
+                        env={**env, **overrides},
+                        check=False,
+                        capture_output=True,
+                        text=True,
+                    )
+                    self.assertEqual(result.returncode, 2)
+                    self.assertNotIn("fetch-depth", result.stderr)
+                    self.assertNotIn("Traceback", result.stderr)
+
     def test_nested_checkout_reads_its_policy_and_returns_action_outputs(self) -> None:
         with demo_repository() as original, TemporaryDirectory() as temporary:
             env = demo_environment()
@@ -36,7 +150,12 @@ class ActionSummaryTests(unittest.TestCase):
             )
             workspace = Path(temporary)
             checkout = workspace / "app source"
-            copytree(original, checkout)
+            subprocess.run(
+                ["git", "clone", "--no-local", original.as_uri(), str(checkout)],
+                env=env,
+                check=True,
+                capture_output=True,
+            )
             (checkout / "candidate.json").write_text(
                 '{"min-support": 99}', encoding="utf-8"
             )

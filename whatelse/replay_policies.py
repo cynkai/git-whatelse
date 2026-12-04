@@ -37,6 +37,7 @@ class ReplayOptions:
     group_trials: int | None = None
     min_net_hits: int | None = None
     max_lost_hits: int | None = None
+    min_trials: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
