@@ -6,7 +6,7 @@ import argparse
 import json
 import math
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, fields, replace
 from pathlib import Path
 
@@ -544,7 +544,11 @@ def show_config(policy: Policy, source: str | None, *, as_json: bool) -> None:
         print(json.dumps(settings, indent=2))
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def main(
+    argv: Sequence[str] | None = None,
+    *,
+    markdown_writer: Callable[[str, Review], None] | None = None,
+) -> int:
     parser = make_parser()
     args = parser.parse_intermixed_args(argv)
     validate_flags(parser, args)
@@ -634,11 +638,14 @@ def main(argv: Sequence[str] | None = None) -> int:
                 exclude_suggestions=policy.exclude_suggestions,
                 include_suggestions=policy.include_suggestions,
             )
-            stream = getattr(sys.stdout, "buffer", None)
-            if stream is None:
-                sys.stdout.write(markdown)
+            if markdown_writer is not None:
+                markdown_writer(markdown, result)
             else:
-                stream.write(markdown.encode("utf-8"))
+                stream = getattr(sys.stdout, "buffer", None)
+                if stream is None:
+                    sys.stdout.write(markdown)
+                else:
+                    stream.write(markdown.encode("utf-8"))
             return 0
     except (GitError, PolicyError, ReplayComparisonError, MarkdownError) as error:
         print(f"git whatelse: {visible(str(error))}", file=sys.stderr)

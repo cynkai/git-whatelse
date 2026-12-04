@@ -42,10 +42,18 @@ inputs:
   max-files:
     description: Maximum paths in an eligible historical commit (CLI default 25)
     required: false
+outputs:
+  suggestion-count:
+    description: Number of ranked companion files suggested by the review
+    value: ${{ steps.review.outputs['suggestion-count'] }}
+  suggested-paths:
+    description: JSON array of suggested repository-relative paths in rank order
+    value: ${{ steps.review.outputs['suggested-paths'] }}
 runs:
   using: composite
   steps:
     - name: Review companion files
+      id: review
       shell: bash
       env:
         WHATELSE_BASE: ${{ inputs.base }}
@@ -61,4 +69,4 @@ runs:
         WHATELSE_MIN_CONFIDENCE: ${{ inputs.min-confidence }}
         WHATELSE_MIN_LIFT: ${{ inputs.min-lift }}
         WHATELSE_MAX_FILES: ${{ inputs.max-files }}
-      run: python3 -I "$GITHUB_ACTION_PATH/scripts/action_summary.py"
+      run: python3 -I -X utf8 "$GITHUB_ACTION_PATH/scripts/action_summary.py"

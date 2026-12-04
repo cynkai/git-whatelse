@@ -122,8 +122,21 @@ jobs:
           assert report["matched_patterns"] == ["**/*.lock"]
           '
       - uses: ./
+        id: review
         if: runner.os == 'Linux'
         with:
           base: ${{ steps.fixture.outputs.base }}
           focus: '[".whatelse-ci/moved.txt"]'
           include-suggestions: '[".whatelse-ci/*.txt"]'
+      - name: Check composite review outputs
+        if: runner.os == 'Linux'
+        shell: python
+        env:
+          WHATELSE_SUGGESTION_COUNT: ${{ steps.review.outputs['suggestion-count'] }}
+          WHATELSE_SUGGESTED_PATHS: ${{ steps.review.outputs['suggested-paths'] }}
+        run: |
+          import json
+          import os
+          assert os.environ["WHATELSE_SUGGESTION_COUNT"] == "1"
+          assert json.loads(os.environ["WHATELSE_SUGGESTED_PATHS"]) == [".whatelse-ci/test.txt"]
+          print("Composite outputs contain the one expected ranked companion")

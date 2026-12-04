@@ -1,5 +1,6 @@
 import html
 import json
+import os
 import subprocess
 import sys
 import unittest
@@ -16,6 +17,154 @@ SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "action_summary.py"
 
 
 class ActionSummaryTests(unittest.TestCase):
+    def test_action_outputs_preserve_ranking_and_append_empty_results(self) -> None:
+        with demo_repository() as root, TemporaryDirectory() as temporary:
+            env = demo_environment()
+            (root / "tests/secondary.py").write_text(
+                "# Another companion\n", encoding="utf-8"
+            )
+            for args in (
+                ("add", "tests/secondary.py"),
+                ("commit", "-qm", "Learn another companion"),
+            ):
+                subprocess.run(["git", *args], cwd=root, env=env, check=True)
+            base = subprocess.check_output(
+                ["git", "rev-parse", "HEAD"], cwd=root, env=env, text=True
+            ).strip()
+            with (root / "src/parser.py").open("a", encoding="utf-8") as source:
+                source.write("\n# Review another parser change\n")
+            subprocess.run(
+                ["git", "commit", "-qam", "Edit parser"], cwd=root, env=env, check=True
+            )
+            summary = Path(temporary) / "summary.md"
+            output = Path(temporary) / "output.txt"
+            env.update(
+                WHATELSE_BASE=base,
+                WHATELSE_MIN_SUPPORT="1",
+                WHATELSE_MIN_CONFIDENCE="0",
+                WHATELSE_MIN_LIFT="0.01",
+                GITHUB_SERVER_URL="https://github.com",
+                GITHUB_REPOSITORY="example/project",
+                GITHUB_STEP_SUMMARY=str(summary),
+                GITHUB_OUTPUT=str(output),
+            )
+            for overrides, paths in (
+                ({}, ["tests/test_parser.py", "tests/secondary.py"]),
+                ({"WHATELSE_TOP": "1"}, ["tests/test_parser.py"]),
+                ({"WHATELSE_MIN_SUPPORT": "99"}, []),
+            ):
+                with self.subTest(overrides=overrides):
+                    summary.write_text("Existing summary\n", encoding="utf-8")
+                    output.write_text("existing=value\n", encoding="utf-8")
+                    result = subprocess.run(
+                        [sys.executable, "-I", str(SCRIPT)],
+                        cwd=root,
+                        env={**env, **overrides},
+                        check=False,
+                        capture_output=True,
+                        text=True,
+                    )
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stdout, "")
+                    self.assertTrue(
+                        summary.read_text(encoding="utf-8").startswith(
+                            "Existing summary\n### Git Whatelse\n"
+                        )
+                    )
+                    self.assertEqual(
+                        output.read_text(encoding="utf-8"),
+                        "existing=value\n"
+                        f"suggestion-count={len(paths)}\n"
+                        f"suggested-paths={json.dumps(paths, separators=(',', ':'))}\n",
+                    )
+
+    @unittest.skipUnless(
+        os.name == "posix", "Control characters in filenames require Unix"
+    )
+    def test_action_outputs_escape_control_and_unicode_filename_as_one_json_record(
+        self,
+    ) -> None:
+        with demo_repository() as root, TemporaryDirectory() as temporary:
+            env = demo_environment()
+            subprocess.run(
+                ["git", "restore", "--staged", "--worktree", "src/parser.py"],
+                cwd=root,
+                env=env,
+                check=True,
+            )
+            name = 'tests/검사\nsuggestion-count=99\r\t"\\\x1b\u2028.py'
+            try:
+                (root / "tests/test_parser.py").rename(root / name)
+            except OSError as error:
+                self.skipTest(f"Filesystem does not support filename: {error!a}")
+            for args in (("add", "-A"), ("commit", "-qm", "Rename companion")):
+                subprocess.run(["git", *args], cwd=root, env=env, check=True)
+            base = subprocess.check_output(
+                ["git", "rev-parse", "HEAD"], cwd=root, env=env, text=True
+            ).strip()
+            with (root / "src/parser.py").open("a", encoding="utf-8") as source:
+                source.write("\n# Another parser change\n")
+            subprocess.run(
+                ["git", "commit", "-qam", "Edit parser"], cwd=root, env=env, check=True
+            )
+            summary = Path(temporary) / "summary.md"
+            output = Path(temporary) / "output.txt"
+            env.update(
+                WHATELSE_BASE=base,
+                WHATELSE_FOLLOW_RENAMES="true",
+                GITHUB_SERVER_URL="https://github.com",
+                GITHUB_REPOSITORY="example/project",
+                GITHUB_STEP_SUMMARY=str(summary),
+                GITHUB_OUTPUT=str(output),
+            )
+
+            result = subprocess.run(
+                [sys.executable, "-I", str(SCRIPT)],
+                cwd=root,
+                env=env,
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            content = output.read_text(encoding="ascii")
+            self.assertEqual(len(content.splitlines()), 2)
+            self.assertEqual(
+                content,
+                f"suggestion-count=1\nsuggested-paths={json.dumps([name], ensure_ascii=True, separators=(',', ':'))}\n",
+            )
+            self.assertEqual(
+                json.loads(content.splitlines()[1].split("=", 1)[1]), [name]
+            )
+            self.assertIn(code(name), summary.read_text(encoding="utf-8"))
+
+    def test_output_open_failure_preserves_existing_summary(self) -> None:
+        with demo_repository() as root, TemporaryDirectory() as temporary:
+            summary = Path(temporary) / "summary.md"
+            summary.write_text("existing\n", encoding="utf-8")
+            env = demo_environment()
+            env.update(
+                WHATELSE_BASE="HEAD",
+                GITHUB_SERVER_URL="https://github.com",
+                GITHUB_REPOSITORY="example/project",
+                GITHUB_STEP_SUMMARY=str(summary),
+                GITHUB_OUTPUT=str(Path(temporary) / "missing" / "output"),
+            )
+
+            result = subprocess.run(
+                [sys.executable, "-I", str(SCRIPT)],
+                cwd=root,
+                env=env,
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+
+            self.assertEqual(result.returncode, 2)
+            self.assertTrue(result.stderr)
+            self.assertEqual(summary.read_text(encoding="utf-8"), "existing\n")
+
     def test_action_inherits_clears_and_overrides_inclusions(self) -> None:
         with demo_repository() as root, TemporaryDirectory() as temporary:
             env = demo_environment()
@@ -95,12 +244,14 @@ class ActionSummaryTests(unittest.TestCase):
     def test_invalid_inclusions_preserve_existing_summary(self) -> None:
         with demo_repository() as root, TemporaryDirectory() as temporary:
             summary = Path(temporary) / "summary.md"
+            output = Path(temporary) / "output.txt"
             env = demo_environment()
             env.update(
                 WHATELSE_BASE="HEAD",
                 GITHUB_SERVER_URL="https://github.com",
                 GITHUB_REPOSITORY="example/project",
                 GITHUB_STEP_SUMMARY=str(summary),
+                GITHUB_OUTPUT=str(output),
             )
             for value in (
                 '["unterminated',
@@ -117,6 +268,7 @@ class ActionSummaryTests(unittest.TestCase):
             ):
                 with self.subTest(value=value):
                     summary.write_text("existing\n", encoding="utf-8")
+                    output.write_text("existing=value\n", encoding="utf-8")
                     result = subprocess.run(
                         [sys.executable, "-I", str(SCRIPT)],
                         cwd=root,
@@ -128,6 +280,9 @@ class ActionSummaryTests(unittest.TestCase):
                     self.assertEqual(result.returncode, 2)
                     self.assertTrue(result.stderr)
                     self.assertEqual(summary.read_text(encoding="utf-8"), "existing\n")
+                    self.assertEqual(
+                        output.read_text(encoding="utf-8"), "existing=value\n"
+                    )
 
     def test_action_focus_scopes_changes_and_preserves_summary_on_error(self) -> None:
         with demo_repository() as root, TemporaryDirectory() as temporary:
@@ -388,6 +543,10 @@ class ActionSummaryTests(unittest.TestCase):
             )
             # Isolated Python must import its libraries from the Action checkout.
             (root / "json.py").write_text("raise RuntimeError('unexpected import')")
+            (root / "whatelse").mkdir()
+            (root / "whatelse" / "__init__.py").write_text(
+                "raise RuntimeError('unexpected package import')"
+            )
             result = subprocess.run(
                 [sys.executable, "-I", str(SCRIPT)],
                 cwd=root,
