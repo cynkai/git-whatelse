@@ -362,6 +362,45 @@ class ReplayRunTests(unittest.TestCase):
             self.assertEqual(filtered_count, len(raw))
             compare_replays(*filtered)
 
+            for details in (False, True):
+                diagnosed, diagnosed_count = run_replays(
+                    repo,
+                    tip,
+                    policy,
+                    profiles,
+                    trials=2,
+                    lookback=3,
+                    skip_trials=1,
+                    details=details,
+                    focus_patterns=focus,
+                    hidden_path_patterns=hidden_patterns,
+                    diagnose=True,
+                )
+                self.assertEqual(diagnosed_count, filtered_count)
+                for plain, result in zip(filtered, diagnosed, strict=True):
+                    assert result.diagnostics is not None
+                    self.assertEqual(sum(result.diagnostics.values()), result.trials)
+                    self.assertEqual(result.diagnostics["recommended"], result.hits)
+                    stripped_details = (
+                        tuple(
+                            replace(row, hidden_status=None) for row in result.details
+                        )
+                        if result.details is not None
+                        else None
+                    )
+                    self.assertEqual(
+                        replace(result, diagnostics=None, details=stripped_details),
+                        plain if details else replace(plain, details=None),
+                    )
+                if details:
+                    compared = compare_replays(*diagnosed, details=True)
+                    self.assertEqual(
+                        compared.baseline_diagnostics, diagnosed[0].diagnostics
+                    )
+                    self.assertEqual(
+                        compared.variant_diagnostics, diagnosed[1].diagnostics
+                    )
+
     def test_empty_tip_has_no_history_or_tree_reads(self) -> None:
         with demo_repository() as root:
             repo = Repository.discover(root, env=demo_environment())

@@ -3,6 +3,7 @@ import os
 import subprocess
 import sys
 import unittest
+from collections import Counter
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -290,6 +291,27 @@ class CliTests(unittest.TestCase):
         self.assertEqual((score["trials"], score["covered"], score["hits"]), (4, 1, 1))
         self.assertNotIn("details", score)
 
+    def test_replay_diagnostics_count_outcomes_without_changing_predictions(
+        self,
+    ) -> None:
+        with demo_repository() as root:
+            args = ("replay", "--lookback", "3")
+            normal = cli(root, *args, "--json", "--details")
+            diagnosed = cli(root, *args, "--diagnose", "--json", "--details")
+            human = cli(root, *args, "--diagnose", "--hidden-path", "unmatched/**")
+
+        for result in (normal, diagnosed, human):
+            self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(diagnosed.stdout)
+        counts = report.pop("diagnostics")
+        statuses = Counter(row.pop("hidden_status") for row in report["details"])
+        self.assertEqual(counts["recommended"], report["hits"])
+        self.assertGreater(counts["below_threshold"], 0)
+        self.assertEqual(Counter(counts), statuses)
+        self.assertEqual(sum(counts.values()), report["trials"])
+        self.assertEqual(report, json.loads(normal.stdout))
+        self.assertIn("Hidden-file outcomes\nNo trials.", human.stdout)
+
     def test_replay_focus_filters_visible_paths_before_the_trial_offset(self) -> None:
         with demo_repository() as root:
             git(root, "restore", "--staged", "--worktree", "src/parser.py")
@@ -576,7 +598,14 @@ class CliTests(unittest.TestCase):
             for name, settings in candidates.items():
                 (root / name).write_text(settings, encoding="utf-8")
                 flags.extend(("--compare-policy", name))
-            args = ("replay", "--broader", "--tracked-only", "--lookback", "3")
+            args = (
+                "replay",
+                "--broader",
+                "--tracked-only",
+                "--lookback",
+                "3",
+                "--diagnose",
+            )
             batch = cli(root, *args, *flags, "--json", "--details")
             summary = cli(root, *args, *flags, "--json")
             human = cli(root, *args, *flags)
@@ -601,12 +630,21 @@ class CliTests(unittest.TestCase):
             for key in (
                 "trials",
                 "baseline",
+                "baseline_diagnostics",
                 "baseline_settings",
                 "baseline_profile",
                 "history_tip",
             ):
                 self.assertEqual(report[key], pair[key], key)
             self.assertEqual(len(row["details"]), report["trials"])
+            for side, counts in (
+                ("baseline", report["baseline_diagnostics"]),
+                ("variant", row["variant_diagnostics"]),
+            ):
+                self.assertEqual(
+                    Counter(counts),
+                    Counter(trial[f"{side}_hidden_status"] for trial in row["details"]),
+                )
             del row["details"]
         self.assertNotIn("details", report)
         self.assertEqual(report, json.loads(summary.stdout))
@@ -1235,6 +1273,7 @@ class CliTests(unittest.TestCase):
                     "--repository-url Expected an HTTPS",
                 ),
                 (("replay", "--details"), "--details requires"),
+                (("review", "--diagnose"), "--diagnose applies"),
                 (("explain",), "explain requires"),
                 (("review", "--all-triggers"), "--all-triggers applies"),
                 (("replay", "--all-triggers"), "--all-triggers applies"),

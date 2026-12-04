@@ -14,6 +14,7 @@ from .replay_policies import (
     ReplayOptions,
     fraction,
     print_comparisons,
+    show_diagnostics,
     show_trial_filters,
 )
 from .replay_run import ReplayProfile, comparison_profiles, run_replays
@@ -74,6 +75,7 @@ def print_replay(
         focus_patterns=options.focus_patterns,
         hidden_path_patterns=options.hidden_path_patterns,
         details=options.details or len(profiles) > 1,
+        diagnose=options.diagnose,
         variant_policies=variants,
     )
     shallow = repo.shallow()
@@ -105,6 +107,8 @@ def print_replay(
     show_sample = show_training or options.skip_trials > 0
     if options.as_json:
         report = asdict(score)
+        if score.diagnostics is None:
+            del report["diagnostics"]
         if show_sample:
             report.update(
                 lookback=options.lookback,
@@ -120,6 +124,8 @@ def print_replay(
             del report["details"]
         else:
             for trial in report["details"]:
+                if trial["hidden_status"] is None:
+                    del trial["hidden_status"]
                 if not show_training:
                     del trial["training_commits"]
                     del trial["eligible_training_commits"]
@@ -173,6 +179,8 @@ def print_replay(
                 f"Ran {score.trials} of {options.trials} requested trials from {history_commits} history commits."
             )
         show_replay(score, policy.top)
+        if score.diagnostics is not None:
+            show_diagnostics(score.diagnostics)
         if shallow:
             print("Shallow clone: replay uses the available history.")
         if source:

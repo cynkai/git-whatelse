@@ -3,7 +3,7 @@
 import unittest
 from dataclasses import replace
 
-from whatelse.analysis import Replay, ReplayTrial
+from whatelse.analysis import REPLAY_STATUSES, Replay, ReplayTrial
 from whatelse.replay_comparison import (
     ReplayComparison,
     ReplayComparisonError,
@@ -56,7 +56,116 @@ def _paired_rows() -> tuple[tuple[ReplayTrial, ...], tuple[ReplayTrial, ...]]:
     return baseline, variant
 
 
+def _diagnosed(rows: tuple[ReplayTrial, ...]) -> Replay:
+    diagnosed = tuple(
+        replace(
+            row,
+            hidden_status="recommended"
+            if row.hidden in row.suggestions
+            else "outside_top",
+        )
+        for row in rows
+    )
+    counts = {
+        status: sum(row.hidden_status == status for row in diagnosed)
+        for status in REPLAY_STATUSES
+    }
+    return replace(_report(diagnosed), diagnostics=counts)
+
+
 class ReplayComparisonTests(unittest.TestCase):
+    def test_diagnostics_survive_summary_and_detailed_comparisons(self) -> None:
+        baseline, variant = _paired_rows()
+        left, right = _diagnosed(baseline), _diagnosed(variant)
+        for details in (False, True):
+            with self.subTest(details=details):
+                result = compare_replays(left, right, details=details)
+                self.assertEqual(result.baseline_diagnostics, left.diagnostics)
+                self.assertEqual(result.variant_diagnostics, right.diagnostics)
+                if details:
+                    assert result.details is not None
+                    self.assertEqual(
+                        [
+                            (row.baseline_hidden_status, row.variant_hidden_status)
+                            for row in result.details
+                        ],
+                        [
+                            ("recommended", "outside_top"),
+                            ("outside_top", "recommended"),
+                            ("recommended", "recommended"),
+                            ("outside_top", "outside_top"),
+                        ],
+                    )
+                else:
+                    self.assertIsNone(result.details)
+
+    def test_diagnostics_can_be_present_on_only_one_side(self) -> None:
+        baseline, variant = _paired_rows()
+        for left, right in (
+            (_diagnosed(baseline), _report(variant)),
+            (_report(baseline), _diagnosed(variant)),
+        ):
+            with self.subTest(baseline_diagnosed=left.diagnostics is not None):
+                result = compare_replays(left, right, details=True)
+                self.assertEqual(result.baseline_diagnostics, left.diagnostics)
+                self.assertEqual(result.variant_diagnostics, right.diagnostics)
+                assert result.details is not None
+                assert left.details is not None
+                assert right.details is not None
+                for paired, before, after in zip(
+                    result.details, left.details, right.details, strict=True
+                ):
+                    self.assertEqual(
+                        paired.baseline_hidden_status, before.hidden_status
+                    )
+                    self.assertEqual(paired.variant_hidden_status, after.hidden_status)
+
+    def test_inconsistent_diagnostics_or_hit_statuses_are_rejected(self) -> None:
+        baseline, variant = _paired_rows()
+        left, right = _diagnosed(baseline), _diagnosed(variant)
+        assert left.details is not None
+        assert left.diagnostics is not None
+        mismatches = (
+            replace(left, diagnostics=None),
+            replace(left, diagnostics={**left.diagnostics, "recommended": 3}),
+            replace(
+                left,
+                details=(
+                    replace(left.details[0], hidden_status=None),
+                    *left.details[1:],
+                ),
+            ),
+            replace(
+                left,
+                details=(
+                    replace(left.details[0], hidden_status="outside_top"),
+                    *left.details[1:],
+                ),
+            ),
+            replace(
+                left,
+                details=(
+                    left.details[0],
+                    replace(left.details[1], hidden_status="recommended"),
+                    *left.details[2:],
+                ),
+            ),
+        )
+        for index, invalid in enumerate(mismatches):
+            with self.subTest(case=index), self.assertRaises(ReplayComparisonError):
+                compare_replays(invalid, right)
+            with (
+                self.subTest(variant_case=index),
+                self.assertRaises(ReplayComparisonError),
+            ):
+                compare_replays(right, invalid)
+
+    def test_zero_trial_diagnostics_are_preserved(self) -> None:
+        empty = _diagnosed(())
+        result = compare_replays(empty, empty)
+        self.assertEqual(result.baseline_diagnostics, dict.fromkeys(REPLAY_STATUSES, 0))
+        self.assertEqual(result.variant_diagnostics, result.baseline_diagnostics)
+
     def test_pairs_losses_gains_and_display_counts_in_trial_order(self) -> None:
         baseline, variant = _paired_rows()
 

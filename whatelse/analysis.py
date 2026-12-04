@@ -7,7 +7,7 @@ from collections import Counter, defaultdict, deque
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from heapq import nsmallest
-from typing import Literal
+from typing import Final, Literal
 
 from .path_patterns import PathPatterns
 
@@ -89,6 +89,29 @@ class Explanation:
     trigger_details: tuple[TriggerExplanation, ...] | None = None
 
 
+ReplayStatus = Literal[
+    "recommended",
+    "untracked",
+    "excluded",
+    "outside_inclusions",
+    "unseen_in_history",
+    "no_cochanges",
+    "below_threshold",
+    "outside_top",
+]
+
+REPLAY_STATUSES: Final[tuple[ReplayStatus, ...]] = (
+    "recommended",
+    "untracked",
+    "excluded",
+    "outside_inclusions",
+    "unseen_in_history",
+    "no_cochanges",
+    "below_threshold",
+    "outside_top",
+)
+
+
 @dataclass(frozen=True, slots=True)
 class ReplayTrial:
     """One hidden path and the predictions made using its earlier history."""
@@ -104,6 +127,7 @@ class ReplayTrial:
     eligible_training_commits: int = 0
     hidden_tracked: bool | None = None
     hidden_outside_inclusions: bool = False
+    hidden_status: ReplayStatus | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -119,6 +143,7 @@ class Replay:
     excluded_hidden: int = 0
     untracked_hidden: int = 0
     outside_inclusions_hidden: int = 0
+    diagnostics: dict[ReplayStatus, int] | None = None
 
 
 class ReplayRangeError(ValueError):
@@ -347,6 +372,32 @@ class _History:
             self.settings.top
         )
 
+    def diagnose_hidden(
+        self,
+        hidden: str,
+        visible: set[str],
+        candidates: set[str] | None,
+        qualifying: _Qualifying,
+        hidden_hit: bool,
+    ) -> ReplayStatus:
+        """Classify a held-out path using the trial's already computed ranking."""
+        if hidden_hit:
+            return "recommended"
+        if candidates is not None and hidden not in candidates:
+            return "untracked"
+        if self.excludes(hidden):
+            return "excluded"
+        if not self.includes(hidden):
+            return "outside_inclusions"
+        commits = self.by_path.get(hidden)
+        if commits is None:
+            return "unseen_in_history"
+        if hidden in qualifying.primary or hidden in qualifying.broader:
+            return "outside_top"
+        if not any(not commit.paths.isdisjoint(visible) for commit in commits):
+            return "no_cochanges"
+        return "below_threshold"
+
     def explain(
         self,
         changed: set[str],
@@ -496,6 +547,7 @@ def replay(
     count: int,
     *,
     details: bool = False,
+    diagnose: bool = False,
     lookback: int | None = None,
     skip_trials: int = 0,
     focus_patterns: tuple[str, ...] = (),
@@ -522,6 +574,8 @@ def replay(
     A training projector receives the start and exclusive stop of the earlier
     raw history plus that trial's immutable parent-tree path set. Predictions
     use its newest-first rows while trials and raw depth come from history.
+    With diagnose, classify each held-out path using its actual predictions and
+    the same eligible history, without changing trial selection or ranking.
     """
     if lookback is not None and lookback <= 0:
         raise ReplayRangeError("Replay lookback must be positive.")
@@ -556,8 +610,15 @@ def replay(
         else:
             selected[position] = hidden
 
+    diagnostics = dict.fromkeys(REPLAY_STATUSES, 0) if diagnose else None
     if not selected:
-        return Replay(trials=0, covered=0, hits=0, details=() if details else None)
+        return Replay(
+            trials=0,
+            covered=0,
+            hits=0,
+            details=() if details else None,
+            diagnostics=diagnostics,
+        )
 
     index = _History(settings) if project_training is None else None
     covered = hits = excluded_hidden = untracked_hidden = 0
@@ -599,9 +660,17 @@ def replay(
             hidden_tracked = None if tracked is None else hidden in tracked
             untracked_hidden += hidden_tracked is False
             visible = set(commit.paths) - {hidden}
-            suggestions = trial_index.suggestions(visible, tracked)
+            qualifying = trial_index._qualifying(visible, tracked)
+            suggestions = qualifying.shortlist(settings.top)
+            hidden_hit = any(item.path == hidden for item in suggestions)
+            hidden_status = None
+            if diagnostics is not None:
+                hidden_status = trial_index.diagnose_hidden(
+                    hidden, visible, tracked, qualifying, hidden_hit
+                )
+                diagnostics[hidden_status] += 1
             covered += bool(suggestions)
-            hits += any(item.path == hidden for item in suggestions)
+            hits += hidden_hit
             frequent = trial_index.frequent_paths(visible, tracked)
             frequency_covered += bool(frequent)
             frequency_hits += hidden in frequent
@@ -619,6 +688,7 @@ def replay(
                         eligible_training_commits=trial_index.total,
                         hidden_tracked=hidden_tracked,
                         hidden_outside_inclusions=hidden_outside_inclusions,
+                        hidden_status=hidden_status,
                     )
                 )
         if index is not None:
@@ -638,4 +708,5 @@ def replay(
         excluded_hidden=excluded_hidden,
         untracked_hidden=untracked_hidden,
         outside_inclusions_hidden=outside_inclusions_hidden,
+        diagnostics=diagnostics,
     )
