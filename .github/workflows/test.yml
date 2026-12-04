@@ -132,6 +132,7 @@ jobs:
           assert candidate["removed"] == [".whatelse-ci/test.txt"]
           assert candidate["suggestions"] == []
           '
+          printf '%s\n' '{"exclude-suggestions":[".whatelse-ci/test.txt"]}' > .whatelse-ci/remove-test.json
       - uses: ./
         id: review
         if: runner.os == 'Linux'
@@ -151,3 +152,26 @@ jobs:
           assert os.environ["WHATELSE_SUGGESTION_COUNT"] == "1"
           assert json.loads(os.environ["WHATELSE_SUGGESTED_PATHS"]) == [".whatelse-ci/test.txt"]
           print("Composite outputs contain the one expected ranked companion")
+      - name: Compare review policies through the composite Action
+        uses: ./
+        id: comparison_review
+        if: runner.os == 'Linux'
+        with:
+          base: ${{ steps.fixture.outputs.base }}
+          focus: '[".whatelse-ci/moved.txt"]'
+          include-suggestions: '[".whatelse-ci/*.txt"]'
+          compare-policies: '[".whatelse-ci/remove-test.json"]'
+      - name: Check comparison Action outputs stay on the baseline
+        if: runner.os == 'Linux'
+        shell: python
+        env:
+          WHATELSE_BASELINE_COUNT: ${{ steps.review.outputs['suggestion-count'] }}
+          WHATELSE_BASELINE_PATHS: ${{ steps.review.outputs['suggested-paths'] }}
+          WHATELSE_COMPARISON_COUNT: ${{ steps.comparison_review.outputs['suggestion-count'] }}
+          WHATELSE_COMPARISON_PATHS: ${{ steps.comparison_review.outputs['suggested-paths'] }}
+        run: |
+          import json
+          import os
+          assert os.environ["WHATELSE_COMPARISON_COUNT"] == os.environ["WHATELSE_BASELINE_COUNT"] == "1"
+          assert json.loads(os.environ["WHATELSE_COMPARISON_PATHS"]) == json.loads(os.environ["WHATELSE_BASELINE_PATHS"]) == [".whatelse-ci/test.txt"]
+          print("Comparison outputs preserve the baseline despite candidate removal")

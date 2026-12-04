@@ -7,7 +7,7 @@ import os
 import re
 import sys
 from contextlib import ExitStack
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -54,6 +54,53 @@ def append_review(markdown: str, review: Review) -> None:
             output.write(records)
 
 
+def comparison_paths(value: str) -> list[str]:
+    """Validate candidate labels without reading policy data outside the checkout."""
+    if not value:
+        return []
+    try:
+        names = json.loads(value)
+    except (ValueError, RecursionError) as error:
+        raise ValueError(
+            "The compare-policies input must be a JSON array of file names."
+        ) from error
+    if not isinstance(names, list) or not all(isinstance(name, str) for name in names):
+        raise ValueError(
+            "The compare-policies input must be a JSON array of file names."
+        )
+    root = Path.cwd().resolve()
+    paths: list[str] = []
+    for name in names:
+        parts = name.split("/")
+        if (
+            not name
+            or Path(name).is_absolute()
+            or PureWindowsPath(name).drive
+            or "\\" in name
+            or any(part in ("", ".", "..") for part in parts)
+            or any(ord(char) < 32 or ord(char) == 127 for char in name)
+            or (
+                os.name == "nt"
+                and (":" in name or any(part != part.rstrip(" .") for part in parts))
+            )
+        ):
+            raise ValueError(
+                f"Comparison policy {name!r} must be a relative checkout file name."
+            )
+        try:
+            resolved = (root / name).resolve()
+        except (OSError, RuntimeError) as error:
+            raise ValueError(
+                f"Cannot resolve comparison policy {name!r}: {error}"
+            ) from error
+        if not resolved.is_relative_to(root):
+            raise ValueError(
+                f"Comparison policy {name!r} must remain inside the checkout."
+            )
+        paths.append(name)
+    return paths
+
+
 def main() -> int:
     try:
         base = os.environ.get("WHATELSE_BASE", "")
@@ -68,6 +115,12 @@ def main() -> int:
             f"--repository-url={url}",
             f"--base={base}",
         ]
+        command.extend(
+            f"--compare-policy={name}"
+            for name in comparison_paths(
+                os.environ.get("WHATELSE_COMPARE_POLICIES", "")
+            )
+        )
         for flag in ("broader", "follow-renames"):
             value = os.environ.get("WHATELSE_" + flag.upper().replace("-", "_"), "")
             if value not in ("", "true", "false"):
