@@ -120,6 +120,7 @@ def print_replay(
         lookback=options.lookback,
         skip_trials=options.skip_trials,
         focus_patterns=options.focus_patterns,
+        focus_triggers=options.focus_triggers,
         hidden_path_patterns=options.hidden_path_patterns,
         details=options.details or len(profiles) > 1,
         diagnose=options.diagnose,
@@ -189,6 +190,8 @@ def print_replay(
             )
         if options.focus_patterns:
             report["focus_patterns"] = list(options.focus_patterns)
+        if options.focus_triggers:
+            report["focus_triggers"] = True
         if options.hidden_path_patterns:
             report["hidden_path_patterns"] = list(options.hidden_path_patterns)
         if not options.details:

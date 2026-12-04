@@ -4,12 +4,19 @@ import os
 import subprocess
 import sys
 import unittest
+from contextlib import redirect_stderr
 from dataclasses import replace
+from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from scripts.action_summary import append_comparison, checkout_directory, repository_url
+from scripts.action_summary import (
+    append_comparison,
+    append_review,
+    checkout_directory,
+    repository_url,
+)
 from whatelse.analysis import Suggestion
 from whatelse.demo import demo_environment, demo_repository
 from whatelse.policy import Policy
@@ -492,6 +499,71 @@ class ActionSummaryTests(unittest.TestCase):
                         payload,
                         {"changed": len(candidates) == 2, "candidates": expected},
                     )
+
+    def test_oversized_utf8_summary_keeps_ranked_paths_and_policy_outputs(self) -> None:
+        suggestion = Suggestion(
+            "tests/검사.py", "parser.py", 3, 4, 3, 10, 0.75, 2.5, ("a" * 40,)
+        )
+        review = Review("branch", "b" * 40, 10, False, ["parser.py"], [suggestion])
+        candidate = CandidateReview(
+            Path("policies") / "exclude.json",
+            Policy(),
+            replace(review, suggestions=[]),
+            (),
+            (suggestion.path,),
+            (),
+        )
+        comparison = ReviewComparison(Policy(), review, (candidate,))
+        markdown = "한" * 400_000
+        with TemporaryDirectory() as temporary:
+            summary = Path(temporary) / "summary.md"
+            output = Path(temporary) / "output.txt"
+            with patch.dict(
+                os.environ,
+                {"GITHUB_STEP_SUMMARY": str(summary), "GITHUB_OUTPUT": str(output)},
+            ):
+                append_comparison("Small reference summary\n", comparison)
+                expected_outputs = output.read_bytes()
+                output.unlink()
+                summary.write_bytes(b"Existing summary\n")
+
+                with redirect_stderr(StringIO()) as stderr:
+                    append_comparison(markdown, comparison)
+
+            self.assertLessEqual(summary.stat().st_size, 1024 * 1024)
+            preview = summary.read_text(encoding="utf-8")
+            self.assertTrue(preview.startswith("Existing summary\n"))
+            self.assertIn("1 MiB", preview)
+            self.assertIn(code(suggestion.path), preview)
+            self.assertIn(code(candidate.comparison_policy.as_posix()), preview)
+            self.assertIn("0 added, 1 removed, 0 reordered", preview)
+            self.assertIn("1 MiB", stderr.getvalue())
+            self.assertEqual(output.read_bytes(), expected_outputs)
+
+    def test_summary_accepts_exact_byte_limit_and_keeps_existing_content(self) -> None:
+        review = Review("branch", "b" * 40, 10, False, [], [])
+        header = "기존".encode()
+        markdown = "x" * (1024 * 1024 - len(header))
+        with TemporaryDirectory() as temporary:
+            summary = Path(temporary) / "summary.md"
+            output = Path(temporary) / "output.txt"
+            summary.write_bytes(header)
+            with patch.dict(
+                os.environ,
+                {"GITHUB_STEP_SUMMARY": str(summary), "GITHUB_OUTPUT": str(output)},
+            ):
+                append_review(markdown, review)
+                self.assertEqual(
+                    summary.read_bytes(), header + markdown.encode("utf-8")
+                )
+                first_outputs = output.read_bytes()
+
+                with redirect_stderr(StringIO()) as stderr:
+                    append_review("Review over the limit", review)
+
+            self.assertEqual(summary.read_bytes(), header + markdown.encode("utf-8"))
+            self.assertEqual(output.read_bytes(), first_outputs * 2)
+            self.assertIn("1 MiB", stderr.getvalue())
 
     def test_action_compares_policies_in_order_and_keeps_baseline_outputs(self) -> None:
         with demo_repository() as root, TemporaryDirectory() as temporary:

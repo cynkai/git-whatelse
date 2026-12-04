@@ -338,6 +338,30 @@ class RepositoryTests(unittest.TestCase):
             repo = Repository.discover(self.root, env=fixture_env)
             self.assertEqual(repo.head(), expected)
 
+    def test_relative_git_environment_keeps_nested_staged_review(self) -> None:
+        self.commit("edited", "untouched")
+        nested = self.root / "nested"
+        nested.mkdir()
+        (self.root / "edited").write_bytes(b"staged edit")
+        self.git("add", "edited")
+
+        with patch.dict(os.environ, {"GIT_DIR": "../.git", "GIT_WORK_TREE": ".."}):
+            repo = Repository.discover(nested)
+            self.assertEqual(repo.staged(), {"edited"})
+
+    def test_relative_work_tree_keeps_the_linked_worktree(self) -> None:
+        self.commit("edited", "untouched")
+        linked = Path(self.temp.name) / "linked"
+        self.git("worktree", "add", "--detach", "-q", str(linked))
+        nested = linked / "nested"
+        nested.mkdir()
+        (linked / "edited").write_bytes(b"unstaged edit")
+        env = {**os.environ, "GIT_DIR": str(linked / ".git"), "GIT_WORK_TREE": ".."}
+
+        repo = Repository.discover(nested, env=env)
+
+        self.assertEqual(repo.worktree(), {"edited"})
+
     def test_sha256_commits_use_the_full_object_name(self) -> None:
         self.root = Path(self.temp.name, "sha256")
         self.root.mkdir()

@@ -426,7 +426,7 @@ class _History:
     def diagnose_hidden(
         self,
         hidden: str,
-        visible: set[str],
+        triggers: set[str],
         candidates: set[str] | None,
         qualifying: _Qualifying,
         hidden_hit: bool,
@@ -445,12 +445,17 @@ class _History:
             return "unseen_in_history"
         if hidden in qualifying.primary or hidden in qualifying.broader:
             return "outside_top"
-        if not any(not commit.paths.isdisjoint(visible) for commit in commits):
+        if not any(not commit.paths.isdisjoint(triggers) for commit in commits):
             return "no_cochanges"
         return "below_threshold"
 
     def hidden_evidence(
-        self, hidden: str, visible: set[str], qualifying: _Qualifying
+        self,
+        hidden: str,
+        visible: set[str],
+        qualifying: _Qualifying,
+        *,
+        triggers: set[str],
     ) -> ReplayEvidence | None:
         """Reuse qualifying winners or the explanation's closest failed pair."""
         qualified = qualifying.position(hidden)
@@ -460,7 +465,9 @@ class _History:
                 suggestion, position, self._failed_thresholds(suggestion)
             )
         closest = self._closest_pair(
-            self._scored_pairs(visible, {hidden}, include_failed=True)
+            self._scored_pairs(
+                visible, {hidden}, triggers=triggers, include_failed=True
+            )
         )
         if closest is None:
             return None
@@ -626,6 +633,7 @@ def replay(
     lookback: int | None = None,
     skip_trials: int = 0,
     focus_patterns: tuple[str, ...] = (),
+    focus_triggers: bool = False,
     hidden_path_patterns: tuple[str, ...] = (),
     tracked_at_tip: set[str] | None = None,
     project_training: Callable[[int, int, frozenset[str]], Sequence[Commit]]
@@ -642,6 +650,8 @@ def replay(
     trials from newest to oldest. Trial details follow that same order.
     With focus_patterns, select trials with matching visible paths after hiding
     the usual path, before counting skipped trials. All raw training rows remain.
+    With focus_triggers, use only matching visible paths to score co-changes.
+    All visible paths stay unavailable as candidates in both predictors.
     With hidden_path_patterns, also require the usual hidden path to match at
     least one pattern. Selection never changes which path is hidden.
     With tracked_at_tip, use the commits' additions and removals to restrict
@@ -660,6 +670,8 @@ def replay(
         raise ReplayRangeError("Replay lookback must be positive.")
     if skip_trials < 0:
         raise ReplayRangeError("Skipped replay trials must be nonnegative.")
+    if focus_triggers and not focus_patterns:
+        raise ReplayRangeError("Focusing replay triggers requires focus patterns.")
     if project_training is not None and tracked_at_tip is None:
         raise ReplayRangeError("A replay training projector requires tracked_at_tip.")
     if any(top <= 0 for top in top_curve):
@@ -744,7 +756,12 @@ def replay(
             hidden_tracked = None if tracked is None else hidden in tracked
             untracked_hidden += hidden_tracked is False
             visible = set(commit.paths) - {hidden}
-            qualifying = trial_index._qualifying(visible, tracked)
+            triggers = (
+                {path for path in visible if focus.matches(path)}
+                if focus_triggers
+                else visible
+            )
+            qualifying = trial_index._qualifying(visible, tracked, triggers=triggers)
             ranked = qualifying.shortlist(ranking_top)
             suggestions = ranked[: settings.top]
             hidden_position = next(
@@ -756,7 +773,7 @@ def replay(
             hidden_evidence = None
             if diagnostics is not None:
                 hidden_status = trial_index.diagnose_hidden(
-                    hidden, visible, tracked, qualifying, hidden_hit
+                    hidden, triggers, tracked, qualifying, hidden_hit
                 )
                 diagnostics[hidden_status] += 1
                 if (
@@ -766,7 +783,7 @@ def replay(
                     in ("recommended", "outside_top", "below_threshold")
                 ):
                     hidden_evidence = trial_index.hidden_evidence(
-                        hidden, visible, qualifying
+                        hidden, visible, qualifying, triggers=triggers
                     )
             covered += bool(suggestions)
             hits += hidden_hit

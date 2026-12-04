@@ -38,6 +38,7 @@ class ReplayOptions:
     min_net_hits: int | None = None
     max_lost_hits: int | None = None
     min_trials: int | None = None
+    focus_triggers: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,6 +80,8 @@ def show_trial_filters(options: ReplayOptions) -> None:
         if patterns:
             labels = ", ".join(ascii(pattern) for pattern in patterns)
             print(f"Trials are selected by matching {side} paths against {labels}.")
+    if options.focus_triggers:
+        print("Co-change scoring uses only matching visible paths as triggers.")
 
 
 def show_diagnostics(
@@ -224,6 +227,8 @@ def print_comparisons(result: PolicyComparisons, options: ReplayOptions) -> None
                     report["include_suggestions"] = policy.include_suggestions
         if options.focus_patterns:
             report["focus_patterns"] = list(options.focus_patterns)
+        if options.focus_triggers:
+            report["focus_triggers"] = True
         if options.hidden_path_patterns:
             report["hidden_path_patterns"] = list(options.hidden_path_patterns)
         print(json.dumps(report, indent=2))

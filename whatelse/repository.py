@@ -132,7 +132,18 @@ class Repository:
     ) -> Repository:
         location = cls(cwd or Path.cwd(), env)
         raw = location._git("rev-parse", "--show-toplevel").stdout
-        return cls(Path(os.fsdecode(raw.removesuffix(b"\n"))), env)
+        root = Path(os.fsdecode(raw.removesuffix(b"\n")))
+        environment = os.environ if env is None else env
+        # Git resolves these overrides from the caller's directory. Later
+        # commands run at the discovered root so all paths are repository-relative.
+        overrides = {
+            name: str((location.root / value).absolute())
+            for name in ("GIT_DIR", "GIT_WORK_TREE")
+            if (value := environment.get(name)) and not Path(value).is_absolute()
+        }
+        if overrides:
+            env = {**environment, **overrides}
+        return cls(root, env)
 
     def resolve_revision(self, revision: str) -> str:
         """Resolve a revision or tag to its full commit object ID."""

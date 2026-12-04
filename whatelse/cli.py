@@ -405,6 +405,11 @@ def make_parser() -> argparse.ArgumentParser:
         help="focus review triggers or select replay trials by visible path. Repeat for more patterns.",
     )
     parser.add_argument(
+        "--focus-triggers",
+        action="store_true",
+        help="use only visible paths matching --focus to score replay co-changes",
+    )
+    parser.add_argument(
         "--hidden-path",
         action="append",
         metavar="PATTERN",
@@ -520,6 +525,8 @@ def validate_flags(parser: argparse.ArgumentParser, args: argparse.Namespace) ->
             args.focus = validate_patterns(args.focus)
         except PathPatternError as error:
             parser.error(f"--focus {error}")
+    if args.focus_triggers and (args.mode != "replay" or not args.focus):
+        parser.error("--focus-triggers requires replay with --focus")
     if args.hidden_path is not None:
         if args.mode != "replay":
             parser.error("--hidden-path applies to replay mode")
@@ -673,6 +680,7 @@ def main(
                         lookback=args.lookback,
                         skip_trials=args.skip_trials or 0,
                         focus_patterns=focus_patterns,
+                        focus_triggers=args.focus_triggers,
                         hidden_path_patterns=args.hidden_path or (),
                         tracked_only=args.tracked_only or args.follow_renames is True,
                         follow_renames=args.follow_renames is True,

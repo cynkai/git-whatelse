@@ -9,7 +9,7 @@
 Python 3.10 이상과 Git 2.31 이상이 필요합니다. 데모는 임시 저장소를 만들고 실행 후 정리합니다.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.36.0/git-whatelse.pyz
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.37.0/git-whatelse.pyz
 python3 git-whatelse.pyz demo
 ```
 
@@ -18,7 +18,7 @@ python3 git-whatelse.pyz demo
 ## 내 저장소에서 사용하기
 
 ```sh
-uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.36.0'
+uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.37.0'
 git whatelse                        # 스테이징한 변경 검토
 git whatelse --worktree             # 스테이징 전 변경과 새 파일까지 검토
 git whatelse --worktree --focus 'src/**'  # 소스 변경을 기준으로 추천
@@ -29,7 +29,7 @@ git whatelse --json                 # 파일별 점수와 근거 커밋 출력
 git whatelse replay --trials 30      # 과거 커밋에서 추천 적중률 확인
 ```
 
-릴리스의 wheel 파일을 내려받아 `uv tool install --offline ./git_whatelse-0.36.0-py3-none-any.whl`로 설치할 수 있습니다. 릴리스의 `SHA256SUMS`에는 wheel과 단일 실행 파일의 체크섬이 함께 제공됩니다. [릴리스 파일](https://github.com/cynkai/git-whatelse/releases/tag/v0.36.0)
+릴리스의 wheel 파일을 내려받아 `uv tool install --offline ./git_whatelse-0.37.0-py3-none-any.whl`로 설치할 수 있습니다. 릴리스의 `SHA256SUMS`에는 wheel과 단일 실행 파일의 체크섬이 함께 제공됩니다. [릴리스 파일](https://github.com/cynkai/git-whatelse/releases/tag/v0.37.0)
 
 기본값은 최근 커밋 최대 500개, 공동 변경 3회 이상, 동반 수정 비율 60% 이상, 평소 빈도 대비 1.2배 이상입니다. 후보 파일은 세 개까지 보여줍니다. 근거가 충분하지 않으면 빈 목록을 반환합니다. 실제 수정이 필요한지는 해당 커밋과 현재 변경을 보고 판단할 수 있습니다.
 
@@ -43,7 +43,9 @@ PR에서는 작업 요약에서 근거 커밋을 바로 열 수 있고, Action �
 
 `actions/checkout`의 `path`로 하위 폴더에 저장소를 받았다면 Git Whatelse에 같은 경로를 `working-directory`로 지정합니다. 다른 저장소를 검토할 때는 해당 저장소의 `base`와 HTTPS `repository-url`도 지정할 수 있습니다. 후보 정책과 출력 경로는 선택한 저장소를 기준으로 해석합니다. [설정 예시](README.md#review-a-checkout-in-a-subdirectory)
 
-Action의 `suggestion-count`는 추천 개수를 제공합니다. `suggested-paths`는 작업 요약에 표시한 경로를 추천 순서대로 담은 JSON 배열입니다. 후속 단계에서 추천이 있을 때만 작업을 실행하거나 배열을 읽어 추가 검토에 사용할 수 있습니다. 추천이 없으면 `0`과 `[]`입니다. [후속 단계 예시](README.md#use-suggestions-in-later-workflow-steps)
+Action의 `suggestion-count`는 추천 개수를 제공합니다. `suggested-paths`는 추천 경로를 순위대로 담은 JSON 배열입니다. 후속 단계에서 추천이 있을 때만 작업을 실행하거나 배열을 읽어 추가 검토에 사용할 수 있습니다. 추천이 없으면 `0`과 `[]`입니다. [후속 단계 예시](README.md#use-suggestions-in-later-workflow-steps)
+
+전체 보고서가 GitHub의 단계별 작업 요약 한도인 1 MiB를 넘으면 Action에 상위 추천과 후보 정책별 변경 요약이 표시됩니다. 단계 출력에는 전체 추천 경로와 정책별 변경이 담깁니다. 작업 요약에서 모든 근거를 보려면 `top`을 낮추거나 `compare-policies`를 여러 단계로 나눕니다. [GitHub 작업 요약 한도](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands#step-isolation-and-limits)
 
 Action에 `compare-policies: '[".github/whatelse-tests.json"]'`를 지정하면 같은 PR 변경에 후보 정책을 적용해 추가·제외된 추천과 순위 변화를 작업 요약에서 볼 수 있습니다. 후속 단계에 전달되는 추천 개수와 경로는 기준 정책의 결과입니다. [Action 정책 비교 예시](README.md#preview-policies-in-the-job-summary)
 
@@ -89,6 +91,8 @@ git whatelse replay --focus 'src/**' --focus 'tests/**' \
 ```
 
 가린 파일을 뺀 나머지 변경 경로 중 하나라도 패턴에 맞으면 해당 회차를 평가합니다. `--focus`를 반복하면 어느 패턴이든 맞는 회차를 고릅니다. `--skip-trials`와 `--trials`는 이 표본에 적용됩니다. 각 회차는 기존 학습 구간과 나머지 변경 파일 전체를 사용합니다. `--compare-policy`와 함께 쓰면 같은 경로 표본에서 여러 정책을 평가할 수 있습니다. [Click 재현 예시](docs/benchmark.md#focus-replay-on-visible-paths)
+
+`--focus-triggers`를 추가하면 실제 리뷰의 경로 집중 옵션처럼 패턴에 맞는 변경 경로만 공동 변경 점수와 진단 근거에 사용합니다. 보이는 변경 경로 전체는 두 방식의 추천 후보에서 제외됩니다. 평가 표본, 학습 구간 및 빈도 기준은 같습니다. JSON에는 `focus_triggers: true`가 표시됩니다. [실행 예시](README.md#focus-replay-on-visible-paths)
 
 ## 가린 파일의 경로로 평가 표본 좁히기
 

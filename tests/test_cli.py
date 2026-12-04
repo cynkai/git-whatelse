@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import subprocess
@@ -655,6 +656,88 @@ class CliTests(unittest.TestCase):
         self.assertEqual(empty_report["requested_trials"], 30)
         self.assertIn("'unmatched/**'", human.stdout)
         self.assertIn("Ran 0 of 30 requested trials", human.stdout)
+
+    def test_replay_focused_triggers_match_rename_aware_review(self) -> None:
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            old, focused = "legacy/parser.py", "src/parser.py"
+            outside, hidden = "docs/guide.md", "tests/hidden.py"
+            companion = "tests/companion.py"
+            visible = (outside, focused)
+
+            def stage(*paths: str) -> None:
+                for name in paths:
+                    path = root / name
+                    path.parent.mkdir(exist_ok=True)
+                    with path.open("a", encoding="utf-8") as stream:
+                        stream.write(f"change {name}\n")
+                git(root, "add", "-A")
+
+            def commit(*paths: str) -> None:
+                stage(*paths)
+                git(root, "commit", "-qm", "Record edits")
+
+            git(root, "init", "-q", "-b", "main", "--template=")
+            commit(old, outside, hidden, companion)
+            for _ in range(3):
+                commit(outside, hidden)
+                commit(old, companion)
+                commit(old, outside)
+            commit(old, hidden)
+            (root / "src").mkdir()
+            git(root, "mv", old, focused)
+            commit()
+            commit(*visible, hidden)
+            paths = sorted((*visible, hidden))
+            for attempt in range(32):
+                oid = git(root, "rev-parse", "HEAD")
+                digest = hashlib.sha256(oid.encode("ascii")).digest()
+                if paths[int.from_bytes(digest, "big") % len(paths)] == hidden:
+                    break
+                git(root, "commit", "--amend", "-qm", f"Held-out edit {attempt}")
+            else:
+                self.fail("Could not build a held-out commit selecting the test file.")
+
+            settings = ("--focus", "src/**", "--min-confidence", "0.4", "--json")
+            args = ("replay", "--trials", "1", "--details", "--diagnose", *settings)
+            sampled = cli(root, *args, "--follow-renames")
+            scoped = cli(root, *args, "--follow-renames", "--focus-triggers")
+            paired = cli(root, *args, "--compare", "follow-renames", "--focus-triggers")
+            git(root, "switch", "--detach", "--quiet", "HEAD^1")
+            stage(*visible)
+            review = cli(root, "review", "--follow-renames", *settings)
+
+        for result in (sampled, scoped, paired, review):
+            self.assertEqual(result.returncode, 0, result.stderr)
+        before = json.loads(sampled.stdout)
+        after = json.loads(scoped.stdout)
+        comparison = json.loads(paired.stdout)
+        self.assertNotIn("focus_triggers", before)
+        self.assertTrue(after["focus_triggers"])
+        self.assertTrue(comparison["focus_triggers"])
+        ordinary, focused_trial, pair = (
+            report["details"][0] for report in (before, after, comparison)
+        )
+        for key in ("oid", "hidden", "visible", "training_commits"):
+            self.assertEqual(ordinary[key], focused_trial[key])
+            self.assertEqual(focused_trial[key], pair[key])
+        self.assertEqual(ordinary["suggestions"], [hidden, companion])
+        self.assertEqual(focused_trial["suggestions"], [companion])
+        self.assertEqual(focused_trial["frequency"], ordinary["frequency"])
+        self.assertEqual(focused_trial["hidden_status"], "below_threshold")
+        self.assertEqual(
+            focused_trial["hidden_evidence"]["suggestion"]["trigger"], focused
+        )
+        self.assertEqual(pair["baseline_hidden_status"], "no_cochanges")
+        self.assertEqual(pair["baseline_suggestions"], [])
+        self.assertEqual(pair["variant_suggestions"], [companion])
+        self.assertEqual(
+            pair["variant_hidden_evidence"], focused_trial["hidden_evidence"]
+        )
+        self.assertEqual(
+            [item["path"] for item in json.loads(review.stdout)["suggestions"]],
+            focused_trial["suggestions"],
+        )
 
     def test_replay_hidden_path_selects_holdouts_and_reports_the_sample(self) -> None:
         with demo_repository() as root:
@@ -1798,6 +1881,11 @@ class CliTests(unittest.TestCase):
                 (("review", "--focus", "../src"), "--focus Path pattern"),
                 (("replay", "--focus", "../src"), "--focus Path pattern"),
                 (("replay", "--focus", ""), "--focus Path patterns must not be empty"),
+                (("replay", "--focus-triggers"), "--focus-triggers requires"),
+                (
+                    ("review", "--focus", "src/**", "--focus-triggers"),
+                    "--focus-triggers requires replay",
+                ),
                 (("review", "--hidden-path", "tests/**"), "--hidden-path applies"),
                 (("replay", "--hidden-path", "../test"), "--hidden-path Path pattern"),
                 (("replay", "--hidden-path", ""), "--hidden-path Path patterns"),
