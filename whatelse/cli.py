@@ -429,6 +429,18 @@ def make_parser() -> argparse.ArgumentParser:
         help="compare a JSON ranking policy in review or replay. Repeat for more policies.",
     )
     parser.add_argument(
+        "--min-net-hits",
+        type=int,
+        metavar="N",
+        help="require at least N net co-change hits gained for each replay candidate",
+    )
+    parser.add_argument(
+        "--max-lost-hits",
+        type=int,
+        metavar="N",
+        help="allow at most N co-change hits lost for each replay candidate",
+    )
+    parser.add_argument(
         "--details",
         action="store_true",
         help="include hidden paths and per-commit predictions in replay reports",
@@ -515,10 +527,20 @@ def validate_flags(parser: argparse.ArgumentParser, args: argparse.Namespace) ->
         parser.error("--compare applies to replay mode")
     if args.compare_policy is not None and args.mode not in ("review", "replay"):
         parser.error("--compare-policy applies to review and replay")
+    is_replay_comparison = args.mode == "replay" and bool(
+        args.compare or args.compare_policy
+    )
+    if args.max_lost_hits is not None and args.max_lost_hits < 0:
+        parser.error("--max-lost-hits requires a nonnegative integer")
+    if (
+        args.min_net_hits is not None or args.max_lost_hits is not None
+    ) and not is_replay_comparison:
+        parser.error(
+            "--min-net-hits and --max-lost-hits require replay with --compare or --compare-policy"
+        )
     if args.group_trials is not None and (
         args.group_trials < 1
-        or args.mode != "replay"
-        or not (args.compare or args.compare_policy)
+        or not is_replay_comparison
         or not (args.json or args.markdown)
     ):
         parser.error(
@@ -531,9 +553,7 @@ def validate_flags(parser: argparse.ArgumentParser, args: argparse.Namespace) ->
     if args.details and (args.mode != "replay" or not (args.json or args.markdown)):
         parser.error("--details requires replay mode and either --json or --markdown")
     if args.detail_outcome is not None and (
-        args.mode != "replay"
-        or not args.markdown
-        or not (args.compare or args.compare_policy)
+        not is_replay_comparison or not args.markdown
     ):
         parser.error(
             "--detail-outcome requires replay --markdown with --compare or --compare-policy"
@@ -630,7 +650,7 @@ def main(
                 show_config(policy, source, as_json=args.json)
                 return 0
             if args.mode == "replay":
-                print_replay(
+                return print_replay(
                     repo,
                     policy,
                     source,
@@ -653,9 +673,10 @@ def main(
                         repository_url=args.repository_url,
                         detail_outcome=args.detail_outcome,
                         group_trials=args.group_trials,
+                        min_net_hits=args.min_net_hits,
+                        max_lost_hits=args.max_lost_hits,
                     ),
                 )
-                return 0
             if args.mode == "explain":
                 snapshot = collect_review(
                     repo,

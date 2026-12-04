@@ -45,6 +45,20 @@ jobs:
           assert report["compare"] == "policy"
           assert report["baseline_settings"]["top"] == 3
           assert report["variant_settings"]["top"] == 5
+          passing = subprocess.run([
+              *command, "--min-net-hits", str(-report["trials"]),
+              "--max-lost-hits", str(report["trials"]),
+          ], capture_output=True, text=True)
+          assert passing.returncode == 0, passing.stderr
+          assert passing.stderr == ""
+          assert json.loads(passing.stdout) == report
+          failing = subprocess.run([
+              *command, "--min-net-hits", "99",
+          ], capture_output=True, text=True)
+          assert report["trials"] > 0
+          assert failing.returncode == 1, failing.stderr
+          assert json.loads(failing.stdout) == report
+          assert "below minimum 99" in failing.stderr
           batch = json.loads(subprocess.check_output([
               *command, "--compare-policy", str(alternative), "--focus", "**",
               "--hidden-path", "**", "--diagnose", "--details",

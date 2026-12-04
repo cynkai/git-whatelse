@@ -256,3 +256,9 @@ Add `--group-trials 10` to the multi-policy Markdown comparison above to break d
 | 21–30 | 5/10 | 6/10 | 2/10 |
 
 The groups use the selected trials after the path filters and skip offset. Each trial uses its original training window. Use `--json` for group totals in `trial_groups`.
+
+### Check candidate performance in CI
+
+Add `--min-net-hits 0 --max-lost-hits 0` to the same Click comparison. The test-only and top-five policies pass. The top-two policy fails both limits because it loses four baseline hits and gains zero. When all three candidates are supplied, the command exits with status 1 after writing the report.
+
+Use `--min-net-hits -4 --max-lost-hits 4` with the same comparison to allow that result. The thresholds are inclusive.

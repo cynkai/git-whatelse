@@ -9,7 +9,7 @@
 Python 3.10 이상과 Git 2.31 이상이 필요합니다. 데모는 임시 저장소를 만들고 실행 후 정리합니다.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.33.0/git-whatelse.pyz
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.34.0/git-whatelse.pyz
 python3 git-whatelse.pyz demo
 ```
 
@@ -18,7 +18,7 @@ python3 git-whatelse.pyz demo
 ## 내 저장소에서 사용하기
 
 ```sh
-uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.33.0'
+uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.34.0'
 git whatelse                        # 스테이징한 변경 검토
 git whatelse --worktree             # 스테이징 전 변경과 새 파일까지 검토
 git whatelse --worktree --focus 'src/**'  # 소스 변경을 기준으로 추천
@@ -135,6 +135,10 @@ git whatelse --base origin/main --markdown \
 Markdown 비교 보고서에서 `--detail-outcome changed`를 지정하면 공동 변경 추천의 적중 여부가 달라진 회차만 펼침 표에 표시됩니다. 새로 적중한 회차만 보려면 `gained`, 적중을 잃은 회차만 보려면 `lost`를 사용합니다. 요약의 적중 수와 적중률은 전체 평가 표본을 기준으로 계산합니다.
 
 `--detail-outcome reranked`는 두 정책 모두 숨긴 파일을 추천했지만 목록에서 순위가 달라진 회차를 보여줍니다. **Hidden path position** 열에서 기준 정책 순위와 후보 정책 순위를 비교할 수 있습니다. [Click 재현 예시](docs/benchmark.md#find-shortlist-position-changes)
+
+## CI에서 리플레이 비교 결과 확인하기
+
+비교 명령에 `--min-net-hits 0 --max-lost-hits 0`을 추가하면 새로 얻은 적중에서 잃은 적중을 뺀 값과, 기준 정책이 맞혔으나 후보가 놓친 회차 수를 각각 검사합니다. 기준을 충족하면 종료 코드 `0`을 반환합니다. 후보가 기준에 미달하거나 평가 표본이 비어 있으면 보고서는 표준 출력으로 제공하고 사유는 표준 오류로 출력한 뒤 `1`을 반환합니다. [명령 예시](README.md#check-replay-comparisons-in-ci)
 
 ## 특정 파일의 추천 이유 확인하기
 

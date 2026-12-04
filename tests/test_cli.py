@@ -686,6 +686,125 @@ class CliTests(unittest.TestCase):
         del report["details"]
         self.assertEqual(json.loads(summary.stdout), report)
 
+    def test_replay_criteria_preserve_builtin_reports_in_each_format(self) -> None:
+        with demo_repository() as root:
+            args = ("replay", "--trials", "4", "--compare", "broader")
+            for output in ((), ("--json",), ("--markdown",)):
+                with self.subTest(output=output):
+                    ordinary = cli(root, *args, *output)
+                    passing = cli(
+                        root,
+                        *args,
+                        *output,
+                        "--min-net-hits",
+                        "0",
+                        "--max-lost-hits",
+                        "4",
+                    )
+                    failing = cli(root, *args, *output, "--min-net-hits", "99")
+                    self.assertEqual(ordinary.returncode, 0, ordinary.stderr)
+                    self.assertEqual(passing.returncode, 0, passing.stderr)
+                    self.assertEqual(passing.stderr, "")
+                    self.assertEqual(failing.returncode, 1, failing.stderr)
+                    self.assertEqual(passing.stdout, ordinary.stdout)
+                    self.assertEqual(failing.stdout, ordinary.stdout)
+                    self.assertIn(
+                        "git whatelse: replay criteria failed for", failing.stderr
+                    )
+                    self.assertIn("below minimum 99", failing.stderr)
+                    self.assertEqual(len(failing.stderr.splitlines()), 1)
+                    if output == ("--json",):
+                        self.assertEqual(json.loads(failing.stdout)["trials"], 4)
+                    elif output == ("--markdown",):
+                        self.assertTrue(
+                            failing.stdout.startswith(
+                                "### Git Whatelse replay comparison\n"
+                            )
+                        )
+
+    def test_replay_criteria_check_each_candidate_and_inclusive_signed_limits(
+        self,
+    ) -> None:
+        with demo_repository() as root:
+            candidates = {
+                "same.json": "{}",
+                "empty.json": '{"min-support":999}',
+                "gain.json": '{"min-support":1,"broader":true}',
+            }
+            flags: list[str] = []
+            for name, contents in candidates.items():
+                (root / name).write_text(contents, encoding="utf-8")
+                flags.extend(("--compare-policy", name))
+            args = ("replay", "--trials", "4", "--json", *flags)
+            ordinary = cli(root, *args)
+            passing = cli(root, *args, "--min-net-hits", "-1", "--max-lost-hits", "1")
+            combined = cli(root, *args, "--min-net-hits", "0", "--max-lost-hits", "0")
+            lost_only = cli(root, *args, "--max-lost-hits", "0")
+            net_only = cli(root, *args, "--min-net-hits", "1")
+            single = cli(
+                root,
+                "replay",
+                "--trials",
+                "4",
+                "--json",
+                "--compare-policy",
+                "gain.json",
+                "--min-net-hits",
+                "2",
+                "--max-lost-hits",
+                "0",
+            )
+        self.assertEqual(ordinary.returncode, 0, ordinary.stderr)
+        report = json.loads(ordinary.stdout)
+        self.assertEqual(
+            [
+                (row["comparison_policy"], row["gained"], row["lost"])
+                for row in report["candidates"]
+            ],
+            [("same.json", 0, 0), ("empty.json", 0, 1), ("gain.json", 2, 0)],
+        )
+        for result in (passing, single):
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stderr, "")
+        for result in (passing, combined, lost_only, net_only):
+            self.assertEqual(result.stdout, ordinary.stdout)
+        for result in (combined, lost_only, net_only):
+            self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(
+            combined.stderr,
+            "git whatelse: replay criteria failed for 'empty.json' (net hits -1 below minimum 0, lost hits 1 above maximum 0).\n",
+        )
+        self.assertEqual(
+            lost_only.stderr,
+            "git whatelse: replay criteria failed for 'empty.json' (lost hits 1 above maximum 0).\n",
+        )
+        self.assertEqual(
+            net_only.stderr,
+            "git whatelse: replay criteria failed for 'same.json' (net hits 0 below minimum 1).\ngit whatelse: replay criteria failed for 'empty.json' (net hits -1 below minimum 1).\n",
+        )
+
+    def test_replay_criteria_fail_empty_samples_without_changing_reports(self) -> None:
+        with demo_repository() as root:
+            args = ("replay", "--compare", "broader", "--hidden-path", "unmatched/**")
+            for output in ((), ("--json",), ("--markdown",)):
+                with self.subTest(output=output):
+                    ordinary = cli(root, *args, *output)
+                    guarded = cli(
+                        root,
+                        *args,
+                        *output,
+                        "--min-net-hits",
+                        "-1",
+                        "--max-lost-hits",
+                        "0",
+                    )
+                    self.assertEqual(ordinary.returncode, 0, ordinary.stderr)
+                    self.assertEqual(guarded.returncode, 1, guarded.stderr)
+                    self.assertEqual(guarded.stdout, ordinary.stdout)
+                    self.assertIn("no trials selected", guarded.stderr)
+                    if output == ("--json",):
+                        self.assertEqual(json.loads(guarded.stdout)["trials"], 0)
+
     def test_replay_compare_policy_overlays_pinned_config_and_flags(self) -> None:
         with demo_repository() as root:
             git(root, "restore", "--staged", "--worktree", "src/parser.py")
@@ -1536,6 +1655,22 @@ class CliTests(unittest.TestCase):
             root = Path(temporary)
             for args, diagnostic in (
                 ((), "git whatelse:"),
+                (("replay", "--min-net-hits", "0"), "--min-net-hits"),
+                (("replay", "--max-lost-hits", "0"), "--max-lost-hits"),
+                (("review", "--min-net-hits", "0"), "--min-net-hits"),
+                (("review", "--max-lost-hits", "0"), "--max-lost-hits"),
+                (
+                    ("replay", "--compare", "broader", "--max-lost-hits", "-1"),
+                    "--max-lost-hits",
+                ),
+                (
+                    ("replay", "--compare", "broader", "--min-net-hits"),
+                    "--min-net-hits",
+                ),
+                (
+                    ("replay", "--compare", "broader", "--max-lost-hits"),
+                    "--max-lost-hits",
+                ),
                 (("replay", "--base", "main"), "--base applies"),
                 (("--trials", "1"), "--trials requires"),
                 (("config", "--markdown"), "--markdown applies"),
