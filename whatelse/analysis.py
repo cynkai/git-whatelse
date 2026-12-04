@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 from collections import Counter, defaultdict, deque
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from heapq import nsmallest
 from typing import Final, Literal
@@ -113,6 +113,15 @@ REPLAY_STATUSES: Final[tuple[ReplayStatus, ...]] = (
 
 
 @dataclass(frozen=True, slots=True)
+class ReplayEvidence:
+    """The hidden path's winning or closest failed pair in its training history."""
+
+    suggestion: Suggestion
+    rank: int | None
+    failed_primary_thresholds: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class ReplayTrial:
     """One hidden path and the predictions made using its earlier history."""
 
@@ -128,6 +137,7 @@ class ReplayTrial:
     hidden_tracked: bool | None = None
     hidden_outside_inclusions: bool = False
     hidden_status: ReplayStatus | None = None
+    hidden_evidence: ReplayEvidence | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -177,6 +187,29 @@ def _broader_order(suggestion: Suggestion) -> tuple[float, int, float, str, str]
 class _Qualifying:
     primary: dict[str, Suggestion]
     broader: dict[str, Suggestion]
+
+    def position(self, path: str) -> tuple[Suggestion, int] | None:
+        """Locate one candidate in the full ordering without sorting it again."""
+        primary = self.primary.get(path)
+        if primary is not None:
+            key = _order(primary)
+            return primary, 1 + sum(
+                _order(item) < key for item in self.primary.values()
+            )
+        broader = self.broader.get(path)
+        if broader is None:
+            return None
+        key = _broader_order(broader)
+        position = (
+            1
+            + len(self.primary)
+            + sum(
+                _broader_order(item) < key
+                for candidate, item in self.broader.items()
+                if candidate not in self.primary
+            )
+        )
+        return broader, position
 
     def shortlist(self, top: int) -> list[Suggestion]:
         """Apply the same primary-first limit for reviews and explanations."""
@@ -398,6 +431,30 @@ class _History:
             return "no_cochanges"
         return "below_threshold"
 
+    def hidden_evidence(
+        self, hidden: str, visible: set[str], qualifying: _Qualifying
+    ) -> ReplayEvidence | None:
+        """Reuse qualifying winners or the explanation's closest failed pair."""
+        qualified = qualifying.position(hidden)
+        if qualified is not None:
+            suggestion, position = qualified
+            return ReplayEvidence(
+                suggestion, position, self._failed_thresholds(suggestion)
+            )
+        closest = self._closest_pair(
+            self._scored_pairs(visible, {hidden}, include_failed=True)
+        )
+        if closest is None:
+            return None
+        return ReplayEvidence(closest, None, self._failed_thresholds(closest))
+
+    def _closest_pair(self, pairs: Iterable[Suggestion]) -> Suggestion | None:
+        return min(
+            pairs,
+            key=lambda item: (len(self._failed_thresholds(item)), _order(item)),
+            default=None,
+        )
+
     def explain(
         self,
         changed: set[str],
@@ -432,14 +489,12 @@ class _History:
         if winner is not None:
             return Explanation("outside_top", winner, trigger_details=trigger_details)
 
-        closest = min(
+        closest = self._closest_pair(
             pairs
             if pairs is not None
             else self._scored_pairs(
                 changed, {path}, triggers=triggers, include_failed=True
             ),
-            key=lambda item: (len(self._failed_thresholds(item)), _order(item)),
-            default=None,
         )
         if closest is None:
             return Explanation("no_cochanges", trigger_details=trigger_details)
@@ -548,6 +603,7 @@ def replay(
     *,
     details: bool = False,
     diagnose: bool = False,
+    diagnostic_evidence: bool = True,
     lookback: int | None = None,
     skip_trials: int = 0,
     focus_patterns: tuple[str, ...] = (),
@@ -576,6 +632,8 @@ def replay(
     use its newest-first rows while trials and raw depth come from history.
     With diagnose, classify each held-out path using its actual predictions and
     the same eligible history, without changing trial selection or ranking.
+    Detailed diagnostics include the winning or closest failing pair unless
+    diagnostic_evidence is disabled.
     """
     if lookback is not None and lookback <= 0:
         raise ReplayRangeError("Replay lookback must be positive.")
@@ -664,11 +722,21 @@ def replay(
             suggestions = qualifying.shortlist(settings.top)
             hidden_hit = any(item.path == hidden for item in suggestions)
             hidden_status = None
+            hidden_evidence = None
             if diagnostics is not None:
                 hidden_status = trial_index.diagnose_hidden(
                     hidden, visible, tracked, qualifying, hidden_hit
                 )
                 diagnostics[hidden_status] += 1
+                if (
+                    details
+                    and diagnostic_evidence
+                    and hidden_status
+                    in ("recommended", "outside_top", "below_threshold")
+                ):
+                    hidden_evidence = trial_index.hidden_evidence(
+                        hidden, visible, qualifying
+                    )
             covered += bool(suggestions)
             hits += hidden_hit
             frequent = trial_index.frequent_paths(visible, tracked)
@@ -689,6 +757,7 @@ def replay(
                         hidden_tracked=hidden_tracked,
                         hidden_outside_inclusions=hidden_outside_inclusions,
                         hidden_status=hidden_status,
+                        hidden_evidence=hidden_evidence,
                     )
                 )
         if index is not None:

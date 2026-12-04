@@ -88,7 +88,12 @@ def _comparison_json(comparison: ReplayComparison) -> dict[str, object]:
         del report["details"]
     else:
         for row in report["details"]:
-            for key in ("baseline_hidden_status", "variant_hidden_status"):
+            for key in (
+                "baseline_hidden_status",
+                "variant_hidden_status",
+                "baseline_hidden_evidence",
+                "variant_hidden_evidence",
+            ):
                 if row[key] is None:
                     del row[key]
     return report

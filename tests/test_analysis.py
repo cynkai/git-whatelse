@@ -2,6 +2,7 @@
 
 import unittest
 from dataclasses import replace
+from unittest.mock import patch
 
 from whatelse.analysis import (
     Commit,
@@ -705,6 +706,136 @@ class ExplanationTests(unittest.TestCase):
 
 
 class ReplayTests(unittest.TestCase):
+    def test_diagnostic_evidence_positions_match_expanded_top_with_ties_and_dedup(
+        self,
+    ) -> None:
+        scenarios = (
+            ("a n z", ("a m n",) * 3 + ("z m n",) * 3 + ("noise",), "n", 2, False),
+            (
+                "a m z",
+                ("a dup tie",) * 3 + ("z dup m n",) * 2 + ("z",) * 3 + ("noise",),
+                "m",
+                3,
+                True,
+            ),
+        )
+        for first, rows, hidden, expected_rank, broader in scenarios:
+            for top in (1, 4):
+                with self.subTest(hidden=hidden, top=top):
+                    history = history_of(first, *rows)
+                    settings = Settings(top=top, broader=True, min_lift=0)
+                    result = replay(history, settings, 1, details=True, diagnose=True)
+                    assert result.details is not None
+                    trial = result.details[0]
+                    self.assertEqual(trial.hidden, hidden)
+                    expanded = rank(
+                        history[1:],
+                        set(trial.visible),
+                        None,
+                        replace(settings, top=100),
+                    )
+                    expected = next(item for item in expanded if item.path == hidden)
+                    assert trial.hidden_evidence is not None
+                    self.assertEqual(trial.hidden_evidence.suggestion, expected)
+                    self.assertEqual(
+                        trial.hidden_evidence.rank, expanded.index(expected) + 1
+                    )
+                    self.assertEqual(trial.hidden_evidence.rank, expected_rank)
+                    self.assertEqual(
+                        trial.hidden_status,
+                        "recommended" if top >= expected_rank else "outside_top",
+                    )
+                    self.assertEqual(expected.broader, broader)
+                    self.assertEqual(
+                        trial.hidden_evidence.failed_primary_thresholds,
+                        ("min-support", "min-confidence") if broader else (),
+                    )
+                    if not broader:
+                        self.assertEqual(expected.trigger, "a")
+
+    def test_diagnostic_failed_evidence_matches_explanation_pair_and_tiebreak(
+        self,
+    ) -> None:
+        for rows in (
+            ("a m", "z m", "z m", "z", "z", "z", "noise"),
+            ("a m", "z m", "noise"),
+        ):
+            with self.subTest(rows=rows):
+                history = history_of("a m z", *rows)
+                result = replay(history, Settings(), 1, details=True, diagnose=True)
+                assert result.details is not None
+                trial = result.details[0]
+                explanation = explain(
+                    history[1:], set(trial.visible), {"m"}, Settings(), "m"
+                )
+                self.assertEqual(trial.hidden_status, "below_threshold")
+                assert trial.hidden_evidence is not None
+                self.assertIsNone(trial.hidden_evidence.rank)
+                self.assertEqual(
+                    trial.hidden_evidence.suggestion, explanation.suggestion
+                )
+                self.assertEqual(
+                    trial.hidden_evidence.failed_primary_thresholds,
+                    explanation.failed_thresholds,
+                )
+                self.assertEqual(trial.hidden_evidence.suggestion.trigger, "a")
+
+    def test_diagnostic_evidence_can_be_disabled_without_changing_other_results(
+        self,
+    ) -> None:
+        history = history_of(*("a visible",) * 4, "noise")
+        enabled = replay(history, Settings(), 1, details=True, diagnose=True)
+        disabled = replay(
+            history,
+            Settings(),
+            1,
+            details=True,
+            diagnose=True,
+            diagnostic_evidence=False,
+        )
+        assert enabled.details is not None and disabled.details is not None
+        self.assertIsNotNone(enabled.details[0].hidden_evidence)
+        self.assertIsNone(disabled.details[0].hidden_evidence)
+        self.assertEqual(
+            replace(
+                enabled,
+                details=tuple(
+                    replace(row, hidden_evidence=None) for row in enabled.details
+                ),
+            ),
+            disabled,
+        )
+        self.assertEqual(
+            replay(history, Settings(), 1, diagnose=True),
+            replace(enabled, details=None),
+        )
+        default = replay(history, Settings(), 1, details=True)
+        assert default.details is not None
+        self.assertIsNone(default.details[0].hidden_evidence)
+        self.assertEqual(
+            replay([], Settings(), 1, details=True, diagnose=True).details, ()
+        )
+        with patch(
+            "whatelse.analysis._History.hidden_evidence",
+            side_effect=AssertionError("Evidence should not be computed"),
+        ):
+            self.assertEqual(
+                replay(
+                    history,
+                    Settings(),
+                    1,
+                    details=True,
+                    diagnose=True,
+                    diagnostic_evidence=False,
+                ),
+                disabled,
+            )
+            self.assertEqual(
+                replay(history, Settings(), 1, diagnose=True),
+                replace(enabled, details=None),
+            )
+            self.assertEqual(replay(history, Settings(), 1, details=True), default)
+
     def test_diagnostics_classify_history_thresholds_and_top_cuts_without_changing_results(
         self,
     ) -> None:
@@ -745,6 +876,8 @@ class ReplayTests(unittest.TestCase):
                 assert detailed.details is not None and detailed.diagnostics is not None
                 self.assertEqual(detailed.details[0].hidden, "a")
                 self.assertEqual(detailed.details[0].hidden_status, expected)
+                if expected in ("unseen_in_history", "no_cochanges"):
+                    self.assertIsNone(detailed.details[0].hidden_evidence)
                 self.assertEqual(detailed.diagnostics[expected], 1)
                 self.assertEqual(sum(detailed.diagnostics.values()), 1)
                 self.assertEqual(detailed.diagnostics["recommended"], detailed.hits)
@@ -754,7 +887,8 @@ class ReplayTests(unittest.TestCase):
                         detailed,
                         diagnostics=None,
                         details=tuple(
-                            replace(row, hidden_status=None) for row in detailed.details
+                            replace(row, hidden_status=None, hidden_evidence=None)
+                            for row in detailed.details
                         ),
                     ),
                     baseline,
@@ -794,6 +928,7 @@ class ReplayTests(unittest.TestCase):
                 )
                 assert result.details is not None and result.diagnostics is not None
                 self.assertEqual(result.details[0].hidden_status, expected)
+                self.assertIsNone(result.details[0].hidden_evidence)
                 self.assertEqual(result.diagnostics[expected], 1)
                 self.assertEqual(
                     result.excluded_hidden, int(bool(settings.exclude_suggestions))

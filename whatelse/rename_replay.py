@@ -47,6 +47,7 @@ def replay_with_renames(
     focus_patterns: tuple[str, ...] = (),
     hidden_path_patterns: tuple[str, ...] = (),
     diagnose: bool = False,
+    diagnostic_evidence: bool = True,
 ) -> Replay:
     """Project each earlier training window onto that trial's parent paths."""
     raw = [_raw_commit(commit) for commit in history]
@@ -68,4 +69,5 @@ def replay_with_renames(
         focus_patterns=focus_patterns,
         hidden_path_patterns=hidden_path_patterns,
         diagnose=diagnose,
+        diagnostic_evidence=diagnostic_evidence,
     )

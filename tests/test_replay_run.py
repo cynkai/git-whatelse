@@ -12,6 +12,62 @@ from whatelse.repository import Repository
 
 
 class ReplayRunTests(unittest.TestCase):
+    def test_diagnostic_evidence_can_be_disabled_for_paired_raw_and_rename_rows(
+        self,
+    ) -> None:
+        with demo_repository() as root:
+            repo = Repository.discover(root, env=demo_environment())
+            tip = repo.head()
+            policy = Policy(min_support=1, min_confidence=0, min_lift=0.01)
+            profiles = comparison_profiles(
+                "follow-renames", ReplayProfile(False, False, False)
+            )
+            detailed, count = run_replays(
+                repo,
+                tip,
+                policy,
+                profiles,
+                trials=4,
+                lookback=None,
+                skip_trials=0,
+                details=True,
+                diagnose=True,
+            )
+
+            light, light_count = run_replays(
+                repo,
+                tip,
+                policy,
+                profiles,
+                trials=4,
+                lookback=None,
+                skip_trials=0,
+                details=True,
+                diagnose=True,
+                diagnostic_evidence=False,
+            )
+
+            self.assertEqual(light_count, count)
+            for full, compact in zip(detailed, light, strict=True):
+                assert full.details is not None
+                assert compact.details is not None
+                self.assertTrue(
+                    any(row.hidden_evidence is not None for row in full.details)
+                )
+                self.assertTrue(
+                    all(row.hidden_evidence is None for row in compact.details)
+                )
+                self.assertEqual(
+                    compact,
+                    replace(
+                        full,
+                        details=tuple(
+                            replace(row, hidden_evidence=None) for row in full.details
+                        ),
+                    ),
+                )
+            self.assertEqual(compare_replays(*light), compare_replays(*detailed))
+
     def test_multiple_policies_share_reads_and_match_individual_runs(self) -> None:
         with demo_repository() as root:
             repo = Repository.discover(root, env=demo_environment())
@@ -383,7 +439,8 @@ class ReplayRunTests(unittest.TestCase):
                     self.assertEqual(result.diagnostics["recommended"], result.hits)
                     stripped_details = (
                         tuple(
-                            replace(row, hidden_status=None) for row in result.details
+                            replace(row, hidden_status=None, hidden_evidence=None)
+                            for row in result.details
                         )
                         if result.details is not None
                         else None
