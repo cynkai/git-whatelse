@@ -7,12 +7,14 @@ import os
 import re
 import sys
 from contextlib import ExitStack
+from dataclasses import asdict
 from pathlib import Path, PureWindowsPath
 from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from whatelse.cli import main as cli_main
 from whatelse.review import Review
+from whatelse.review_comparison import ReviewComparison
 
 
 def repository_url(server: str, repository: str) -> str:
@@ -34,10 +36,40 @@ def repository_url(server: str, repository: str) -> str:
 
 def append_review(markdown: str, review: Review) -> None:
     """Write one evaluation's summary and safely encoded Action outputs."""
+    _append_outputs(markdown, review, None)
+
+
+def append_comparison(markdown: str, comparison: ReviewComparison) -> None:
+    """Write candidate deltas together with the same evaluation's baseline outputs."""
+    _append_outputs(markdown, comparison.baseline, comparison)
+
+
+def _append_outputs(
+    markdown: str, review: Review, comparison: ReviewComparison | None
+) -> None:
     paths = [suggestion.path for suggestion in review.suggestions]
+    candidates = comparison.candidates if comparison is not None else ()
+    payload = {
+        "changed": any(
+            item.added or item.removed or item.rank_changes for item in candidates
+        ),
+        "candidates": [
+            {
+                "comparison_policy": item.comparison_policy.as_posix(),
+                "suggested_paths": [
+                    suggestion.path for suggestion in item.review.suggestions
+                ],
+                "added": item.added,
+                "removed": item.removed,
+                "rank_changes": [asdict(change) for change in item.rank_changes],
+            }
+            for item in candidates
+        ],
+    }
     records = (
         f"suggestion-count={len(paths)}\n"
         f"suggested-paths={json.dumps(paths, ensure_ascii=True, separators=(',', ':'))}\n"
+        f"policy-comparison={json.dumps(payload, ensure_ascii=True, separators=(',', ':'))}\n"
     )
     with ExitStack() as stack:
         summary = stack.enter_context(
@@ -174,7 +206,9 @@ def main() -> int:
             value = os.environ.get("WHATELSE_" + option.upper().replace("-", "_"), "")
             if value:
                 command.append(f"--{option}={value}")
-        return cli_main(command, markdown_writer=append_review)
+        return cli_main(
+            command, markdown_writer=append_review, comparison_writer=append_comparison
+        )
     except (OSError, ValueError, KeyError) as error:
         print(f"git whatelse action: {str(error)!a}", file=sys.stderr)
         return 2

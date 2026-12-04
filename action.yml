@@ -52,6 +52,9 @@ outputs:
   suggested-paths:
     description: JSON array of suggested repository-relative paths in rank order
     value: ${{ steps.review.outputs['suggested-paths'] }}
+  policy-comparison:
+    description: JSON object with a changed flag and ranked candidate policy differences
+    value: ${{ steps.review.outputs['policy-comparison'] }}
 runs:
   using: composite
   steps:

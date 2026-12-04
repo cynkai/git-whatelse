@@ -11,7 +11,7 @@
 Download the single-file CLI and run the built-in example. You need Python 3.10+ and Git 2.31+. The demo creates its own temporary repository and cleans it up when it finishes.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.25.0/git-whatelse.pyz
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.26.0/git-whatelse.pyz
 python3 git-whatelse.pyz demo
 ```
 
@@ -30,7 +30,7 @@ On your own repository, the evidence IDs open with `git show <id>`. The CLI read
 Install the Git subcommand with [uv](https://docs.astral.sh/uv/) or `pipx`. Git finds the installed `git-whatelse` executable on your PATH.
 
 ```sh
-uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.25.0'
+uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.26.0'
 ```
 
 | From a working tree | What you get |
@@ -393,7 +393,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: cynkai/git-whatelse@v0.25.0
+      - uses: cynkai/git-whatelse@v0.26.0
         id: whatelse
 ```
 
@@ -406,7 +406,7 @@ Set `focus: '["src/**", "packages/ui/**"]'` under `with` to focus the Action on 
 Save a proposed policy such as `{"include-suggestions":["tests/**"]}` in `.github/whatelse-tests.json` in the checkout and pass its path to the Action.
 
 ```yaml
-      - uses: cynkai/git-whatelse@v0.25.0
+      - uses: cynkai/git-whatelse@v0.26.0
         id: whatelse
         with:
           compare-policies: '[".github/whatelse-tests.json"]'
@@ -422,8 +422,9 @@ The Action exposes the suggestions from the job summary as step outputs.
 | --- | --- |
 | `suggestion-count` | Number of suggestions as a string. |
 | `suggested-paths` | JSON array of repository-relative paths in recommendation order. |
+| `policy-comparison` | JSON object with `changed` and `candidates`. |
 
-A review with no suggestions returns `0` and `[]`. Use the count in an `if` condition and pass the paths as data through an environment variable. The following step reads the array only when the review returned suggestions. [GitHub Actions step outputs](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands#setting-an-output-parameter)
+When the baseline has no suggestions, `suggestion-count` is `0` and `suggested-paths` is `[]`. Use the count in an `if` condition and pass the paths as data through an environment variable. The following step reads the array only when the baseline returned suggestions. [GitHub Actions step outputs](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands#setting-an-output-parameter)
 
 ```yaml
       - name: Read companion paths
@@ -437,6 +438,22 @@ A review with no suggestions returns `0` and `[]`. Use the count in an `if` cond
 
           paths = json.loads(os.environ["COMPANION_PATHS"])
           print(json.dumps(paths))
+```
+
+To run a step when a proposed policy changes the shortlist, use the `changed` field. It is true when any candidate adds, removes or reorders a suggestion. The `candidates` array follows the input order. Each entry includes `comparison_policy`, `suggested_paths`, `added`, `removed` and `rank_changes`. Rank changes include `path`, `before` and `after` with positions starting at one. With no candidate policies, the output is `{"changed":false,"candidates":[]}`. [GitHub Actions JSON expressions](https://docs.github.com/en/actions/reference/workflows-and-actions/expressions#fromjson)
+
+```yaml
+      - name: Read policy changes
+        if: fromJSON(steps.whatelse.outputs['policy-comparison']).changed
+        env:
+          WHATELSE_POLICY_COMPARISON: ${{ steps.whatelse.outputs['policy-comparison'] }}
+        shell: python
+        run: |
+          import json
+          import os
+
+          comparison = json.loads(os.environ["WHATELSE_POLICY_COMPARISON"])
+          print(json.dumps(comparison["candidates"], indent=2))
 ```
 
 ## Development
