@@ -78,7 +78,13 @@ def print_replay(
     shallow = repo.shallow()
     if len(profiles) > 1:
         comparisons = tuple(
-            compare_replays(scores[0], score, details=options.details)
+            compare_replays(
+                scores[0],
+                score,
+                details=options.details,
+                group_trials=options.group_trials,
+                skip_trials=options.skip_trials,
+            )
             for score in scores[1:]
         )
         report = PolicyComparisons(

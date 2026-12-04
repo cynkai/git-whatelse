@@ -851,12 +851,13 @@ class CliTests(unittest.TestCase):
             summary = cli(root, *args, *flags, "--json")
             human = cli(root, *args, *flags)
             markdown = cli(root, *args, *flags, "--markdown")
+            grouped = cli(root, *args, *flags, "--json", "--group-trials", "2")
             singles = [
                 cli(root, *args, "--compare-policy", name, "--json", "--details")
                 for name in candidates
             ]
 
-        for result in (batch, summary, human, markdown, *singles):
+        for result in (batch, summary, human, markdown, grouped, *singles):
             self.assertEqual(result.returncode, 0, result.stderr)
         report = json.loads(batch.stdout)
         self.assertEqual(report["compare"], "policies")
@@ -906,6 +907,18 @@ class CliTests(unittest.TestCase):
             del row["details"]
         self.assertNotIn("details", report)
         self.assertEqual(report, json.loads(summary.stdout))
+        grouped_report = json.loads(grouped.stdout)
+        self.assertEqual(grouped_report.pop("group_trials"), 2)
+        for candidate in grouped_report["candidates"]:
+            groups = candidate.pop("trial_groups")
+            self.assertEqual(
+                [(row["first_trial"], row["last_trial"]) for row in groups],
+                [(1, 2), (3, 3)],
+            )
+            self.assertEqual(
+                sum(row["variant_hits"] for row in groups), candidate["variant"]["hits"]
+            )
+        self.assertEqual(grouped_report, report)
         positions = [human.stdout.index(name) for name in candidates]
         self.assertEqual(positions, sorted(positions))
         self.assertIn("Baseline", human.stdout)
@@ -1527,6 +1540,18 @@ class CliTests(unittest.TestCase):
                 (("--trials", "1"), "--trials requires"),
                 (("config", "--markdown"), "--markdown applies"),
                 (("review", "--markdown", "--details"), "--details requires"),
+                (
+                    ("replay", "--compare", "broader", "--group-trials", "0", "--json"),
+                    "--group-trials requires",
+                ),
+                (
+                    ("replay", "--group-trials", "2", "--json"),
+                    "--group-trials requires",
+                ),
+                (
+                    ("replay", "--compare", "broader", "--group-trials", "2"),
+                    "--group-trials requires",
+                ),
                 (
                     ("replay", "--markdown", "--detail-outcome", "changed"),
                     "--detail-outcome requires",

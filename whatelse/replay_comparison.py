@@ -52,6 +52,18 @@ class PairedTrial:
 
 
 @dataclass(frozen=True, slots=True)
+class ReplayTrialGroup:
+    first_trial: int
+    last_trial: int
+    baseline_hits: int
+    variant_hits: int
+    gained: int
+    lost: int
+    baseline_suggestions: int
+    variant_suggestions: int
+
+
+@dataclass(frozen=True, slots=True)
 class ReplayComparison:
     trials: int
     baseline: ReplayMetrics
@@ -65,6 +77,7 @@ class ReplayComparison:
     variant_diagnostics: dict[ReplayStatus, int] | None = None
     baseline_top_curve: tuple[ReplayTopPoint, ...] = ()
     variant_top_curve: tuple[ReplayTopPoint, ...] = ()
+    trial_groups: tuple[ReplayTrialGroup, ...] | None = None
 
 
 def _metrics(replay: Replay, rows: tuple[ReplayTrial, ...], name: str) -> ReplayMetrics:
@@ -143,10 +156,50 @@ def _outcome(baseline: ReplayTrial, variant: ReplayTrial) -> ReplayOutcome:
     return "gained" if variant_hit else "neither"
 
 
+def _trial_groups(
+    baseline: tuple[ReplayTrial, ...],
+    variant: tuple[ReplayTrial, ...],
+    outcomes: list[ReplayOutcome],
+    size: int,
+    skip_trials: int,
+) -> tuple[ReplayTrialGroup, ...]:
+    """Summarize consecutive slices after sample alignment has been verified."""
+    groups: list[ReplayTrialGroup] = []
+    for start in range(0, len(baseline), size):
+        stop = min(start + size, len(baseline))
+        counts = Counter(outcomes[start:stop])
+        groups.append(
+            ReplayTrialGroup(
+                first_trial=skip_trials + start + 1,
+                last_trial=skip_trials + stop,
+                baseline_hits=counts["both_hit"] + counts["lost"],
+                variant_hits=counts["both_hit"] + counts["gained"],
+                gained=counts["gained"],
+                lost=counts["lost"],
+                baseline_suggestions=sum(
+                    len(row.suggestions) for row in baseline[start:stop]
+                ),
+                variant_suggestions=sum(
+                    len(row.suggestions) for row in variant[start:stop]
+                ),
+            )
+        )
+    return tuple(groups)
+
+
 def compare_replays(
-    baseline: Replay, variant: Replay, *, details: bool = False
+    baseline: Replay,
+    variant: Replay,
+    *,
+    details: bool = False,
+    group_trials: int | None = None,
+    skip_trials: int = 0,
 ) -> ReplayComparison:
     """Pair equal trial samples and count changes in hidden-path recovery."""
+    if group_trials is not None and group_trials <= 0:
+        raise ReplayComparisonError("Replay trial group size must be positive.")
+    if skip_trials < 0:
+        raise ReplayComparisonError("Skipped replay trials must be nonnegative.")
     left = baseline.details
     right = variant.details
     if left is None or right is None:
@@ -159,6 +212,7 @@ def compare_replays(
     baseline_metrics = _metrics(baseline, left, "baseline")
     variant_metrics = _metrics(variant, right, "variant")
     outcomes: Counter[ReplayOutcome] = Counter()
+    ordered_outcomes: list[ReplayOutcome] = []
     paired: list[PairedTrial] = []
     for position, (before, after) in enumerate(zip(left, right, strict=True), 1):
         if _sample(before) != _sample(after):
@@ -167,6 +221,8 @@ def compare_replays(
             )
         outcome = _outcome(before, after)
         outcomes[outcome] += 1
+        if group_trials is not None:
+            ordered_outcomes.append(outcome)
         if details:
             paired.append(
                 PairedTrial(
@@ -200,4 +256,7 @@ def compare_replays(
         variant_diagnostics=variant.diagnostics,
         baseline_top_curve=baseline.top_curve,
         variant_top_curve=variant.top_curve,
+        trial_groups=None
+        if group_trials is None
+        else _trial_groups(left, right, ordered_outcomes, group_trials, skip_trials),
     )

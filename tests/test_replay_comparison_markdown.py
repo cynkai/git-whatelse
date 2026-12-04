@@ -12,7 +12,12 @@ from whatelse.analysis import (
     Suggestion,
 )
 from whatelse.policy import Policy
-from whatelse.replay_comparison import PairedTrial, ReplayComparison, ReplayMetrics
+from whatelse.replay_comparison import (
+    PairedTrial,
+    ReplayComparison,
+    ReplayMetrics,
+    ReplayTrialGroup,
+)
 from whatelse.replay_comparison_markdown import render_replay_comparison_markdown
 from whatelse.replay_policies import PolicyComparisons, ReplayOptions
 from whatelse.replay_run import ReplayProfile
@@ -127,6 +132,146 @@ def _detailed_result() -> PolicyComparisons:
 
 
 class ReplayComparisonMarkdownTests(unittest.TestCase):
+    def test_trial_groups_use_local_denominators_and_ignore_detail_filters(
+        self,
+    ) -> None:
+        result = _detailed_result()
+        comparison = replace(
+            result.comparisons[0],
+            trial_groups=(
+                ReplayTrialGroup(3, 5, 2, 2, 1, 1, 3, 3),
+                ReplayTrialGroup(6, 6, 0, 0, 0, 0, 1, 1),
+            ),
+            variant_diagnostics={
+                **dict.fromkeys(REPLAY_STATUSES, 0),
+                "recommended": 2,
+                "outside_top": 2,
+            },
+            variant_top_curve=(ReplayTopPoint(2, 2, 3, 4, 1, 1, 1),),
+        )
+        result = replace(result, comparisons=(comparison,))
+        for outcome in (None, "changed", "gained", "lost", "reranked"):
+            with self.subTest(outcome=outcome):
+                options = replace(
+                    _options(),
+                    group_trials=3,
+                    skip_trials=2,
+                    details=True,
+                    detail_outcome=outcome,
+                )
+                markdown = render_replay_comparison_markdown(result, options)
+                before, grouped = markdown.split(
+                    "Trial groups (up to 3 trials each, newest first)\n", 1
+                )
+                section, after = grouped.split("#### Variant", 1)
+                self.assertEqual(
+                    _table_rows(section),
+                    [
+                        [
+                            "Trial range",
+                            "Baseline hits",
+                            "Candidate hits",
+                            "Gained",
+                            "Lost",
+                            "Baseline suggestions",
+                            "Candidate suggestions",
+                        ],
+                        ["---"] * 7,
+                        ["3–5", "2/3 (67%)", "2/3 (67%)", "1", "1", "3", "3"],
+                        ["6–6", "0/1 (0%)", "0/1 (0%)", "0", "0", "1", "1"],
+                    ],
+                )
+                self.assertIn("Recovery changes from baseline", before)
+                self.assertIn("hidden-file outcomes", after)
+                self.assertIn("recovery by recommendation limit", after)
+                self.assertIn("<summary>Trial details (", after)
+                self.assertEqual(
+                    markdown.replace(
+                        "\nTrial groups (up to 3 trials each, newest first)\n"
+                        + section,
+                        "\n",
+                    ),
+                    render_replay_comparison_markdown(
+                        result, replace(options, group_trials=None)
+                    ),
+                )
+
+    def test_trial_groups_follow_candidate_order_and_each_candidates_data(self) -> None:
+        result = _result()
+        first = replace(
+            result.comparisons[0],
+            trial_groups=(ReplayTrialGroup(1, 4, 1, 2, 1, 0, 3, 6),),
+        )
+        second = replace(
+            first,
+            variant=ReplayMetrics(0, 1, 2, 0, 0, 0),
+            gained=0,
+            lost=1,
+            both_hit=0,
+            neither=3,
+            trial_groups=(ReplayTrialGroup(1, 4, 1, 0, 0, 1, 3, 2),),
+        )
+        result = replace(
+            result,
+            comparisons=(first, second),
+            policies=(*result.policies, result.policies[1]),
+            profiles=(*result.profiles, result.profiles[1]),
+        )
+        paths = (Path("z|policy.json"), Path("a-policy.json"))
+        options = replace(
+            _options(), compare=None, compare_policies=paths, group_trials=5
+        )
+        markdown = render_replay_comparison_markdown(result, options)
+        overview, first_section = markdown.split(
+            f"#### Policy {code(str(paths[0]))}\n", 1
+        )
+        first_section, second_section = first_section.split(
+            f"#### Policy {code(str(paths[1]))}\n", 1
+        )
+        self.assertNotIn("Trial groups", overview)
+        self.assertEqual(
+            markdown.count("Trial groups (up to 5 trials each, newest first)"), 2
+        )
+        self.assertEqual(
+            _table_rows(first_section)[-1],
+            ["1–4", "1/4 (25%)", "2/4 (50%)", "1", "0", "3", "6"],
+        )
+        self.assertEqual(
+            _table_rows(second_section)[-1],
+            ["1–4", "1/4 (25%)", "0/4 (0%)", "0", "1", "3", "2"],
+        )
+
+    def test_trial_groups_require_request_and_data_and_show_empty_sample(self) -> None:
+        result = _result()
+        plain = render_replay_comparison_markdown(result, _options())
+        self.assertEqual(
+            render_replay_comparison_markdown(
+                result, replace(_options(), group_trials=2)
+            ),
+            plain,
+        )
+        groups = (ReplayTrialGroup(1, 4, 1, 2, 1, 0, 3, 6),)
+        grouped = replace(
+            result, comparisons=(replace(result.comparisons[0], trial_groups=groups),)
+        )
+        self.assertEqual(render_replay_comparison_markdown(grouped, _options()), plain)
+        empty = ReplayMetrics(0, 0, 0, 0, 0, 0)
+        result = replace(
+            result,
+            comparisons=(
+                ReplayComparison(0, empty, empty, 0, 0, 0, 0, (), trial_groups=()),
+            ),
+        )
+        markdown = render_replay_comparison_markdown(
+            result,
+            replace(_options(), group_trials=2, details=True, detail_outcome="gained"),
+        )
+        section = markdown.split(
+            "Trial groups (up to 2 trials each, newest first)\n", 1
+        )[1].split("<details>", 1)[0]
+        self.assertEqual(section.strip(), "No trials in the selected sample.")
+        self.assertIn("Trial details (0 of 0, gained)", markdown)
+
     def test_policy_overview_uses_exact_metrics_signed_deltas_and_input_order(
         self,
     ) -> None:
