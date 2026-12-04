@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 
 from .analysis import Commit
@@ -13,6 +13,27 @@ from .git_changes import ChangeCommit, PathChange
 class ProjectedHistory:
     commits: list[Commit]
     previous_paths: dict[str, list[str]]
+
+
+@dataclass(frozen=True, slots=True)
+class _ProjectionCommit:
+    oid: str
+    edits: frozenset[str]
+    transitions: tuple[PathChange, ...]
+
+
+def prepare_history(history: Iterable[ChangeCommit]) -> Iterator[_ProjectionCommit]:
+    """Separate static edit counts and identity transitions from each projection."""
+    for commit in history:
+        yield _ProjectionCommit(
+            commit.oid,
+            frozenset(change.path for change in commit.changes if change.kind != "R"),
+            tuple(
+                change
+                for change in commit.changes
+                if change.kind in ("A", "R") or change.old_path is not None
+            ),
+        )
 
 
 def _rewind(
@@ -49,6 +70,31 @@ def project_history(
     branch_deltas: list[tuple[PathChange, ...]] | None = None,
 ) -> ProjectedHistory:
     """Carry current identities backwards, stopping at each file's creation."""
+    return _project_history(history, tracked, current_diff, branch_deltas=branch_deltas)
+
+
+def project_prepared_history(
+    history: Iterable[_ProjectionCommit],
+    tracked: set[str],
+    current_diff: tuple[PathChange, ...],
+    *,
+    branch_deltas: list[tuple[PathChange, ...]] | None = None,
+) -> ProjectedHistory:
+    """Project prepared rows with a fresh identity map for this parent snapshot."""
+    return _project_history(
+        (), tracked, current_diff, branch_deltas=branch_deltas, prepared=history
+    )
+
+
+def _project_history(
+    history: Iterable[ChangeCommit],
+    tracked: set[str],
+    current_diff: tuple[PathChange, ...],
+    *,
+    branch_deltas: list[tuple[PathChange, ...]] | None,
+    prepared: Iterable[_ProjectionCommit] | None = None,
+) -> ProjectedHistory:
+    """Share identity setup while keeping one-shot reviews free of preparation."""
     active = {path: path for path in tracked}
     previous_paths: dict[str, list[str]] = {}
     for changes in (current_diff,) if branch_deltas is None else branch_deltas:
@@ -60,11 +106,18 @@ def project_history(
             active.setdefault(change.path, change.path)
 
     projected: list[Commit] = []
-    for commit in history:
-        # Exact moves supply lineage only. Count all remaining edits before
-        # projecting so retired paths still count toward the bulk limit.
-        edits = {change.path for change in commit.changes if change.kind != "R"}
-        labels = frozenset(active[path] for path in edits if path in active)
-        projected.append(Commit(commit.oid, labels, total_edits=len(edits)))
-        _rewind(active, commit.changes, previous_paths)
+    # Exact moves supply lineage only. Count all remaining edits before
+    # projecting so retired paths still count toward the bulk limit.
+    if prepared is None:
+        for commit in history:
+            edits = {change.path for change in commit.changes if change.kind != "R"}
+            labels = frozenset(active[path] for path in edits if path in active)
+            projected.append(Commit(commit.oid, labels, total_edits=len(edits)))
+            _rewind(active, commit.changes, previous_paths)
+    else:
+        for row in prepared:
+            labels = frozenset(active[path] for path in row.edits if path in active)
+            projected.append(Commit(row.oid, labels, total_edits=len(row.edits)))
+            if row.transitions:
+                _rewind(active, row.transitions, previous_paths)
     return ProjectedHistory(projected, previous_paths)

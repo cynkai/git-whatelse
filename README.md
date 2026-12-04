@@ -11,7 +11,7 @@
 Download the single-file CLI and run the built-in example. You need Python 3.10+ and Git 2.31+. The demo creates its own temporary repository and cleans it up when it finishes.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.34.0/git-whatelse.pyz
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.35.0/git-whatelse.pyz
 python3 git-whatelse.pyz demo
 ```
 
@@ -30,7 +30,14 @@ On your own repository, the evidence IDs open with `git show <id>`. The CLI read
 Install the Git subcommand with [uv](https://docs.astral.sh/uv/) or `pipx`. Git finds the installed `git-whatelse` executable on your PATH.
 
 ```sh
-uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.34.0'
+uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.35.0'
+```
+
+For installation without an index, download the wheel from the release and install it locally. The release also provides `SHA256SUMS` for checking the wheel and the standalone executable.
+
+```sh
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.35.0/git_whatelse-0.35.0-py3-none-any.whl
+uv tool install --offline ./git_whatelse-0.35.0-py3-none-any.whl
 ```
 
 | From a working tree | What you get |
@@ -85,7 +92,7 @@ Explicit command-line flags and Action inputs override the file. Omitted keys us
 
 Local review and replay read the working-tree file so you can try new settings before committing. Replay uses the ranking thresholds and `broader`. Pass `--follow-renames` explicitly to enable rename-aware replay. The demo uses its own defaults. Branch review and the GitHub Action read the file committed at the target ref supplied as `--base`. Co-change evidence still comes from the merge base and earlier commits. The PR can propose changes to the settings for future reviews.
 
-Use `git whatelse config --json` to inspect the effective settings, or add `--base origin/main` to see what a branch review would use. The file must be a UTF-8 JSON object up to 64 KiB. Unknown keys, duplicate keys and invalid values produce an error naming the source.
+Use `git whatelse config --json` to inspect the effective settings, or add `--base origin/main` to see what a branch review would use. The file must be a UTF-8 JSON object up to 64 KiB and may start with a UTF-8 byte-order mark. The same encoding is accepted in proposed policy files. Unknown keys, duplicate keys and invalid values produce an error naming the source.
 
 ## Exclude paths from suggestions
 
@@ -428,7 +435,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: cynkai/git-whatelse@v0.34.0
+      - uses: cynkai/git-whatelse@v0.35.0
         id: whatelse
 ```
 
@@ -436,12 +443,24 @@ Set `broader: 'true'` under the action's `with` block to include broader suggest
 
 Set `focus: '["src/**", "packages/ui/**"]'` under `with` to focus the Action on the changed paths matching either pattern. Use a JSON array of repository-relative patterns.
 
+### Review a checkout in a subdirectory
+
+If the checkout step sets `path: source`, set `working-directory: source` on Git Whatelse. Use the checkout root relative to the workflow workspace. Focus patterns, candidate policy paths and suggested paths are relative to the selected repository. [GitHub checkout path examples](https://github.com/actions/checkout#checkout-multiple-repos-side-by-side)
+
+```yaml
+      - uses: cynkai/git-whatelse@v0.35.0
+        with:
+          working-directory: source
+```
+
+For a checkout of another repository, also supply `base` from that checkout and its HTTPS `repository-url` for the evidence links.
+
 ### Preview policies in the job summary
 
 Save a proposed policy such as `{"include-suggestions":["tests/**"]}` in `.github/whatelse-tests.json` in the checkout and pass its path to the Action.
 
 ```yaml
-      - uses: cynkai/git-whatelse@v0.34.0
+      - uses: cynkai/git-whatelse@v0.35.0
         id: whatelse
         with:
           compare-policies: '[".github/whatelse-tests.json"]'
@@ -497,6 +516,7 @@ To run a step when a proposed policy changes the shortlist, use the `changed` fi
 python3 -m unittest discover -s tests -v
 python3 git-whatelse demo
 python3 scripts/build_zipapp.py dist/git-whatelse.pyz
+uv build --wheel --out-dir dist
 ```
 
 The test suite uses real disposable Git repositories and the Python standard library. Contributions are welcome, especially small histories that reproduce a surprising recommendation. [Open an issue](https://github.com/cynkai/git-whatelse/issues) · [MIT license](LICENSE)

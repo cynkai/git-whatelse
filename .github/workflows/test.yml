@@ -21,8 +21,34 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: python -m unittest discover -s tests -v
-      - run: python -m pip install .
-      - run: git whatelse demo --json
+      - run: python -m pip wheel --no-deps --wheel-dir dist .
+      - run: python scripts/build_zipapp.py dist/git-whatelse.pyz
+      - name: Install the wheel offline and compare the standalone demo
+        shell: python
+        run: |
+          import json
+          import subprocess
+          import sys
+          from email.parser import BytesParser
+          from pathlib import Path
+          from zipfile import ZipFile
+
+          wheel, = Path("dist").glob("git_whatelse-*-py3-none-any.whl")
+          with ZipFile(wheel) as archive:
+              metadata_name, = (name for name in archive.namelist() if name.endswith(".dist-info/METADATA"))
+              metadata = BytesParser().parsebytes(archive.read(metadata_name))
+              assert metadata["License-Expression"] == "MIT"
+              assert metadata.get_all("Requires-Dist") is None
+              assert metadata_name.removesuffix("METADATA") + "licenses/LICENSE" in archive.namelist()
+          subprocess.check_call([
+              sys.executable, "-m", "pip", "install", "--disable-pip-version-check",
+              "--no-index", "--no-deps", str(wheel),
+          ])
+          installed = subprocess.check_output(["git", "whatelse", "demo", "--json"])
+          standalone = subprocess.check_output([
+              sys.executable, "dist/git-whatelse.pyz", "demo", "--json",
+          ])
+          assert json.loads(installed) == json.loads(standalone)
       - run: git whatelse demo --markdown --repository-url https://github.com/example/project
       - run: git whatelse replay --revision HEAD --lookback 2 --skip-trials 1 --tracked-only --broader --details --json
       - run: git whatelse replay --revision HEAD --lookback 2 --follow-renames --broader --details --json
@@ -235,3 +261,49 @@ jobs:
         run: |
           import os
           assert os.environ["WHATELSE_COMPARISON_CHECK_OUTCOME"] == "success"
+      - name: Prepare an independent repository in a checkout subdirectory
+        id: nested_fixture
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          nested=".whatelse nested checkout"
+          git init -q --template= -b main "$nested"
+          git -C "$nested" config user.name GitHub Actions
+          git -C "$nested" config user.email actions@example.invalid
+          printf 'source\n' > "$nested/parser.txt"
+          printf 'test\n' > "$nested/companion-test.txt"
+          printf '%s\n' '{"min-support":1,"min-lift":1}' > "$nested/.whatelse.json"
+          git -C "$nested" add .whatelse.json
+          git -C "$nested" commit -qm 'Set review thresholds'
+          git -C "$nested" add parser.txt companion-test.txt
+          git -C "$nested" commit -qm 'Record the source and its companion'
+          echo "base=$(git -C "$nested" rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          printf 'source change\n' >> "$nested/parser.txt"
+          git -C "$nested" commit -qam 'Change only the source'
+          printf '%s\n' '{"exclude-suggestions":["companion-test.txt"]}' > "$nested/skip-test.json"
+      - name: Review the repository in the checkout subdirectory
+        id: nested_review
+        if: runner.os == 'Linux'
+        uses: ./
+        with:
+          base: ${{ steps.nested_fixture.outputs.base }}
+          working-directory: .whatelse nested checkout
+          repository-url: https://github.com/example/independent
+          compare-policies: '["skip-test.json"]'
+      - name: Check outputs from the checkout subdirectory
+        if: runner.os == 'Linux'
+        shell: python
+        env:
+          WHATELSE_SUGGESTED_PATHS: ${{ steps.nested_review.outputs['suggested-paths'] }}
+          WHATELSE_POLICY_COMPARISON: ${{ steps.nested_review.outputs['policy-comparison'] }}
+        run: |
+          import json
+          import os
+
+          assert json.loads(os.environ["WHATELSE_SUGGESTED_PATHS"]) == ["companion-test.txt"]
+          report = json.loads(os.environ["WHATELSE_POLICY_COMPARISON"])
+          candidate, = report["candidates"]
+          assert report["changed"] is True
+          assert candidate["comparison_policy"] == "skip-test.json"
+          assert candidate["removed"] == ["companion-test.txt"]

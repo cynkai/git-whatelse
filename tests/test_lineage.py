@@ -2,10 +2,49 @@ import unittest
 
 from whatelse.analysis import Settings, rank
 from whatelse.git_changes import ChangeCommit, PathChange
-from whatelse.lineage import project_history
+from whatelse.lineage import prepare_history, project_history, project_prepared_history
 
 
 class LineageTests(unittest.TestCase):
+    def test_prepared_windows_preserve_renames_creation_boundaries_and_bulk_counts(
+        self,
+    ) -> None:
+        history = [
+            ChangeCommit("newest", (PathChange("M", "new"), PathChange("M", "test"))),
+            ChangeCommit("move", (PathChange("R", "new", "old"),)),
+            ChangeCommit(
+                "bulk",
+                (
+                    PathChange("M", "old"),
+                    PathChange("M", "test"),
+                    PathChange("D", "retired"),
+                ),
+            ),
+            ChangeCommit("create", (PathChange("A", "old"), PathChange("M", "test"))),
+            ChangeCommit(
+                "previous-life", (PathChange("M", "old"), PathChange("M", "test"))
+            ),
+        ]
+        prepared = tuple(prepare_history(iter(history)))
+        current = project_prepared_history(prepared, {"new", "test"}, ())
+        earlier = project_prepared_history(prepared[2:], {"old", "test"}, ())
+
+        self.assertEqual(
+            [row.paths for row in current.commits],
+            [{"new", "test"}, set(), {"new", "test"}, {"new", "test"}, {"test"}],
+        )
+        self.assertEqual([row.edit_count for row in current.commits], [2, 0, 3, 2, 2])
+        self.assertEqual(current.previous_paths, {"new": ["old"]})
+        self.assertEqual(
+            [row.paths for row in earlier.commits],
+            [{"old", "test"}, {"old", "test"}, {"test"}],
+        )
+        self.assertEqual([row.edit_count for row in earlier.commits], [3, 2, 2])
+        self.assertEqual(earlier.previous_paths, {})
+        self.assertEqual(
+            project_prepared_history(prepared, {"new", "test"}, ()), current
+        )
+
     def test_recreated_path_has_no_evidence_from_previous_lifetime(self) -> None:
         history = [
             ChangeCommit("create", (PathChange("A", "parser"),)),

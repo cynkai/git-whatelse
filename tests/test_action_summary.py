@@ -6,10 +6,11 @@ import sys
 import unittest
 from dataclasses import replace
 from pathlib import Path
+from shutil import copytree
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from scripts.action_summary import append_comparison, repository_url
+from scripts.action_summary import append_comparison, checkout_directory, repository_url
 from whatelse.analysis import Suggestion
 from whatelse.demo import demo_environment, demo_repository
 from whatelse.policy import Policy
@@ -21,6 +22,268 @@ SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "action_summary.py"
 
 
 class ActionSummaryTests(unittest.TestCase):
+    def test_nested_checkout_reads_its_policy_and_returns_action_outputs(self) -> None:
+        with demo_repository() as original, TemporaryDirectory() as temporary:
+            env = demo_environment()
+            base = subprocess.check_output(
+                ["git", "rev-parse", "HEAD"], cwd=original, env=env, text=True
+            ).strip()
+            subprocess.run(
+                ["git", "commit", "-qm", "Parser edit"],
+                cwd=original,
+                env=env,
+                check=True,
+            )
+            workspace = Path(temporary)
+            checkout = workspace / "app source"
+            copytree(original, checkout)
+            (checkout / "candidate.json").write_text(
+                '{"min-support": 99}', encoding="utf-8"
+            )
+            # A different policy with the same label exposes wrong-directory reads.
+            (workspace / "candidate.json").write_text("{}", encoding="utf-8")
+            summary = workspace / "summary.md"
+            output = workspace / "output.txt"
+            env.update(
+                WHATELSE_BASE=base,
+                GITHUB_SERVER_URL="https://github.com",
+                GITHUB_REPOSITORY="example/project",
+                GITHUB_STEP_SUMMARY=str(summary),
+                GITHUB_OUTPUT=str(output),
+                WHATELSE_COMPARE_POLICIES='["candidate.json"]',
+            )
+            for working_directory, github_workspace, cwd in (
+                ("app source", workspace, workspace),
+                (".", checkout, workspace),
+                ("", workspace, checkout),
+            ):
+                with self.subTest(working_directory=working_directory):
+                    summary.write_text("", encoding="utf-8")
+                    output.write_text("", encoding="utf-8")
+                    result = subprocess.run(
+                        [sys.executable, "-I", str(SCRIPT)],
+                        cwd=cwd,
+                        env={
+                            **env,
+                            "WHATELSE_WORKING_DIRECTORY": working_directory,
+                            "GITHUB_WORKSPACE": str(github_workspace),
+                        },
+                        check=False,
+                        capture_output=True,
+                        text=True,
+                    )
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    records = dict(
+                        line.split("=", 1) for line in output.read_text().splitlines()
+                    )
+                    self.assertEqual(records["suggestion-count"], "1")
+                    self.assertEqual(
+                        json.loads(records["suggested-paths"]), ["tests/test_parser.py"]
+                    )
+                    comparison = json.loads(records["policy-comparison"])
+                    self.assertTrue(comparison["changed"])
+                    self.assertEqual(
+                        comparison["candidates"][0]["removed"], ["tests/test_parser.py"]
+                    )
+                    self.assertIn(
+                        "4/5 commits (80%)", summary.read_text(encoding="utf-8")
+                    )
+
+    def test_explicit_checkout_rejects_parent_discovery_but_accepts_linked_worktree(
+        self,
+    ) -> None:
+        with demo_repository() as original, TemporaryDirectory() as temporary:
+            env = demo_environment()
+            base = subprocess.check_output(
+                ["git", "rev-parse", "HEAD"], cwd=original, env=env, text=True
+            ).strip()
+            subprocess.run(
+                ["git", "commit", "-qm", "Parser edit"],
+                cwd=original,
+                env=env,
+                check=True,
+            )
+            workspace = Path(temporary)
+            linked = workspace / "linked"
+            subprocess.run(
+                ["git", "worktree", "add", "--detach", str(linked), "HEAD"],
+                cwd=original,
+                env=env,
+                check=True,
+                capture_output=True,
+            )
+            (linked / "ordinary").mkdir()
+            summary = workspace / "summary.md"
+            output = workspace / "output.txt"
+            env.update(
+                WHATELSE_BASE=base,
+                GITHUB_SERVER_URL="https://github.com",
+                GITHUB_REPOSITORY="example/project",
+                GITHUB_WORKSPACE=str(workspace),
+                GITHUB_STEP_SUMMARY=str(summary),
+                GITHUB_OUTPUT=str(output),
+            )
+            for selection, expected_code in (
+                ("linked/ordinary", 2),
+                ("linked", 0),
+                ("", 0),
+            ):
+                with self.subTest(selection=selection):
+                    summary.write_text("existing summary", encoding="utf-8")
+                    output.write_text("existing output", encoding="utf-8")
+                    result = subprocess.run(
+                        [sys.executable, "-I", str(SCRIPT)],
+                        cwd=linked / "ordinary",
+                        env={**env, "WHATELSE_WORKING_DIRECTORY": selection},
+                        check=False,
+                        capture_output=True,
+                        text=True,
+                    )
+                    self.assertEqual(result.returncode, expected_code, result.stderr)
+                    if expected_code:
+                        self.assertIn("Git worktree root", result.stderr)
+                        self.assertEqual(summary.read_text(), "existing summary")
+                        self.assertEqual(output.read_text(), "existing output")
+                    else:
+                        self.assertIn(
+                            "4/5 commits (80%)", summary.read_text(encoding="utf-8")
+                        )
+
+    def test_explicit_repository_url_links_to_selected_repo_and_rejects_unsafe_values(
+        self,
+    ) -> None:
+        with demo_repository() as root, TemporaryDirectory() as temporary:
+            env = demo_environment()
+            base = subprocess.check_output(
+                ["git", "rev-parse", "HEAD"], cwd=root, env=env, text=True
+            ).strip()
+            subprocess.run(
+                ["git", "commit", "-qm", "Parser edit"], cwd=root, env=env, check=True
+            )
+            summary = Path(temporary) / "summary.md"
+            output = Path(temporary) / "output.txt"
+            env.update(
+                WHATELSE_BASE=base,
+                GITHUB_SERVER_URL="https://github.com",
+                GITHUB_REPOSITORY="workflow/project",
+                GITHUB_STEP_SUMMARY=str(summary),
+                GITHUB_OUTPUT=str(output),
+            )
+            for url, accepted in (
+                ("https://git.example.test:8443/other/project/", True),
+                ("javascript:alert(1)", False),
+                ("https://github.com/owner/repo)\n[link]", False),
+                ("https://github.com/owner/repo?token=secret", False),
+            ):
+                with self.subTest(url=url):
+                    summary.write_text("existing summary", encoding="utf-8")
+                    output.write_text("existing output", encoding="utf-8")
+                    result = subprocess.run(
+                        [sys.executable, "-I", str(SCRIPT)],
+                        cwd=root,
+                        env={**env, "WHATELSE_REPOSITORY_URL": url},
+                        check=False,
+                        capture_output=True,
+                        text=True,
+                    )
+                    self.assertEqual(
+                        result.returncode, 0 if accepted else 2, result.stderr
+                    )
+                    if accepted:
+                        content = summary.read_text(encoding="utf-8")
+                        self.assertIn(
+                            "https://git.example.test:8443/other/project/commit/",
+                            content,
+                        )
+                        self.assertNotIn(
+                            "https://github.com/workflow/project/commit/", content
+                        )
+                    else:
+                        self.assertNotIn("Traceback", result.stderr)
+                        self.assertEqual(summary.read_text(), "existing summary")
+                        self.assertEqual(output.read_text(), "existing output")
+
+    def test_invalid_checkout_preserves_existing_action_files(self) -> None:
+        with TemporaryDirectory() as temporary:
+            workspace = Path(temporary)
+            summary = workspace / "summary.md"
+            output = workspace / "output.txt"
+            env = demo_environment()
+            env.update(
+                GITHUB_WORKSPACE=str(workspace),
+                GITHUB_STEP_SUMMARY=str(summary),
+                GITHUB_OUTPUT=str(output),
+            )
+            for value in (
+                str(workspace),
+                "../outside",
+                "C:/checkout",
+                "app\\source",
+                "app\nsource",
+                "missing",
+                "summary.md",
+            ):
+                with self.subTest(value=value):
+                    summary.write_text("existing summary", encoding="utf-8")
+                    output.write_text("existing output", encoding="utf-8")
+                    result = subprocess.run(
+                        [sys.executable, "-I", str(SCRIPT)],
+                        cwd=workspace,
+                        env={**env, "WHATELSE_WORKING_DIRECTORY": value},
+                        check=False,
+                        capture_output=True,
+                        text=True,
+                    )
+                    self.assertEqual(result.returncode, 2)
+                    self.assertIn("working-directory", result.stderr)
+                    self.assertNotIn("Traceback", result.stderr)
+                    self.assertEqual(summary.read_text(), "existing summary")
+                    self.assertEqual(output.read_text(), "existing output")
+            with (
+                patch.dict(
+                    os.environ,
+                    {"WHATELSE_WORKING_DIRECTORY": ".", "GITHUB_WORKSPACE": ""},
+                ),
+                self.assertRaisesRegex(ValueError, "GITHUB_WORKSPACE is required"),
+                checkout_directory(),
+            ):
+                self.fail("must reject the missing workspace")
+
+    @unittest.skipIf(os.name == "nt", "Creating symlinks requires a Windows privilege")
+    def test_checkout_symlink_cannot_escape_workspace(self) -> None:
+        with TemporaryDirectory() as temporary, TemporaryDirectory() as outside:
+            workspace = Path(temporary)
+            (workspace / "escape").symlink_to(outside, target_is_directory=True)
+            with (
+                patch.dict(
+                    os.environ,
+                    {
+                        "WHATELSE_WORKING_DIRECTORY": "escape",
+                        "GITHUB_WORKSPACE": str(workspace),
+                    },
+                ),
+                self.assertRaisesRegex(ValueError, "inside GITHUB_WORKSPACE"),
+                checkout_directory(),
+            ):
+                self.fail("must reject escaped symlink")
+
+    def test_checkout_context_restores_directory_after_failure(self) -> None:
+        before = Path.cwd()
+        with (
+            demo_repository() as temporary,
+            patch.dict(
+                os.environ,
+                {"WHATELSE_WORKING_DIRECTORY": ".", "GITHUB_WORKSPACE": str(temporary)},
+            ),
+        ):
+            with (
+                self.assertRaisesRegex(RuntimeError, "review failed"),
+                checkout_directory(),
+            ):
+                self.assertEqual(Path.cwd(), Path(temporary).resolve())
+                raise RuntimeError("review failed")
+            self.assertEqual(Path.cwd(), before)
+
     def test_comparison_output_tracks_rank_changes_but_not_evidence_only_changes(
         self,
     ) -> None:

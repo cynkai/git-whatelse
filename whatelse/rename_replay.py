@@ -6,7 +6,7 @@ from collections.abc import Sequence
 
 from .analysis import Commit, Replay, Settings, replay
 from .git_changes import ChangeCommit
-from .lineage import project_history
+from .lineage import prepare_history, project_prepared_history
 
 
 def _raw_commit(commit: ChangeCommit) -> Commit:
@@ -52,11 +52,14 @@ def replay_with_renames(
 ) -> Replay:
     """Project each earlier training window onto that trial's parent paths."""
     raw = [_raw_commit(commit) for commit in history]
+    prepared = list(prepare_history(history))
 
     def project(
         start: int, stop: int, parent_paths: frozenset[str]
     ) -> Sequence[Commit]:
-        return project_history(history[start:stop], set(parent_paths), ()).commits
+        return project_prepared_history(
+            prepared[start:stop], set(parent_paths), ()
+        ).commits
 
     return replay(
         raw,
