@@ -127,6 +127,131 @@ def _detailed_result() -> PolicyComparisons:
 
 
 class ReplayComparisonMarkdownTests(unittest.TestCase):
+    def test_policy_overview_uses_exact_metrics_signed_deltas_and_input_order(
+        self,
+    ) -> None:
+        result = _result()
+        plus = result.comparisons[0]
+        minus = replace(
+            plus,
+            variant=ReplayMetrics(0, 0, 0, 2, 2, 4),
+            gained=0,
+            lost=1,
+            both_hit=0,
+            neither=3,
+        )
+        neutral = replace(
+            plus,
+            variant=ReplayMetrics(1, 2, 4, 0, 2, 3),
+            gained=1,
+            lost=1,
+            both_hit=0,
+            neither=2,
+        )
+        paths = (
+            Path("z|policy\n<script>.json"),
+            Path("a-less.json"),
+            Path("middle same.json"),
+        )
+        result = replace(
+            result,
+            comparisons=(plus, minus, neutral),
+            policies=(result.policies[0],) * 4,
+            profiles=(result.profiles[0],) * 4,
+        )
+
+        markdown = render_replay_comparison_markdown(
+            result, replace(_options(), compare=None, compare_policies=paths)
+        )
+
+        self.assertLess(
+            markdown.index("All policies use the same trial sample."),
+            markdown.index("#### Policy overview"),
+        )
+        overview = markdown.split("#### Policy overview\n", 1)[1].split(
+            "#### Baseline\n", 1
+        )[0]
+        rows = _table_rows(overview)
+        self.assertEqual(
+            rows[0],
+            [
+                "Policy",
+                "Co-change recovery",
+                "Net hits",
+                "Gained",
+                "Lost",
+                "Co-change suggestions",
+                "Frequency-only recovery",
+            ],
+        )
+        self.assertEqual(
+            rows[2:],
+            [
+                ["Baseline", "1/4 (25%)", "—", "—", "—", "3", "2/4 (50%)"],
+                [code(str(paths[0])), "2/4 (50%)", "+1", "1", "0", "6", "1/4 (25%)"],
+                [code(str(paths[1])), "0/4 (0%)", "-1", "0", "1", "0", "2/4 (50%)"],
+                [code(str(paths[2])), "1/4 (25%)", "0", "1", "1", "4", "0/4 (0%)"],
+            ],
+        )
+        self.assertTrue(all(len(row) == 7 for row in rows))
+        self.assertNotIn("<script>", overview)
+        self.assertNotIn(str(paths[0]), overview)
+        self.assertEqual(markdown.count("\n#### Baseline\n"), 1)
+
+    def test_policy_overview_is_absent_for_builtin_and_single_policy_comparisons(
+        self,
+    ) -> None:
+        for options in (
+            _options(),
+            replace(_options(), compare=None, compare_policies=(Path("single.json"),)),
+        ):
+            with self.subTest(compare=options.compare):
+                markdown = render_replay_comparison_markdown(_result(), options)
+                self.assertNotIn("#### Policy overview", markdown)
+
+    def test_zero_trial_policy_overview_remains_independent_of_detail_filters(
+        self,
+    ) -> None:
+        zero = ReplayMetrics(0, 0, 0, 0, 0, 0)
+        comparison = ReplayComparison(0, zero, zero, 0, 0, 0, 0, ())
+        result = replace(
+            _result(),
+            comparisons=(comparison, comparison),
+            policies=(Policy(),) * 3,
+            profiles=(ReplayProfile(False, False, False),) * 3,
+            history_tip=None,
+            history_commits=0,
+        )
+        paths = (Path("first.json"), Path("second.json"))
+        expected = [
+            ["Baseline", "0/0 (n/a)", "—", "—", "—", "0", "0/0 (n/a)"],
+            [code(str(paths[0])), "0/0 (n/a)", "0", "0", "0", "0", "0/0 (n/a)"],
+            [code(str(paths[1])), "0/0 (n/a)", "0", "0", "0", "0", "0/0 (n/a)"],
+        ]
+        for details, outcome in (
+            (False, None),
+            (True, None),
+            (True, "changed"),
+            (True, "gained"),
+            (True, "lost"),
+            (True, "reranked"),
+        ):
+            with self.subTest(details=details, outcome=outcome):
+                markdown = render_replay_comparison_markdown(
+                    result,
+                    replace(
+                        _options(),
+                        compare=None,
+                        compare_policies=paths,
+                        details=details,
+                        detail_outcome=outcome,
+                    ),
+                )
+                overview = markdown.split("#### Policy overview\n", 1)[1].split(
+                    "#### Baseline\n", 1
+                )[0]
+                self.assertEqual(_table_rows(overview)[2:], expected)
+
     def test_reranked_uses_displayed_positions_without_changing_the_sample(
         self,
     ) -> None:

@@ -226,3 +226,19 @@ In a trial that still missed `tests/test_deprecations.py`, the closest trigger w
 Both policies recovered the hidden file in 12 of the 30 trials above. The test-only policy moved it up the displayed shortlist in 11 of those 12 trials. In one trial, `tests/test_termui.py` moved from third to first. [Held-out trial](https://github.com/pallets/click/commit/fdb65f4809719580436acb067410cec64433e5de)
 
 Replace `--details --json` in the comparison above with `--markdown --detail-outcome reranked --repository-url https://github.com/pallets/click`. The **Hidden path position** column shows the baseline and candidate positions in the displayed co-change shortlists.
+
+### Scan several candidate policies
+
+The Markdown comparison starts with a **Policy overview** when you supply multiple candidates. On the same 30 Click trials, the test-only policy adds two hits and shows 23 fewer co-change suggestions. Increasing the limit to five adds one hit and 45 suggestions. Lowering it to two loses four hits and shows 27 fewer suggestions.
+
+```sh
+printf '%s\n' '{"include-suggestions":["tests/**"]}' > tests-only.json
+printf '%s\n' '{"top":5}' > top-five.json
+printf '%s\n' '{"top":2}' > top-two.json
+git -C click whatelse replay --no-config \
+  --revision 08b803cf32ceb2ae6a772c62d5da42757a897d44 \
+  --history 1200 --lookback 150 --trials 30 --broader --tracked-only \
+  --hidden-path 'tests/**' --compare-policy "$PWD/tests-only.json" \
+  --compare-policy "$PWD/top-five.json" --compare-policy "$PWD/top-two.json" \
+  --markdown --repository-url https://github.com/pallets/click
+```

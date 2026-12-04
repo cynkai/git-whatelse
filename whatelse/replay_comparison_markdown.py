@@ -62,6 +62,52 @@ def _metrics_lines(metrics: ReplayMetrics, trials: int) -> list[str]:
     )
 
 
+def _overview_lines(result: PolicyComparisons, labels: tuple[str, ...]) -> list[str]:
+    """Summarize existing comparisons using already escaped policy labels."""
+    first = result.comparisons[0]
+    rows = [
+        (
+            "Baseline",
+            fraction(first.baseline.hits, first.trials),
+            "—",
+            "—",
+            "—",
+            str(first.baseline.suggestions),
+            fraction(first.baseline.frequency_hits, first.trials),
+        )
+    ]
+    for label, comparison in zip(labels, result.comparisons, strict=True):
+        net = comparison.gained - comparison.lost
+        rows.append(
+            (
+                label,
+                fraction(comparison.variant.hits, comparison.trials),
+                f"{net:+d}" if net else "0",
+                str(comparison.gained),
+                str(comparison.lost),
+                str(comparison.variant.suggestions),
+                fraction(comparison.variant.frequency_hits, comparison.trials),
+            )
+        )
+    return [
+        "",
+        "#### Policy overview",
+        "",
+        *table(
+            (
+                "Policy",
+                "Co-change recovery",
+                "Net hits",
+                "Gained",
+                "Lost",
+                "Co-change suggestions",
+                "Frequency-only recovery",
+            ),
+            rows,
+        ),
+    ]
+
+
 def _variant_label(options: ReplayOptions) -> str:
     match options.compare:
         case "broader":
@@ -188,6 +234,7 @@ def render_replay_comparison_markdown(
 ) -> str:
     """Show each policy on the same trial sample, with one shared baseline."""
     first = result.comparisons[0]
+    policy_labels = tuple(code(str(path)) for path in options.compare_policies)
     lines = ["### Git Whatelse replay comparison", ""]
     lines.extend(
         replay_context_lines(
@@ -208,11 +255,11 @@ def render_replay_comparison_markdown(
                 f"History limit {result.policies[0].history} commits with at most "
                 f"{result.policies[0].max_files} changed paths per eligible commit."
             ),
-            "",
-            "#### Baseline",
-            "",
         ]
     )
+    if len(policy_labels) >= 2:
+        lines.extend(_overview_lines(result, policy_labels))
+    lines.extend(["", "#### Baseline", ""])
     lines.extend(_settings_lines(result.policies[0], result.profiles[0]))
     lines.extend(_metrics_lines(first.baseline, first.trials))
     if first.baseline_diagnostics is not None:
@@ -232,8 +279,8 @@ def render_replay_comparison_markdown(
             )
         )
     labels = (
-        tuple(f"Policy {code(str(path))}" for path in options.compare_policies)
-        if options.compare_policies
+        tuple(f"Policy {label}" for label in policy_labels)
+        if policy_labels
         else (_variant_label(options),)
     )
     for label, policy, profile, comparison in zip(
