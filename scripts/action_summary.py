@@ -10,14 +10,18 @@ from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
 from dataclasses import asdict
 from pathlib import Path, PureWindowsPath
+from typing import BinaryIO, Final
 from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from whatelse.cli import main as cli_main
 from whatelse.repository import GitError, Repository
 from whatelse.review import Review
-from whatelse.review_comparison import ReviewComparison
-from whatelse.review_markdown import normalize_repository_url
+from whatelse.review_comparison import CandidateReview, ReviewComparison
+from whatelse.review_markdown import code, normalize_repository_url
+
+MAX_STEP_SUMMARY_BYTES: Final = 1024 * 1024
+SUMMARY_PREVIEW_LIMIT: Final = 5
 
 
 def repository_url(server: str, repository: str) -> str:
@@ -76,7 +80,7 @@ def _append_outputs(
     )
     with ExitStack() as stack:
         summary = stack.enter_context(
-            Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8")
+            Path(os.environ["GITHUB_STEP_SUMMARY"]).open("ab")
         )
         output_path = os.environ.get("GITHUB_OUTPUT")
         output = (
@@ -84,9 +88,69 @@ def _append_outputs(
             if output_path is not None
             else None
         )
-        summary.write(markdown)
+        _append_step_summary(
+            summary, markdown, review, candidates, has_outputs=output is not None
+        )
         if output is not None:
             output.write(records)
+
+
+def _append_step_summary(
+    summary: BinaryIO,
+    markdown: str,
+    review: Review,
+    candidates: tuple[CandidateReview, ...],
+    *,
+    has_outputs: bool,
+) -> None:
+    """Keep the review readable when the runner would reject a large summary."""
+    existing_bytes = os.fstat(summary.fileno()).st_size
+    available = MAX_STEP_SUMMARY_BYTES - existing_bytes
+    content = markdown.encode("utf-8")
+    if len(content) <= available:
+        summary.write(content)
+        return
+
+    notice = (
+        "The full report exceeds GitHub's 1 MiB step summary limit. "
+        "Lower `top` or split `compare-policies` across steps to see the full evidence."
+    )
+    print(f"git whatelse action: {notice}", file=sys.stderr)
+    heading = "\n\n### Git Whatelse\n\n" if existing_bytes else "### Git Whatelse\n\n"
+    notice_markdown = heading + notice + "\n"
+    if has_outputs:
+        notice_markdown += (
+            "\nStep outputs retain the ranked paths and policy differences.\n"
+        )
+    suggestion_count = len(review.suggestions)
+    noun = "suggestion" if suggestion_count == 1 else "suggestions"
+    lines = [notice_markdown, f"Baseline ranked {suggestion_count} {noun}.", ""]
+    lines.extend(
+        f"{position}. {code(item.path)}"
+        for position, item in enumerate(review.suggestions[:SUMMARY_PREVIEW_LIMIT], 1)
+    )
+    if candidates:
+        noun = "policy" if len(candidates) == 1 else "policies"
+        changed = sum(
+            bool(item.added or item.removed or item.rank_changes) for item in candidates
+        )
+        lines.extend(
+            [
+                "",
+                f"Compared {len(candidates)} {noun}. Path or rank changes in {changed}.",
+                "",
+            ]
+        )
+        lines.extend(
+            f"- {code(item.comparison_policy.as_posix())} · {len(item.added)} added, "
+            f"{len(item.removed)} removed, {len(item.rank_changes)} reordered"
+            for item in candidates[:SUMMARY_PREVIEW_LIMIT]
+        )
+    preview = ("\n".join(lines) + "\n").encode("utf-8")
+    if len(preview) <= available:
+        summary.write(preview)
+    elif len(notice_bytes := notice_markdown.encode("utf-8")) <= available:
+        summary.write(notice_bytes)
 
 
 def comparison_paths(value: str) -> list[str]:
