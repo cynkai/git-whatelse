@@ -47,7 +47,7 @@ jobs:
           assert report["variant_settings"]["top"] == 5
           batch = json.loads(subprocess.check_output([
               *command, "--compare-policy", str(alternative), "--focus", "**",
-              "--hidden-path", "**",
+              "--hidden-path", "**", "--diagnose",
           ]))
           first, second = batch["candidates"]
           assert batch["compare"] == "policies"
@@ -55,6 +55,8 @@ jobs:
           assert batch["hidden_path_patterns"] == ["**"]
           assert batch["baseline"] == report["baseline"]
           assert first["variant"] == report["variant"]
+          assert sum(batch["baseline_diagnostics"].values()) == batch["trials"]
+          assert first["variant_diagnostics"]["recommended"] == first["variant"]["hits"]
           assert first["variant_settings"]["top"] == 5
           assert second["variant_settings"]["min_confidence"] == 0.55
       - name: Prepare a pull request with a missing companion

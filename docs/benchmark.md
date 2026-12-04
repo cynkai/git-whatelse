@@ -159,3 +159,9 @@ git -C click whatelse replay --no-config \
 ```
 
 Add `--focus 'src/click/**'` to require a visible source edit as well. Replay selects the newest trials that satisfy both conditions, using the original hidden path and training window for every trial.
+
+### Explain the two gained hits
+
+Add `--diagnose` to the test-only comparison above. Four hidden tests qualified for ranking on the baseline and fell outside the top three. The test-only policy recovered two of those four. Both policies missed nine tests below the enabled thresholds and three with no joint edits with a visible path. One other test was unseen in eligible training history, and one was absent from its trial's first parent.
+
+The comparison's `baseline_diagnostics` and `variant_diagnostics` give the counts. With `--details --json`, the two gained rows have `baseline_hidden_status` of `outside_top` and `variant_hidden_status` of `recommended`.

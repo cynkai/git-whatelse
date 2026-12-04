@@ -705,6 +705,166 @@ class ExplanationTests(unittest.TestCase):
 
 
 class ReplayTests(unittest.TestCase):
+    def test_diagnostics_classify_history_thresholds_and_top_cuts_without_changing_results(
+        self,
+    ) -> None:
+        scenarios = (
+            ("recommended", ("a visible",) * 3 + ("noise",), Settings()),
+            ("unseen_in_history", ("visible", "a visible bulk"), Settings(max_files=2)),
+            ("no_cochanges", ("a", "visible", "a visible bulk"), Settings(max_files=2)),
+            ("below_threshold", ("a visible",) * 2 + ("noise",), Settings()),
+            ("below_threshold", ("a visible", "noise"), Settings(broader=True)),
+            (
+                "below_threshold",
+                ("a visible",) * 2 + ("visible",) * 9 + ("noise",),
+                Settings(broader=True, min_lift=0),
+            ),
+            ("recommended", ("a visible",) * 2 + ("noise",), Settings(broader=True)),
+            (
+                "below_threshold",
+                ("a visible",) * 3 + ("noise",),
+                Settings(broader=True, min_lift=10),
+            ),
+            (
+                "outside_top",
+                ("a b visible",) * 3 + ("a", "noise"),
+                Settings(top=1, min_lift=0),
+            ),
+            (
+                "outside_top",
+                ("b visible",) * 3 + ("a visible",) * 2 + ("noise",),
+                Settings(top=1, broader=True, min_lift=0),
+            ),
+        )
+        for expected, rows, settings in scenarios:
+            with self.subTest(expected=expected, rows=rows, settings=settings):
+                history = history_of("a visible", *rows)
+                baseline = replay(history, settings, 1, details=True)
+                detailed = replay(history, settings, 1, details=True, diagnose=True)
+                aggregate = replay(history, settings, 1, diagnose=True)
+                assert detailed.details is not None and detailed.diagnostics is not None
+                self.assertEqual(detailed.details[0].hidden, "a")
+                self.assertEqual(detailed.details[0].hidden_status, expected)
+                self.assertEqual(detailed.diagnostics[expected], 1)
+                self.assertEqual(sum(detailed.diagnostics.values()), 1)
+                self.assertEqual(detailed.diagnostics["recommended"], detailed.hits)
+                self.assertEqual(replace(detailed, details=None), aggregate)
+                self.assertEqual(
+                    replace(
+                        detailed,
+                        diagnostics=None,
+                        details=tuple(
+                            replace(row, hidden_status=None) for row in detailed.details
+                        ),
+                    ),
+                    baseline,
+                )
+
+    def test_diagnostic_policy_gates_precede_history_and_keep_flags_independent(
+        self,
+    ) -> None:
+        history = history_of("a visible", "noise")
+        cases = (
+            (
+                {"visible"},
+                Settings(exclude_suggestions=("a",), include_suggestions=("other",)),
+                "untracked",
+            ),
+            (
+                {"a", "visible"},
+                Settings(exclude_suggestions=("a",), include_suggestions=("other",)),
+                "excluded",
+            ),
+            (
+                {"a", "visible"},
+                Settings(include_suggestions=("other",)),
+                "outside_inclusions",
+            ),
+            ({"a", "visible"}, Settings(), "unseen_in_history"),
+        )
+        for tracked, settings, expected in cases:
+            with self.subTest(expected=expected):
+                result = replay(
+                    history,
+                    settings,
+                    1,
+                    details=True,
+                    diagnose=True,
+                    tracked_at_tip=tracked,
+                )
+                assert result.details is not None and result.diagnostics is not None
+                self.assertEqual(result.details[0].hidden_status, expected)
+                self.assertEqual(result.diagnostics[expected], 1)
+                self.assertEqual(
+                    result.excluded_hidden, int(bool(settings.exclude_suggestions))
+                )
+                self.assertEqual(
+                    result.outside_inclusions_hidden,
+                    int(bool(settings.include_suggestions)),
+                )
+
+    def test_diagnostics_have_stable_zero_counts_and_are_disabled_by_default(
+        self,
+    ) -> None:
+        expected = {
+            "recommended": 0,
+            "untracked": 0,
+            "excluded": 0,
+            "outside_inclusions": 0,
+            "unseen_in_history": 0,
+            "no_cochanges": 0,
+            "below_threshold": 0,
+            "outside_top": 0,
+        }
+        empty = replay([], Settings(), 10, diagnose=True)
+        self.assertEqual(empty.diagnostics, expected)
+        assert empty.diagnostics is not None
+        self.assertEqual(list(empty.diagnostics), list(expected))
+        missing = replay(
+            history_of("a visible"),
+            Settings(),
+            10,
+            hidden_path_patterns=("missing",),
+            details=True,
+            diagnose=True,
+        )
+        self.assertEqual(missing.diagnostics, expected)
+        self.assertEqual(missing.details, ())
+        default = replay(history_of("a visible"), Settings(), 1, details=True)
+        self.assertIsNone(default.diagnostics)
+        assert default.details is not None
+        self.assertIsNone(default.details[0].hidden_status)
+
+    def test_diagnostics_use_projected_eligible_history(self) -> None:
+        history = history_of("a visible", *("legacy visible",) * 3, "noise")
+
+        def project(start: int, stop: int, parent: frozenset[str]) -> list[Commit]:
+            return [
+                replace(
+                    row,
+                    paths=frozenset(
+                        "a" if path == "legacy" else path for path in row.paths
+                    ),
+                )
+                for row in history[start:stop]
+            ]
+
+        original = replay(
+            history, Settings(), 1, diagnose=True, tracked_at_tip={"a", "visible"}
+        )
+        projected = replay(
+            history,
+            Settings(),
+            1,
+            diagnose=True,
+            tracked_at_tip={"a", "visible"},
+            project_training=project,
+        )
+        assert original.diagnostics is not None and projected.diagnostics is not None
+        self.assertEqual(original.diagnostics["unseen_in_history"], 1)
+        self.assertEqual(projected.diagnostics["recommended"], 1)
+        self.assertEqual((original.trials, projected.trials), (1, 1))
+
     def test_hidden_selection_matches_independent_slices_before_skip_and_count(
         self,
     ) -> None:

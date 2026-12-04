@@ -9,7 +9,7 @@
 Python 3.10 이상과 Git 2.31 이상이 필요합니다. 데모는 임시 저장소를 만들고 실행 후 정리합니다.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.19.0/git-whatelse.pyz
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.20.0/git-whatelse.pyz
 python3 git-whatelse.pyz demo
 ```
 
@@ -18,7 +18,7 @@ python3 git-whatelse.pyz demo
 ## 내 저장소에서 사용하기
 
 ```sh
-uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.19.0'
+uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.20.0'
 git whatelse                        # 스테이징한 변경 검토
 git whatelse --worktree             # 스테이징 전 변경과 새 파일까지 검토
 git whatelse --worktree --focus 'src/**'  # 소스 변경을 기준으로 추천
@@ -86,6 +86,15 @@ git whatelse replay --focus 'src/**' --hidden-path 'tests/**' \
 ```
 
 `--hidden-path`는 기존 규칙으로 이미 고른 가린 파일을 검사하고, 반복 지정하면 한 패턴에라도 맞는 회차를 고릅니다. `--focus`를 함께 쓰면 두 조건을 모두 충족한 회차에 건너뛸 횟수와 평가 회차 수를 적용합니다. JSON에는 `hidden_path_patterns`가 표시됩니다. `--compare-policy`를 쓰면 같은 표본에서 정책을 비교할 수 있습니다. [Click 테스트 파일 비교](docs/benchmark.md#evaluate-a-subset-of-hidden-files)
+
+## 추천이 가린 파일을 놓친 이유 확인하기
+
+```sh
+git whatelse replay --diagnose --tracked-only --history 1200 --lookback 150
+git whatelse replay --diagnose --compare broader --details --json
+```
+
+`--diagnose`는 공동 변경 기반 추천이 적중했는지, 부모 커밋의 추적 상태나 후보 경로 정책에 걸렸는지, 학습 이력이나 공동 변경 근거가 부족했는지, 기준을 통과하고도 순위에서 밀렸는지 집계합니다. `--details --json`을 함께 쓰면 회차별 원인을 확인할 수 있습니다. 정책을 비교할 때는 양쪽에 같은 분류를 적용합니다. [진단 상태와 JSON 필드](README.md#diagnose-replay-outcomes)
 
 ## 리뷰 결과를 Markdown으로 공유하기
 

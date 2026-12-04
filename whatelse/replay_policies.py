@@ -6,6 +6,7 @@ import json
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from .analysis import ReplayStatus
 from .policy import Policy
 from .replay_comparison import ReplayComparison
 from .replay_run import ReplayAxis, ReplayProfile
@@ -24,6 +25,7 @@ class ReplayOptions:
     compare: ReplayAxis | None
     compare_policies: tuple[Path, ...]
     details: bool
+    diagnose: bool
     as_json: bool
 
 
@@ -56,11 +58,48 @@ def show_trial_filters(options: ReplayOptions) -> None:
             print(f"Trials are selected by matching {side} paths against {labels}.")
 
 
+def show_diagnostics(
+    counts: dict[ReplayStatus, int], heading: str = "Hidden-file outcomes"
+) -> None:
+    labels: dict[ReplayStatus, str] = {
+        "recommended": "Recovered in the shortlist",
+        "untracked": "Absent from the first parent",
+        "excluded": "Matched an exclusion",
+        "outside_inclusions": "Outside suggestion inclusions",
+        "unseen_in_history": "Unseen in eligible history",
+        "no_cochanges": "No eligible co-changes",
+        "below_threshold": "Below ranking thresholds",
+        "outside_top": "Qualified and ranked below the shortlist",
+    }
+    print(f"\n{heading}")
+    if not any(counts.values()):
+        print("No trials.")
+    for status, count in counts.items():
+        if count:
+            print(f"  {count:>4}  {labels[status]}")
+
+
+def _comparison_json(comparison: ReplayComparison) -> dict[str, object]:
+    report = asdict(comparison)
+    for key in ("baseline_diagnostics", "variant_diagnostics"):
+        if report[key] is None:
+            del report[key]
+    if comparison.details is None:
+        del report["details"]
+    else:
+        for row in report["details"]:
+            for key in ("baseline_hidden_status", "variant_hidden_status"):
+                if row[key] is None:
+                    del row[key]
+    return report
+
+
 def print_comparisons(result: PolicyComparisons, options: ReplayOptions) -> None:
     """Print validated comparisons, sharing the baseline for multiple policies."""
     policy = result.policies[0]
     comparison = result.comparisons[0]
     if options.as_json:
+        report: dict[str, object]
         settings = [asdict(item.settings()) for item in result.policies]
         if not any(item.include_suggestions for item in result.policies):
             for item in settings:
@@ -82,21 +121,14 @@ def print_comparisons(result: PolicyComparisons, options: ReplayOptions) -> None
                 result.comparisons,
                 strict=True,
             ):
-                details = (
-                    {"details": [asdict(row) for row in compared.details or ()]}
-                    if options.details
-                    else {}
-                )
+                pair = _comparison_json(compared)
+                for key in ("trials", "baseline", "baseline_diagnostics"):
+                    pair.pop(key, None)
                 candidate = {
                     "comparison_policy": str(path),
                     "variant_profile": asdict(profile),
                     "variant_settings": candidate_settings,
-                    "variant": asdict(compared.variant),
-                    "gained": compared.gained,
-                    "lost": compared.lost,
-                    "both_hit": compared.both_hit,
-                    "neither": compared.neither,
-                    **details,
+                    **pair,
                 }
                 candidates.append(candidate)
             report = dict(
@@ -109,12 +141,12 @@ def print_comparisons(result: PolicyComparisons, options: ReplayOptions) -> None
                 history_limit=policy.history,
                 candidates=candidates,
             )
+            if comparison.baseline_diagnostics is not None:
+                report["baseline_diagnostics"] = comparison.baseline_diagnostics
             if result.policy_source:
                 report["policy_source"] = result.policy_source
         else:
-            report = asdict(comparison)
-            if not options.details:
-                del report["details"]
+            report = _comparison_json(comparison)
             report.update(
                 compare=options.compare,
                 baseline_profile=asdict(result.profiles[0]),
@@ -148,6 +180,20 @@ def print_comparisons(result: PolicyComparisons, options: ReplayOptions) -> None
             show_policies(result, options)
         else:
             show_comparison(comparison, options, policy.top, result.policies[1].top)
+        if comparison.baseline_diagnostics is not None:
+            show_diagnostics(
+                comparison.baseline_diagnostics, "Baseline hidden-file outcomes"
+            )
+        labels = (
+            tuple(ascii(str(path)) for path in options.compare_policies)
+            if options.compare_policies
+            else ("Variant",)
+        )
+        for label, compared in zip(labels, result.comparisons, strict=True):
+            if compared.variant_diagnostics is not None:
+                show_diagnostics(
+                    compared.variant_diagnostics, f"{label} hidden-file outcomes"
+                )
         if result.shallow:
             print("Shallow clone: replay uses the available history.")
         if result.policy_source:

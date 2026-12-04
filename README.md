@@ -11,7 +11,7 @@
 Download the single-file CLI and run the built-in example. You need Python 3.10+ and Git 2.31+. The demo creates its own temporary repository and cleans it up when it finishes.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.19.0/git-whatelse.pyz
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.20.0/git-whatelse.pyz
 python3 git-whatelse.pyz demo
 ```
 
@@ -30,7 +30,7 @@ On your own repository, the evidence IDs open with `git show <id>`. The CLI read
 Install the Git subcommand with [uv](https://docs.astral.sh/uv/) or `pipx`. Git finds the installed `git-whatelse` executable on your PATH.
 
 ```sh
-uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.19.0'
+uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.20.0'
 ```
 
 | From a working tree | What you get |
@@ -47,6 +47,7 @@ uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.19.0'
 | `git whatelse --markdown` | Copy a review summary into a pull request or a document |
 | `git whatelse explain PATH` | See why one path was suggested or omitted |
 | `git whatelse replay --broader --details --json` | Compare each hidden file with both co-change and frequency predictions |
+| `git whatelse replay --diagnose` | Count why co-change replay recovered or missed each hidden file |
 | `git whatelse replay --revision REF --lookback 150` | Reproduce a run with a fixed history window per trial |
 | `git whatelse replay --focus 'src/**'` | Evaluate historical changes with a visible path under `src/` |
 | `git whatelse replay --hidden-path 'tests/**'` | Evaluate trials where the hidden file is a test |
@@ -281,6 +282,28 @@ git whatelse replay --focus 'src/**' --hidden-path 'tests/**' \
 
 JSON includes `hidden_path_patterns` when set. A comparison applies the same filters to all policies. Use `--include-suggestion` or `include-suggestions` in a candidate policy to restrict which paths the model can suggest. [Click test-only comparison](docs/benchmark.md#evaluate-a-subset-of-hidden-files)
 
+## Diagnose replay outcomes
+
+```sh
+git whatelse replay --diagnose --tracked-only --history 1200 --lookback 150
+git whatelse replay --diagnose --compare broader --details --json
+```
+
+`--diagnose` counts one outcome per hidden file for the co-change shortlist. The following outcomes are checked in order.
+
+| Status | Meaning |
+| --- | --- |
+| `recommended` | The shortlist contains the hidden file. |
+| `untracked` | With tracked candidates, the file was absent from the trial's first parent. |
+| `excluded` | The file matched a suggestion exclusion. |
+| `outside_inclusions` | The file matched none of the configured suggestion inclusions. |
+| `unseen_in_history` | The file was absent from the eligible training history. |
+| `no_cochanges` | The file appeared in that history without a joint edit with any visible path. |
+| `below_threshold` | The file had joint edits, but no pair qualified under the enabled ranking rules. |
+| `outside_top` | At least one pair qualified and the shortlist filled before reaching the file. |
+
+JSON includes totals in `diagnostics` and, with `--details`, each trial's `hidden_status`. Comparisons include `baseline_diagnostics` and `variant_diagnostics`, and detail rows label each side's hidden status. With multiple policies, each candidate includes its own variant counts. Training windows, predictions and the frequency baseline use the existing replay settings.
+
 ## Compare replay settings
 
 Use `--compare` to measure one setting on the same commit and hidden path in each trial.
@@ -342,7 +365,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: cynkai/git-whatelse@v0.19.0
+      - uses: cynkai/git-whatelse@v0.20.0
 ```
 
 Set `broader: 'true'` under the action's `with` block to include broader suggestions or `follow-renames: 'true'` to trace file moves. Use the target branch's [shared policy](#share-settings-with-your-team) for the whole team, or pass `history`, `top`, `min-support`, `min-confidence`, `min-lift` and `max-files` for a workflow override. For a manual workflow, set `base` to a locally available ref or commit.
