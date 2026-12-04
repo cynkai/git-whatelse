@@ -38,12 +38,25 @@ def show_replay(result: Replay, top: int) -> None:
 
 def _criteria_exit_code(result: PolicyComparisons, options: ReplayOptions) -> int:
     """Evaluate optional inclusive criteria after the complete paired report."""
-    if options.min_net_hits is None and options.max_lost_hits is None:
+    if (
+        options.min_net_hits is None
+        and options.max_lost_hits is None
+        and options.min_trials is None
+    ):
         return 0
     sys.stdout.flush()
-    if not result.comparisons[0].trials:
+    trials = result.comparisons[0].trials
+    if not trials:
         print(
             "git whatelse: replay criteria could not be evaluated (no trials selected).",
+            file=sys.stderr,
+        )
+        return 1
+    if options.min_trials is not None and trials < options.min_trials:
+        noun = "trial" if trials == 1 else "trials"
+        print(
+            "git whatelse: replay criteria could not be evaluated "
+            f"(selected {trials} {noun}, below minimum {options.min_trials}).",
             file=sys.stderr,
         )
         return 1

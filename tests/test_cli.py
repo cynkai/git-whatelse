@@ -843,6 +843,31 @@ class CliTests(unittest.TestCase):
                     if output == ("--json",):
                         self.assertEqual(json.loads(guarded.stdout)["trials"], 0)
 
+    def test_replay_criteria_reject_a_partial_sample_below_the_floor(self) -> None:
+        with demo_repository() as root:
+            args = (
+                "replay",
+                "--compare",
+                "broader",
+                "--trials",
+                "30",
+                "--skip-trials",
+                "3",
+                "--json",
+            )
+            ordinary = cli(root, *args)
+            passing = cli(root, *args, "--min-trials", "1")
+            insufficient = cli(root, *args, "--min-trials", "2", "--min-net-hits", "99")
+
+        self.assertEqual(ordinary.returncode, 0, ordinary.stderr)
+        self.assertEqual(json.loads(ordinary.stdout)["trials"], 1)
+        self.assertEqual(passing.returncode, 0, passing.stderr)
+        self.assertEqual(passing.stdout, ordinary.stdout)
+        self.assertEqual(insufficient.returncode, 1, insufficient.stderr)
+        self.assertEqual(insufficient.stdout, ordinary.stdout)
+        self.assertIn("selected 1 trial, below minimum 2", insufficient.stderr)
+        self.assertNotIn("below minimum 99", insufficient.stderr)
+
     def test_replay_compare_policy_overlays_pinned_config_and_flags(self) -> None:
         with demo_repository() as root:
             git(root, "restore", "--staged", "--worktree", "src/parser.py")
@@ -1693,6 +1718,12 @@ class CliTests(unittest.TestCase):
             root = Path(temporary)
             for args, diagnostic in (
                 ((), "git whatelse:"),
+                (("replay", "--min-trials", "1"), "--min-trials"),
+                (("review", "--min-trials", "1"), "--min-trials"),
+                (
+                    ("replay", "--compare", "broader", "--min-trials", "0"),
+                    "--min-trials requires a positive integer",
+                ),
                 (("replay", "--min-net-hits", "0"), "--min-net-hits"),
                 (("replay", "--max-lost-hits", "0"), "--max-lost-hits"),
                 (("review", "--min-net-hits", "0"), "--min-net-hits"),
