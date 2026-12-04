@@ -198,6 +198,27 @@ def main() -> int:
         return 2
 
 
+def explain_shallow_checkout(base: str) -> None:
+    """Add a checkout fix only when missing shallow history is confirmed."""
+    try:
+        repo = Repository.discover()
+        shallow = repo.shallow()
+    except GitError:
+        return
+    if not shallow:
+        return
+    try:
+        repo.merge_base(base)
+    except GitError:
+        print(
+            "git whatelse action: This checkout is shallow and Git could not resolve "
+            "a common ancestor with the base input. Set fetch-depth: 0 on "
+            "actions/checkout for this checkout, and verify base names an available "
+            "commit or ref.",
+            file=sys.stderr,
+        )
+
+
 def review_action() -> int:
     try:
         base = os.environ.get("WHATELSE_BASE", "")
@@ -276,9 +297,12 @@ def review_action() -> int:
             value = os.environ.get("WHATELSE_" + option.upper().replace("-", "_"), "")
             if value:
                 command.append(f"--{option}={value}")
-        return cli_main(
+        status = cli_main(
             command, markdown_writer=append_review, comparison_writer=append_comparison
         )
+        if status == 2:
+            explain_shallow_checkout(base)
+        return status
     except (OSError, ValueError, KeyError) as error:
         print(f"git whatelse action: {str(error)!a}", file=sys.stderr)
         return 2
