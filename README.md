@@ -11,7 +11,7 @@
 Download the single-file CLI and run the built-in example. You need Python 3.10+ and Git 2.31+. The demo creates its own temporary repository and cleans it up when it finishes.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.29.0/git-whatelse.pyz
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.30.0/git-whatelse.pyz
 python3 git-whatelse.pyz demo
 ```
 
@@ -30,7 +30,7 @@ On your own repository, the evidence IDs open with `git show <id>`. The CLI read
 Install the Git subcommand with [uv](https://docs.astral.sh/uv/) or `pipx`. Git finds the installed `git-whatelse` executable on your PATH.
 
 ```sh
-uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.29.0'
+uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.30.0'
 ```
 
 | From a working tree | What you get |
@@ -390,6 +390,8 @@ Add `--details` to include a collapsible **Trial details** section with each hid
 
 In a Markdown comparison, use `--detail-outcome changed` to show only trials where the candidate gains or loses a co-change hit. Choose `gained` or `lost` to focus on one outcome. This option includes trial details and shows how many trials matched for each candidate. Summary counts and recovery rates still cover the full sample.
 
+Use `--detail-outcome reranked` to find trials where both policies recovered the hidden file at different positions in their co-change shortlists. The **Hidden path position** column shows baseline → candidate. [Click reranking example](docs/benchmark.md#find-shortlist-position-changes)
+
 ## Use in a pull request
 
 The GitHub Action writes the same Markdown report and clickable evidence commits to the workflow run's **job summary**. It needs read access to repository contents. Fetch full history so the action can find the merge base and earlier changes.
@@ -408,7 +410,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: cynkai/git-whatelse@v0.29.0
+      - uses: cynkai/git-whatelse@v0.30.0
         id: whatelse
 ```
 
@@ -421,7 +423,7 @@ Set `focus: '["src/**", "packages/ui/**"]'` under `with` to focus the Action on 
 Save a proposed policy such as `{"include-suggestions":["tests/**"]}` in `.github/whatelse-tests.json` in the checkout and pass its path to the Action.
 
 ```yaml
-      - uses: cynkai/git-whatelse@v0.29.0
+      - uses: cynkai/git-whatelse@v0.30.0
         id: whatelse
         with:
           compare-policies: '[".github/whatelse-tests.json"]'

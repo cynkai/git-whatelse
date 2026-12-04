@@ -220,3 +220,9 @@ The evidence on those two rows shows how far each test moved before the three-sl
 | [`tests/test_options.py`](https://github.com/pallets/click/commit/565f36d5bc4a15d304337b749e113fb4477b1843) | 10 | 1 |
 
 In a trial that still missed `tests/test_deprecations.py`, the closest trigger was `tests/test_testing.py`. That pair co-changed once across six earlier edits to the trigger, so it missed both minimum support and minimum confidence. Its evidence includes the earlier joint-edit commit. [Held-out trial](https://github.com/pallets/click/commit/cfa01eeb7894a408af70b29d28c0b24f8680f9fb) · [Joint-edit commit](https://github.com/pallets/click/commit/333c28d79cd982990ee98eef61ec20ab1a4f38ba)
+
+### Find shortlist position changes
+
+Both policies recovered the hidden file in 12 of the 30 trials above. The test-only policy moved it up the displayed shortlist in 11 of those 12 trials. In one trial, `tests/test_termui.py` moved from third to first. [Held-out trial](https://github.com/pallets/click/commit/fdb65f4809719580436acb067410cec64433e5de)
+
+Replace `--details --json` in the comparison above with `--markdown --detail-outcome reranked --repository-url https://github.com/pallets/click`. The **Hidden path position** column shows the baseline and candidate positions in the displayed co-change shortlists.

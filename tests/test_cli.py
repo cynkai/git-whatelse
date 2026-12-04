@@ -364,18 +364,23 @@ class CliTests(unittest.TestCase):
                 "--markdown",
             )
             full = cli(root, *args, "--details")
-            filtered = cli(root, *args, "--detail-outcome", "changed")
+            filters = (
+                ("gained or lost", cli(root, *args, "--detail-outcome", "changed")),
+                ("reranked", cli(root, *args, "--detail-outcome", "reranked")),
+            )
 
         self.assertEqual(full.returncode, 0, full.stderr)
-        self.assertEqual(filtered.returncode, 0, filtered.stderr)
         self.assertIn("<summary>Trial details (2)</summary>", full.stdout)
-        summary, _, details = filtered.stdout.partition("<details>")
-        self.assertEqual(summary, full.stdout.split("<details>", 1)[0])
-        self.assertIn(
-            "<summary>Trial details (0 of 2, gained or lost)</summary>", details
-        )
-        self.assertIn("No trials match this outcome filter.", details)
-        self.assertNotIn("| Commit |", details)
+        for label, filtered in filters:
+            with self.subTest(label=label):
+                self.assertEqual(filtered.returncode, 0, filtered.stderr)
+                summary, _, details = filtered.stdout.partition("<details>")
+                self.assertEqual(summary, full.stdout.split("<details>", 1)[0])
+                self.assertIn(
+                    f"<summary>Trial details (0 of 2, {label})</summary>", details
+                )
+                self.assertIn("No trials match this outcome filter.", details)
+                self.assertNotIn("| Commit |", details)
 
     def test_review_compares_independent_policies_on_the_same_focused_diff(
         self,

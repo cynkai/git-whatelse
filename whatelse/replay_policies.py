@@ -12,7 +12,7 @@ from .policy import Policy
 from .replay_comparison import ReplayComparison
 from .replay_run import ReplayAxis, ReplayProfile
 
-ReplayDetailOutcome = Literal["changed", "gained", "lost"]
+ReplayDetailOutcome = Literal["changed", "gained", "lost", "reranked"]
 
 
 @dataclass(frozen=True, slots=True)

@@ -429,8 +429,8 @@ def make_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--detail-outcome",
-        choices=("changed", "gained", "lost"),
-        help="filter Markdown comparison details by co-change outcome (changed includes gains and losses)",
+        choices=("changed", "gained", "lost", "reranked"),
+        help="filter Markdown comparison details by co-change hits or shortlist position",
     )
     parser.add_argument(
         "--diagnose",

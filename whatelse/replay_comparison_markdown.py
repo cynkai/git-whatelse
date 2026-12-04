@@ -106,10 +106,23 @@ def _trial_details_lines(
         case "gained" | "lost" as outcome:
             selected = tuple(trial for trial in selected if trial.outcome == outcome)
             label = outcome
+        case "reranked":
+            label = "reranked"
         case None:
             label = None
+    show_positions = options.detail_outcome == "reranked"
+    position_headers = ("Hidden path position",) if show_positions else ()
     rows: list[tuple[str, ...]] = []
     for trial in selected:
+        position_cells: tuple[str, ...] = ()
+        if show_positions:
+            if trial.outcome != "both_hit":
+                continue
+            before = trial.baseline_suggestions.index(trial.hidden) + 1
+            after = trial.variant_suggestions.index(trial.hidden) + 1
+            if before == after:
+                continue
+            position_cells = (f"{before} → {after}",)
         baseline = _predictions_cell(
             trial.baseline_suggestions,
             trial.baseline_frequency,
@@ -138,6 +151,7 @@ def _trial_details_lines(
                 code(trial.hidden),
                 paths_cell(trial.visible),
                 outcomes[trial.outcome],
+                *position_cells,
                 baseline,
                 variant,
                 (
@@ -148,12 +162,13 @@ def _trial_details_lines(
             )
         )
     return details_table(
-        comparison.trials if label is None else len(selected),
+        comparison.trials if label is None else len(rows),
         (
             "Commit",
             "Hidden path",
             "Visible paths",
             "Co-change outcome",
+            *position_headers,
             "Baseline predictions",
             "Variant predictions",
             "Training commits",
@@ -161,7 +176,7 @@ def _trial_details_lines(
         rows,
         summary=None
         if label is None
-        else f"Trial details ({len(selected)} of {comparison.trials}, {label})",
+        else f"Trial details ({len(rows)} of {comparison.trials}, {label})",
         empty_message="No trials to show."
         if label is None
         else "No trials match this outcome filter.",
