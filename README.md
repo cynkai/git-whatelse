@@ -281,6 +281,15 @@ Replay chooses the hidden file by the usual deterministic rule, then selects mat
 
 Use the same focus with `--compare` or `--compare-policy` to compare settings on a common sample. Different focus patterns can select different commits. [Click example](docs/benchmark.md#focus-replay-on-visible-paths)
 
+Add `--focus-triggers` to measure how a focused review would rank the same trial.
+
+```sh
+git whatelse replay --focus 'src/**' --focus-triggers --lookback 150 \
+  --trials 30 --diagnose --details --json
+```
+
+Only matching visible paths score co-changes and supply diagnostic evidence. All visible paths stay out of the candidates for both predictors. The held-out paths, training windows and frequency baseline stay the same. JSON adds `focus_triggers: true`, and comparisons apply this scope to every policy.
+
 ## Evaluate a subset of hidden files
 
 ```sh
@@ -473,13 +482,15 @@ The job summary shows the baseline and the added, removed or reordered suggestio
 
 ### Use suggestions in later workflow steps
 
-The Action exposes the suggestions from the job summary as step outputs.
+The Action exposes review results as step outputs.
 
 | Output | Value |
 | --- | --- |
 | `suggestion-count` | Number of suggestions as a string. |
 | `suggested-paths` | JSON array of repository-relative paths in recommendation order. |
 | `policy-comparison` | JSON object with `changed` and `candidates`. |
+
+If the full Markdown report would exceed GitHub's 1 MiB step summary limit, the Action shows a preview of the top-ranked paths and candidate changes. Step outputs still contain all ranked paths and candidate differences. Lower `top` or split `compare-policies` across steps to see the full evidence. [GitHub step summary limits](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands#step-isolation-and-limits)
 
 When the baseline has no suggestions, `suggestion-count` is `0` and `suggested-paths` is `[]`. Use the count in an `if` condition and pass the paths as data through an environment variable. The following step reads the array only when the baseline returned suggestions. [GitHub Actions step outputs](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands#setting-an-output-parameter)
 
