@@ -97,7 +97,9 @@ class ActionSummaryTests(unittest.TestCase):
                         f"suggestion-count={len(paths)}\nsuggested-paths={json.dumps(paths, separators=(',', ':'))}\n",
                     )
                     if value == json.dumps(names):
-                        titles = [f"#### Policy {code(name)}" for name in names]
+                        titles = [
+                            f"#### Policy {code(str(Path(name)))}" for name in names
+                        ]
                         self.assertLess(
                             content.index(titles[0]), content.index(titles[1])
                         )
