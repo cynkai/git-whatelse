@@ -11,7 +11,7 @@
 Download the single-file CLI and run the built-in example. You need Python 3.10+ and Git 2.31+. The demo creates its own temporary repository and cleans it up when it finishes.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.21.0/git-whatelse.pyz
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.22.0/git-whatelse.pyz
 python3 git-whatelse.pyz demo
 ```
 
@@ -30,7 +30,7 @@ On your own repository, the evidence IDs open with `git show <id>`. The CLI read
 Install the Git subcommand with [uv](https://docs.astral.sh/uv/) or `pipx`. Git finds the installed `git-whatelse` executable on your PATH.
 
 ```sh
-uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.21.0'
+uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.22.0'
 ```
 
 | From a working tree | What you get |
@@ -48,6 +48,7 @@ uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.21.0'
 | `git whatelse explain PATH` | See why one path was suggested or omitted |
 | `git whatelse replay --broader --details --json` | Compare each hidden file with both co-change and frequency predictions |
 | `git whatelse replay --diagnose` | Count why co-change replay recovered or missed each hidden file |
+| `git whatelse replay --top-curve 1 --top-curve 3 --top-curve 5` | Compare recommendation limits on the same trials |
 | `git whatelse replay --revision REF --lookback 150` | Reproduce a run with a fixed history window per trial |
 | `git whatelse replay --focus 'src/**'` | Evaluate historical changes with a visible path under `src/` |
 | `git whatelse replay --hidden-path 'tests/**'` | Evaluate trials where the hidden file is a test |
@@ -308,6 +309,17 @@ With `--diagnose --details --json`, a trial that reaches pair scoring also inclu
 
 The evidence includes the trigger path, joint-edit counts, confidence, lift and up to three earlier commit IDs. `failed_primary_thresholds` lists the primary criteria the pair missed, including for candidates that qualified through broader ranking. Comparisons show evidence under `baseline_hidden_evidence` and `variant_hidden_evidence`. [Click examples](docs/benchmark.md#explain-the-two-gained-hits)
 
+## Compare recommendation limits
+
+```sh
+git whatelse replay --broader --tracked-only --history 1200 --lookback 150 \
+  --top-curve 1 --top-curve 3 --top-curve 5
+```
+
+Each limit reports hidden-file hits, trials with suggestions, and the total number of suggestions displayed across the sample. The frequency baseline uses the same limits. Replay ranks candidates once per method, policy and trial and measures the prefixes at the requested limits.
+
+Repeat `--top-curve K` with positive integers. The report sorts and deduplicates limits while the usual summary, diagnoses and detailed shortlists use the configured `--top`. JSON lists points in `top_curve`, or `baseline_top_curve` and `variant_top_curve` in a comparison. With multiple policies each candidate has its own variant curve. [Click comparison](docs/benchmark.md#compare-recommendation-limits)
+
 ## Compare replay settings
 
 Use `--compare` to measure one setting on the same commit and hidden path in each trial.
@@ -369,7 +381,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: cynkai/git-whatelse@v0.21.0
+      - uses: cynkai/git-whatelse@v0.22.0
 ```
 
 Set `broader: 'true'` under the action's `with` block to include broader suggestions or `follow-renames: 'true'` to trace file moves. Use the target branch's [shared policy](#share-settings-with-your-team) for the whole team, or pass `history`, `top`, `min-support`, `min-confidence`, `min-lift` and `max-files` for a workflow override. For a manual workflow, set `base` to a locally available ref or commit.

@@ -141,6 +141,19 @@ class ReplayTrial:
 
 
 @dataclass(frozen=True, slots=True)
+class ReplayTopPoint:
+    """Recovery, coverage, and suggestion counts at one replay output budget."""
+
+    top: int
+    hits: int
+    covered: int
+    suggestions: int
+    frequency_hits: int
+    frequency_covered: int
+    frequency_suggestions: int
+
+
+@dataclass(frozen=True, slots=True)
 class Replay:
     """Count coverage and top-K recoveries for both predictors on the same trials."""
 
@@ -154,6 +167,7 @@ class Replay:
     untracked_hidden: int = 0
     outside_inclusions_hidden: int = 0
     diagnostics: dict[ReplayStatus, int] | None = None
+    top_curve: tuple[ReplayTopPoint, ...] = ()
 
 
 class ReplayRangeError(ValueError):
@@ -277,11 +291,15 @@ class _History:
         return self._included[path]
 
     def frequent_paths(
-        self, visible: set[str], candidates: set[str] | None
+        self,
+        visible: set[str],
+        candidates: set[str] | None,
+        *,
+        top: int | None = None,
     ) -> list[str]:
         """Pick frequent output candidates, breaking ties lexically."""
         return nsmallest(
-            self.settings.top,
+            self.settings.top if top is None else top,
             (
                 path
                 for path in self.by_path
@@ -604,6 +622,7 @@ def replay(
     details: bool = False,
     diagnose: bool = False,
     diagnostic_evidence: bool = True,
+    top_curve: tuple[int, ...] = (),
     lookback: int | None = None,
     skip_trials: int = 0,
     focus_patterns: tuple[str, ...] = (),
@@ -634,6 +653,8 @@ def replay(
     the same eligible history, without changing trial selection or ranking.
     Detailed diagnostics include the winning or closest failing pair unless
     diagnostic_evidence is disabled.
+    With top_curve, measure additional output budgets using prefixes of one
+    ranking per predictor while configured top controls the ordinary results.
     """
     if lookback is not None and lookback <= 0:
         raise ReplayRangeError("Replay lookback must be positive.")
@@ -641,6 +662,10 @@ def replay(
         raise ReplayRangeError("Skipped replay trials must be nonnegative.")
     if project_training is not None and tracked_at_tip is None:
         raise ReplayRangeError("A replay training projector requires tracked_at_tip.")
+    if any(top <= 0 for top in top_curve):
+        raise ReplayRangeError("Replay top-curve budgets must be positive.")
+    curve = [ReplayTopPoint(top, 0, 0, 0, 0, 0, 0) for top in sorted(set(top_curve))]
+    ranking_top = max(settings.top, max(top_curve, default=settings.top))
 
     focus = PathPatterns(focus_patterns)
     hidden_paths = PathPatterns(hidden_path_patterns)
@@ -676,6 +701,7 @@ def replay(
             hits=0,
             details=() if details else None,
             diagnostics=diagnostics,
+            top_curve=tuple(curve),
         )
 
     index = _History(settings) if project_training is None else None
@@ -719,8 +745,13 @@ def replay(
             untracked_hidden += hidden_tracked is False
             visible = set(commit.paths) - {hidden}
             qualifying = trial_index._qualifying(visible, tracked)
-            suggestions = qualifying.shortlist(settings.top)
-            hidden_hit = any(item.path == hidden for item in suggestions)
+            ranked = qualifying.shortlist(ranking_top)
+            suggestions = ranked[: settings.top]
+            hidden_position = next(
+                (index for index, item in enumerate(ranked, 1) if item.path == hidden),
+                None,
+            )
+            hidden_hit = hidden_position is not None and hidden_position <= settings.top
             hidden_status = None
             hidden_evidence = None
             if diagnostics is not None:
@@ -739,9 +770,39 @@ def replay(
                     )
             covered += bool(suggestions)
             hits += hidden_hit
-            frequent = trial_index.frequent_paths(visible, tracked)
+            ranked_frequency = trial_index.frequent_paths(
+                visible, tracked, top=ranking_top
+            )
+            frequent = ranked_frequency[: settings.top]
+            frequency_position = next(
+                (
+                    index
+                    for index, path in enumerate(ranked_frequency, 1)
+                    if path == hidden
+                ),
+                None,
+            )
             frequency_covered += bool(frequent)
-            frequency_hits += hidden in frequent
+            frequency_hits += (
+                frequency_position is not None and frequency_position <= settings.top
+            )
+            for curve_index, point in enumerate(curve):
+                prefix_count = min(point.top, len(ranked))
+                frequency_count = min(point.top, len(ranked_frequency))
+                curve[curve_index] = ReplayTopPoint(
+                    top=point.top,
+                    hits=point.hits
+                    + (hidden_position is not None and hidden_position <= point.top),
+                    covered=point.covered + bool(prefix_count),
+                    suggestions=point.suggestions + prefix_count,
+                    frequency_hits=point.frequency_hits
+                    + (
+                        frequency_position is not None
+                        and frequency_position <= point.top
+                    ),
+                    frequency_covered=point.frequency_covered + bool(frequency_count),
+                    frequency_suggestions=point.frequency_suggestions + frequency_count,
+                )
             if details:
                 trials.append(
                     ReplayTrial(
@@ -778,4 +839,5 @@ def replay(
         untracked_hidden=untracked_hidden,
         outside_inclusions_hidden=outside_inclusions_hidden,
         diagnostics=diagnostics,
+        top_curve=tuple(curve),
     )

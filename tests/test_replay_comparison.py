@@ -7,6 +7,7 @@ from whatelse.analysis import (
     REPLAY_STATUSES,
     Replay,
     ReplayEvidence,
+    ReplayTopPoint,
     ReplayTrial,
     Suggestion,
 )
@@ -80,6 +81,33 @@ def _diagnosed(rows: tuple[ReplayTrial, ...]) -> Replay:
 
 
 class ReplayComparisonTests(unittest.TestCase):
+    def test_top_curves_preserve_each_side_without_changing_configured_top_results(
+        self,
+    ) -> None:
+        baseline, variant = _paired_rows()
+        left, right = _report(baseline), _report(variant)
+        left_curve = (
+            ReplayTopPoint(1, 2, 3, 3, 1, 3, 3),
+            ReplayTopPoint(5, 2, 3, 4, 1, 3, 3),
+        )
+        right_curve = (
+            ReplayTopPoint(1, 1, 3, 3, 1, 3, 3),
+            ReplayTopPoint(5, 2, 3, 5, 2, 3, 4),
+        )
+        for details in (False, True):
+            with self.subTest(details=details):
+                result = compare_replays(
+                    replace(left, top_curve=left_curve),
+                    replace(right, top_curve=right_curve),
+                    details=details,
+                )
+                self.assertEqual(result.baseline_top_curve, left_curve)
+                self.assertEqual(result.variant_top_curve, right_curve)
+                self.assertEqual(
+                    replace(result, baseline_top_curve=(), variant_top_curve=()),
+                    compare_replays(left, right, details=details),
+                )
+
     def test_paired_evidence_preserves_each_side_only_when_details_requested(
         self,
     ) -> None:

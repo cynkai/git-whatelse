@@ -291,6 +291,45 @@ class CliTests(unittest.TestCase):
         self.assertEqual((score["trials"], score["covered"], score["hits"]), (4, 1, 1))
         self.assertNotIn("details", score)
 
+    def test_replay_top_curve_matches_separate_limits_on_the_same_trials(self) -> None:
+        with demo_repository() as root:
+            args = ("replay", "--no-config", "--lookback", "3", "--broader")
+            curve_args = ("--top-curve", "5", "--top-curve", "1", "--top-curve", "5")
+            detail_args = ("--diagnose", "--details", "--json")
+            original = cli(root, *args, "--top", "2", *detail_args)
+            sweep = cli(root, *args, "--top", "2", *curve_args, *detail_args)
+            levels = [
+                cli(root, *args, "--top", str(top), *detail_args) for top in (1, 5)
+            ]
+            human = cli(root, *args, *curve_args)
+
+        for result in (original, sweep, *levels, human):
+            self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(sweep.stdout)
+        curve = report.pop("top_curve")
+        self.assertEqual(report, json.loads(original.stdout))
+        self.assertEqual([point["top"] for point in curve], [1, 5])
+        for point, run in zip(curve, levels, strict=True):
+            separate = json.loads(run.stdout)
+            for key in (
+                "top",
+                "hits",
+                "covered",
+                "frequency_hits",
+                "frequency_covered",
+            ):
+                self.assertEqual(point[key], separate[key])
+            for metric, detail_key in (
+                ("suggestions", "suggestions"),
+                ("frequency_suggestions", "frequency"),
+            ):
+                self.assertEqual(
+                    point[metric],
+                    sum(len(row[detail_key]) for row in separate["details"]),
+                )
+        self.assertIn("Recovery by recommendation limit", human.stdout)
+        self.assertIn("Frequency shown", human.stdout)
+
     def test_replay_diagnostics_count_outcomes_without_changing_predictions(
         self,
     ) -> None:
@@ -624,6 +663,10 @@ class CliTests(unittest.TestCase):
                 "--lookback",
                 "3",
                 "--diagnose",
+                "--top-curve",
+                "4",
+                "--top-curve",
+                "1",
             )
             batch = cli(root, *args, *flags, "--json", "--details")
             summary = cli(root, *args, *flags, "--json")
@@ -650,6 +693,7 @@ class CliTests(unittest.TestCase):
                 "trials",
                 "baseline",
                 "baseline_diagnostics",
+                "baseline_top_curve",
                 "baseline_settings",
                 "baseline_profile",
                 "history_tip",
@@ -660,6 +704,12 @@ class CliTests(unittest.TestCase):
                 ("baseline", report["baseline_diagnostics"]),
                 ("variant", row["variant_diagnostics"]),
             ):
+                points = (
+                    report["baseline_top_curve"]
+                    if side == "baseline"
+                    else row["variant_top_curve"]
+                )
+                self.assertEqual([point["top"] for point in points], [1, 4])
                 self.assertEqual(
                     Counter(counts),
                     Counter(trial[f"{side}_hidden_status"] for trial in row["details"]),
@@ -1302,6 +1352,9 @@ class CliTests(unittest.TestCase):
                 ),
                 (("replay", "--details"), "--details requires"),
                 (("review", "--diagnose"), "--diagnose applies"),
+                (("review", "--top-curve", "3"), "--top-curve requires replay"),
+                (("replay", "--top-curve", "0"), "--top-curve requires"),
+                (("replay", "--top-curve", "-2"), "--top-curve requires"),
                 (("explain",), "explain requires"),
                 (("review", "--all-triggers"), "--all-triggers applies"),
                 (("replay", "--all-triggers"), "--all-triggers applies"),

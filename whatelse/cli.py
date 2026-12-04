@@ -424,6 +424,13 @@ def make_parser() -> argparse.ArgumentParser:
         help="report why replay recovered or missed each hidden file",
     )
     parser.add_argument(
+        "--top-curve",
+        action="append",
+        type=int,
+        metavar="K",
+        help="measure replay recovery and list length at this limit. Repeat for more limits.",
+    )
+    parser.add_argument(
         "--all-triggers",
         action="store_true",
         help="show evidence for every scoped changed path in explain mode",
@@ -496,6 +503,10 @@ def validate_flags(parser: argparse.ArgumentParser, args: argparse.Namespace) ->
         parser.error("--details requires replay mode and --json")
     if args.diagnose and args.mode != "replay":
         parser.error("--diagnose applies to replay mode")
+    if args.top_curve is not None and (
+        args.mode != "replay" or any(top < 1 for top in args.top_curve)
+    ):
+        parser.error("--top-curve requires replay mode and positive integers")
     if args.all_triggers and args.mode != "explain":
         parser.error("--all-triggers applies to explain mode")
     if any(
@@ -583,6 +594,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                         compare_policies=tuple(args.compare_policy or ()),
                         details=args.details,
                         diagnose=args.diagnose,
+                        top_curve=tuple(args.top_curve or ()),
                         as_json=args.json,
                     ),
                 )
