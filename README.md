@@ -11,7 +11,7 @@
 Download the single-file CLI and run the built-in example. You need Python 3.10+ and Git 2.31+. The demo creates its own temporary repository and cleans it up when it finishes.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.36.0/git-whatelse.pyz
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.37.0/git-whatelse.pyz
 python3 git-whatelse.pyz demo
 ```
 
@@ -30,14 +30,14 @@ On your own repository, the evidence IDs open with `git show <id>`. The CLI read
 Install the Git subcommand with [uv](https://docs.astral.sh/uv/) or `pipx`. Git finds the installed `git-whatelse` executable on your PATH.
 
 ```sh
-uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.36.0'
+uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.37.0'
 ```
 
 For installation without an index, download the wheel from the release and install it locally. The release also provides `SHA256SUMS` for checking the wheel and the standalone executable.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.36.0/git_whatelse-0.36.0-py3-none-any.whl
-uv tool install --offline ./git_whatelse-0.36.0-py3-none-any.whl
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.37.0/git_whatelse-0.37.0-py3-none-any.whl
+uv tool install --offline ./git_whatelse-0.37.0-py3-none-any.whl
 ```
 
 | From a working tree | What you get |
@@ -438,7 +438,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: cynkai/git-whatelse@v0.36.0
+      - uses: cynkai/git-whatelse@v0.37.0
         id: whatelse
 ```
 
@@ -451,7 +451,7 @@ Set `focus: '["src/**", "packages/ui/**"]'` under `with` to focus the Action on 
 If the checkout step sets `path: source`, set `working-directory: source` on Git Whatelse. Use the checkout root relative to the workflow workspace. Focus patterns, candidate policy paths and suggested paths are relative to the selected repository. [GitHub checkout path examples](https://github.com/actions/checkout#checkout-multiple-repos-side-by-side)
 
 ```yaml
-      - uses: cynkai/git-whatelse@v0.36.0
+      - uses: cynkai/git-whatelse@v0.37.0
         with:
           working-directory: source
 ```
@@ -463,7 +463,7 @@ For a checkout of another repository, also supply `base` from that checkout and 
 Save a proposed policy such as `{"include-suggestions":["tests/**"]}` in `.github/whatelse-tests.json` in the checkout and pass its path to the Action.
 
 ```yaml
-      - uses: cynkai/git-whatelse@v0.36.0
+      - uses: cynkai/git-whatelse@v0.37.0
         id: whatelse
         with:
           compare-policies: '[".github/whatelse-tests.json"]'
@@ -519,9 +519,11 @@ To run a step when a proposed policy changes the shortlist, use the `changed` fi
 python3 -m unittest discover -s tests -v
 python3 git-whatelse demo
 python3 scripts/build_zipapp.py dist/git-whatelse.pyz
-uv build --wheel --out-dir dist
+SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" uv build --wheel --out-dir dist
 ```
 
 Set the distribution version in `whatelse/__init__.py`. The CLI and wheel metadata read the same version. [Setuptools dynamic version metadata](https://setuptools.pypa.io/en/stable/userguide/pyproject_config.html#dynamic-metadata)
+
+Build from a clean checkout to reproduce a release. For version tags, the test workflow checks that the tag matches the wheel version and uploads the tested wheel, standalone executable, and `SHA256SUMS` under `git-whatelse-release`. Download that artifact from the successful tag run before publishing. [GitHub CLI artifact download](https://cli.github.com/manual/gh_run_download)
 
 The test suite uses real disposable Git repositories and the Python standard library. Contributions are welcome, especially small histories that reproduce a surprising recommendation. [Open an issue](https://github.com/cynkai/git-whatelse/issues) · [MIT license](LICENSE)

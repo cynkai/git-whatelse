@@ -21,12 +21,18 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: python -m unittest discover -s tests -v
-      - run: python -m pip wheel --no-deps --wheel-dir dist .
-      - run: python scripts/build_zipapp.py dist/git-whatelse.pyz
+      - name: Build the wheel and standalone executable
+        shell: bash
+        run: |
+          SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
+          export SOURCE_DATE_EPOCH
+          python -m pip wheel --no-deps --wheel-dir dist .
+          python scripts/build_zipapp.py dist/git-whatelse.pyz
       - name: Install the wheel offline and compare the standalone demo
         shell: python
         run: |
           import json
+          import os
           import subprocess
           import sys
           from email.parser import BytesParser
@@ -40,6 +46,9 @@ jobs:
               assert metadata["License-Expression"] == "MIT"
               assert metadata.get_all("Requires-Dist") is None
               assert metadata_name.removesuffix("METADATA") + "licenses/LICENSE" in archive.namelist()
+          tag = os.environ["GITHUB_REF_NAME"]
+          if os.environ["GITHUB_REF_TYPE"] == "tag" and tag.startswith("v"):
+              assert tag == f"v{metadata['Version']}", (tag, metadata["Version"])
           subprocess.check_call([
               sys.executable, "-m", "pip", "install", "--disable-pip-version-check",
               "--no-index", "--no-deps", str(wheel),
@@ -340,3 +349,16 @@ jobs:
           [[ $(<"$scratch/stderr") == *"Set fetch-depth: 0"* ]]
           test ! -e "$scratch/output"
           test ! -e "$scratch/summary"
+      - name: Checksum the tested release files
+        if: runner.os == 'Linux' && github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
+        shell: bash
+        working-directory: dist
+        run: sha256sum git-whatelse.pyz git_whatelse-*.whl > SHA256SUMS
+      - name: Upload the tested release files
+        if: runner.os == 'Linux' && github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: git-whatelse-release
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
