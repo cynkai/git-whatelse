@@ -6,7 +6,6 @@ import sys
 import unittest
 from dataclasses import replace
 from pathlib import Path
-from shutil import copytree
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
@@ -151,7 +150,12 @@ class ActionSummaryTests(unittest.TestCase):
             )
             workspace = Path(temporary)
             checkout = workspace / "app source"
-            copytree(original, checkout)
+            subprocess.run(
+                ["git", "clone", "--no-local", original.as_uri(), str(checkout)],
+                env=env,
+                check=True,
+                capture_output=True,
+            )
             (checkout / "candidate.json").write_text(
                 '{"min-support": 99}', encoding="utf-8"
             )
