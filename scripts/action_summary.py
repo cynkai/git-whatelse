@@ -6,15 +6,18 @@ import json
 import os
 import re
 import sys
-from contextlib import ExitStack
+from collections.abc import Iterator
+from contextlib import ExitStack, contextmanager
 from dataclasses import asdict
 from pathlib import Path, PureWindowsPath
 from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from whatelse.cli import main as cli_main
+from whatelse.repository import GitError, Repository
 from whatelse.review import Review
 from whatelse.review_comparison import ReviewComparison
+from whatelse.review_markdown import normalize_repository_url
 
 
 def repository_url(server: str, repository: str) -> str:
@@ -133,14 +136,81 @@ def comparison_paths(value: str) -> list[str]:
     return paths
 
 
+@contextmanager
+def checkout_directory() -> Iterator[None]:
+    """Select a checkout inside the Actions workspace for this invocation."""
+    value = os.environ.get("WHATELSE_WORKING_DIRECTORY", "")
+    if not value:
+        yield
+        return
+    if (
+        Path(value).is_absolute()
+        or PureWindowsPath(value).drive
+        or "\\" in value
+        or ".." in value.split("/")
+        or any(ord(char) < 32 or ord(char) == 127 for char in value)
+    ):
+        raise ValueError(
+            "The working-directory input must be relative to GITHUB_WORKSPACE."
+        )
+    workspace_value = os.environ.get("GITHUB_WORKSPACE", "")
+    if not workspace_value:
+        raise ValueError(
+            "GITHUB_WORKSPACE is required for the working-directory input."
+        )
+    try:
+        workspace = Path(workspace_value).resolve(strict=True)
+        target = (workspace / value).resolve(strict=True)
+    except (OSError, RuntimeError) as error:
+        raise ValueError(
+            f"Cannot resolve working-directory {value!r}: {error}"
+        ) from error
+    if not target.is_relative_to(workspace) or not target.is_dir():
+        raise ValueError(
+            "The working-directory input must name a directory inside GITHUB_WORKSPACE."
+        )
+    try:
+        checkout_root = Repository.discover(target).root.resolve()
+    except GitError as error:
+        raise ValueError(
+            f"working-directory {value!r} must select a Git worktree root. "
+            "Set it to the path used by actions/checkout."
+        ) from error
+    if checkout_root != target:
+        raise ValueError(
+            f"working-directory {value!r} resolves inside another checkout. "
+            "Set it to the Git worktree root used by actions/checkout."
+        )
+    previous = Path.cwd()
+    os.chdir(target)
+    try:
+        yield
+    finally:
+        os.chdir(previous)
+
+
 def main() -> int:
+    try:
+        with checkout_directory():
+            return review_action()
+    except (OSError, ValueError) as error:
+        print(f"git whatelse action: {str(error)!a}", file=sys.stderr)
+        return 2
+
+
+def review_action() -> int:
     try:
         base = os.environ.get("WHATELSE_BASE", "")
         if not base:
             message = "Supply the base input outside a pull_request event."
             raise ValueError(message)
-        url = repository_url(
-            os.environ["GITHUB_SERVER_URL"], os.environ["GITHUB_REPOSITORY"]
+        override_url = os.environ.get("WHATELSE_REPOSITORY_URL", "")
+        url = (
+            normalize_repository_url(override_url)
+            if override_url
+            else repository_url(
+                os.environ["GITHUB_SERVER_URL"], os.environ["GITHUB_REPOSITORY"]
+            )
         )
         command = [
             "--markdown",

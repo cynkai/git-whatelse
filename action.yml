@@ -1,6 +1,12 @@
 name: Git Whatelse
 description: Show companion files for a pull request using local Git history.
 inputs:
+  working-directory:
+    description: Git worktree root relative to GITHUB_WORKSPACE; empty uses the current directory
+    required: false
+  repository-url:
+    description: HTTPS owner/repository URL for evidence links; empty uses the workflow repository
+    required: false
   base:
     description: Base commit or local ref to compare with HEAD
     required: false
@@ -62,6 +68,8 @@ runs:
       id: review
       shell: bash
       env:
+        WHATELSE_REPOSITORY_URL: ${{ inputs.repository-url }}
+        WHATELSE_WORKING_DIRECTORY: ${{ inputs.working-directory }}
         WHATELSE_BASE: ${{ inputs.base }}
         WHATELSE_BROADER: ${{ inputs.broader }}
         WHATELSE_FOLLOW_RENAMES: ${{ inputs.follow-renames }}
