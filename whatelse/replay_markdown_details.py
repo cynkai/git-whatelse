@@ -10,15 +10,21 @@ from .review_markdown import code, commit_reference, table
 
 
 def details_table(
-    trials: int, headers: Sequence[str], rows: Iterable[Sequence[str]]
+    trials: int,
+    headers: Sequence[str],
+    rows: Iterable[Sequence[str]],
+    *,
+    summary: str | None = None,
+    empty_message: str = "No trials to show.",
 ) -> list[str]:
-    """Wrap already escaped rows in a collapsed GitHub Markdown details block."""
+    """Wrap escaped rows and trusted labels in a collapsed Markdown details block."""
+    heading = summary if summary is not None else f"Trial details ({trials})"
     return [
         "",
         "<details>",
-        f"<summary>Trial details ({trials})</summary>",
+        f"<summary>{heading}</summary>",
         "",
-        *(table(headers, rows) if trials else ["No trials to show."]),
+        *(table(headers, rows) if trials else [empty_message]),
         "",
         "</details>",
     ]

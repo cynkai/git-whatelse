@@ -1,5 +1,6 @@
 """Paired Markdown report metrics, policy order and safe path handling."""
 
+import re
 import unittest
 from dataclasses import replace
 from pathlib import Path
@@ -126,6 +127,143 @@ def _detailed_result() -> PolicyComparisons:
 
 
 class ReplayComparisonMarkdownTests(unittest.TestCase):
+    def test_outcome_filters_keep_matching_rows_in_order_and_preserve_summaries(
+        self,
+    ) -> None:
+        result = _detailed_result()
+        comparison = replace(
+            result.comparisons[0],
+            baseline_diagnostics={
+                **dict.fromkeys(REPLAY_STATUSES, 0),
+                "recommended": 2,
+                "below_threshold": 2,
+            },
+            variant_diagnostics={
+                **dict.fromkeys(REPLAY_STATUSES, 0),
+                "recommended": 2,
+                "outside_top": 2,
+            },
+            baseline_top_curve=(ReplayTopPoint(1, 1, 3, 3, 1, 1, 1),),
+            variant_top_curve=(ReplayTopPoint(1, 2, 3, 3, 1, 1, 1),),
+        )
+        result = replace(result, comparisons=(comparison,))
+        options = replace(_options(), details=True, diagnose=True)
+        full = render_replay_comparison_markdown(result, options)
+        original_rows = _table_rows(
+            full.split("<summary>Trial details (4)</summary>", 1)[1]
+        )[2:]
+        for outcome, indices, label in (
+            ("changed", (0, 1), "gained or lost"),
+            ("gained", (0,), "gained"),
+            ("lost", (1,), "lost"),
+        ):
+            with self.subTest(outcome=outcome):
+                filtered = render_replay_comparison_markdown(
+                    result, replace(options, detail_outcome=outcome)
+                )
+                summary = (
+                    f"<summary>Trial details ({len(indices)} of 4, {label})</summary>"
+                )
+                self.assertIn(summary, filtered)
+                rows = _table_rows(filtered.split(summary, 1)[1])[2:]
+                self.assertEqual(rows, [original_rows[index] for index in indices])
+                self.assertEqual(
+                    re.sub(r"<details>.*?</details>", "", filtered, flags=re.DOTALL),
+                    re.sub(r"<details>.*?</details>", "", full, flags=re.DOTALL),
+                )
+                self.assertEqual(result.comparisons[0], comparison)
+
+    def test_filtered_batch_uses_each_candidate_outcomes_and_preserves_order(
+        self,
+    ) -> None:
+        result = _detailed_result()
+        first = result.comparisons[0]
+        assert first.details is not None
+        rows = first.details
+        second = replace(
+            first,
+            variant=replace(first.variant, covered=2, suggestions=3),
+            details=(
+                replace(
+                    rows[0],
+                    outcome="neither",
+                    variant_suggestions=(),
+                    variant_hidden_status=None,
+                    variant_hidden_evidence=None,
+                ),
+                rows[1],
+                rows[2],
+                replace(
+                    rows[3], outcome="gained", variant_suggestions=(rows[3].hidden,)
+                ),
+            ),
+        )
+        paths = (Path("first.json"), Path("second.json"))
+        result = replace(
+            result,
+            comparisons=(first, second),
+            policies=(*result.policies, Policy()),
+            profiles=(*result.profiles, result.profiles[1]),
+        )
+        options = replace(
+            _options(), details=True, compare=None, compare_policies=paths
+        )
+        full = render_replay_comparison_markdown(result, options)
+
+        filtered = render_replay_comparison_markdown(
+            result, replace(options, detail_outcome="changed")
+        )
+
+        blocks = filtered.split(
+            "<summary>Trial details (2 of 4, gained or lost)</summary>"
+        )[1:]
+        self.assertEqual(len(blocks), 2)
+        actual = [_table_rows(block.split("</details>", 1)[0])[2:] for block in blocks]
+        self.assertEqual(
+            [row[0] for row in actual[0]], [code("1" * 40), code("2" * 40)]
+        )
+        self.assertEqual(
+            [row[0] for row in actual[1]], [code("2" * 40), code("4" * 40)]
+        )
+        self.assertLess(
+            filtered.index(f"#### Policy {code(str(paths[0]))}"),
+            filtered.index(f"#### Policy {code(str(paths[1]))}"),
+        )
+        self.assertEqual(
+            re.sub(r"<details>.*?</details>", "", filtered, flags=re.DOTALL),
+            re.sub(r"<details>.*?</details>", "", full, flags=re.DOTALL),
+        )
+
+    def test_outcome_filters_report_empty_matches_even_when_no_trials_evaluated(
+        self,
+    ) -> None:
+        result = _detailed_result()
+        original = result.comparisons[0]
+        assert original.details is not None
+        metrics = ReplayMetrics(1, 2, 3, 0, 0, 0)
+        unchanged = ReplayComparison(
+            2, metrics, metrics, 0, 0, 1, 1, original.details[2:]
+        )
+        zero = ReplayMetrics(0, 0, 0, 0, 0, 0)
+        empty = ReplayComparison(0, zero, zero, 0, 0, 0, 0, ())
+        for comparison in (unchanged, empty):
+            for outcome, label in (
+                ("changed", "gained or lost"),
+                ("gained", "gained"),
+                ("lost", "lost"),
+            ):
+                with self.subTest(trials=comparison.trials, outcome=outcome):
+                    filtered = render_replay_comparison_markdown(
+                        replace(result, comparisons=(comparison,)),
+                        replace(_options(), details=True, detail_outcome=outcome),
+                    )
+                    summary = f"<summary>Trial details (0 of {comparison.trials}, {label})</summary>"
+                    self.assertIn(summary, filtered)
+                    body = filtered.split(summary, 1)[1].split("</details>", 1)[0]
+                    self.assertIn("No trials match this outcome filter.", body)
+                    self.assertNotIn("No trials to show.", body)
+                    self.assertEqual(_table_rows(body), [])
+
     def test_detail_rows_preserve_order_outcomes_predictions_and_training(self) -> None:
         result = _detailed_result()
         options = replace(

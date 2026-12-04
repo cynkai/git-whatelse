@@ -351,6 +351,32 @@ class CliTests(unittest.TestCase):
         self.assertIn("<code>policy &#91;alt&#93;&#46;json</code>", linked.stdout)
         self.assertIn("Gained", pair.stdout)
 
+    def test_replay_detail_outcome_implies_details_and_keeps_full_sample(self) -> None:
+        with demo_repository() as root:
+            (root / "same-policy.json").write_text("{}", encoding="utf-8")
+            args = (
+                "replay",
+                "--no-config",
+                "--compare-policy",
+                "same-policy.json",
+                "--trials",
+                "2",
+                "--markdown",
+            )
+            full = cli(root, *args, "--details")
+            filtered = cli(root, *args, "--detail-outcome", "changed")
+
+        self.assertEqual(full.returncode, 0, full.stderr)
+        self.assertEqual(filtered.returncode, 0, filtered.stderr)
+        self.assertIn("<summary>Trial details (2)</summary>", full.stdout)
+        summary, _, details = filtered.stdout.partition("<details>")
+        self.assertEqual(summary, full.stdout.split("<details>", 1)[0])
+        self.assertIn(
+            "<summary>Trial details (0 of 2, gained or lost)</summary>", details
+        )
+        self.assertIn("No trials match this outcome filter.", details)
+        self.assertNotIn("| Commit |", details)
+
     def test_review_compares_independent_policies_on_the_same_focused_diff(
         self,
     ) -> None:
@@ -1486,6 +1512,21 @@ class CliTests(unittest.TestCase):
                 (("--trials", "1"), "--trials requires"),
                 (("config", "--markdown"), "--markdown applies"),
                 (("review", "--markdown", "--details"), "--details requires"),
+                (
+                    ("replay", "--markdown", "--detail-outcome", "changed"),
+                    "--detail-outcome requires",
+                ),
+                (
+                    (
+                        "replay",
+                        "--compare",
+                        "broader",
+                        "--json",
+                        "--detail-outcome",
+                        "lost",
+                    ),
+                    "--detail-outcome requires",
+                ),
                 (("--markdown", "--json"), "not allowed with argument"),
                 (
                     ("--repository-url", "https://github.com/owner/repo"),

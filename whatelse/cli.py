@@ -428,6 +428,11 @@ def make_parser() -> argparse.ArgumentParser:
         help="include hidden paths and per-commit predictions in replay reports",
     )
     parser.add_argument(
+        "--detail-outcome",
+        choices=("changed", "gained", "lost"),
+        help="filter Markdown comparison details by co-change outcome (changed includes gains and losses)",
+    )
+    parser.add_argument(
         "--diagnose",
         action="store_true",
         help="report why replay recovered or missed each hidden file",
@@ -510,6 +515,14 @@ def validate_flags(parser: argparse.ArgumentParser, args: argparse.Namespace) ->
         )
     if args.details and (args.mode != "replay" or not (args.json or args.markdown)):
         parser.error("--details requires replay mode and either --json or --markdown")
+    if args.detail_outcome is not None and (
+        args.mode != "replay"
+        or not args.markdown
+        or not (args.compare or args.compare_policy)
+    ):
+        parser.error(
+            "--detail-outcome requires replay --markdown with --compare or --compare-policy"
+        )
     if args.diagnose and args.mode != "replay":
         parser.error("--diagnose applies to replay mode")
     if args.top_curve is not None and (
@@ -617,12 +630,13 @@ def main(
                         follow_renames=args.follow_renames is True,
                         compare=args.compare,
                         compare_policies=tuple(args.compare_policy or ()),
-                        details=args.details,
+                        details=args.details or args.detail_outcome is not None,
                         diagnose=args.diagnose,
                         top_curve=tuple(args.top_curve or ()),
                         as_json=args.json,
                         as_markdown=args.markdown,
                         repository_url=args.repository_url,
+                        detail_outcome=args.detail_outcome,
                     ),
                 )
                 return 0

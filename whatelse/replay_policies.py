@@ -5,11 +5,14 @@ from __future__ import annotations
 import json
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from typing import Literal
 
 from .analysis import ReplayStatus, ReplayTopPoint
 from .policy import Policy
 from .replay_comparison import ReplayComparison
 from .replay_run import ReplayAxis, ReplayProfile
+
+ReplayDetailOutcome = Literal["changed", "gained", "lost"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -30,6 +33,7 @@ class ReplayOptions:
     as_json: bool
     as_markdown: bool = False
     repository_url: str | None = None
+    detail_outcome: ReplayDetailOutcome | None = None
 
 
 @dataclass(frozen=True, slots=True)
