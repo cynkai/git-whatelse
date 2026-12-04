@@ -304,7 +304,26 @@ class CliTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
         report = json.loads(diagnosed.stdout)
         counts = report.pop("diagnostics")
-        statuses = Counter(row.pop("hidden_status") for row in report["details"])
+        statuses: Counter[str] = Counter()
+        for row in report["details"]:
+            status = row.pop("hidden_status")
+            statuses[status] += 1
+            if status == "below_threshold":
+                evidence = row.pop("hidden_evidence")
+                pair = evidence["suggestion"]
+                self.assertIsNone(evidence["rank"])
+                self.assertIn("min-support", evidence["failed_primary_thresholds"])
+                self.assertEqual(pair["path"], row["hidden"])
+                self.assertIn(pair["trigger"], row["visible"])
+                self.assertGreater(pair["together"], 0)
+                self.assertNotIn(row["oid"], pair["evidence"])
+            elif status == "recommended":
+                evidence = row.pop("hidden_evidence")
+                self.assertEqual(
+                    evidence["rank"], 1 + row["suggestions"].index(row["hidden"])
+                )
+            else:
+                self.assertNotIn("hidden_evidence", row)
         self.assertEqual(counts["recommended"], report["hits"])
         self.assertGreater(counts["below_threshold"], 0)
         self.assertEqual(Counter(counts), statuses)
@@ -645,6 +664,15 @@ class CliTests(unittest.TestCase):
                     Counter(counts),
                     Counter(trial[f"{side}_hidden_status"] for trial in row["details"]),
                 )
+                for trial in row["details"]:
+                    status = trial[f"{side}_hidden_status"]
+                    key = f"{side}_hidden_evidence"
+                    if status in ("recommended", "below_threshold", "outside_top"):
+                        self.assertEqual(
+                            trial[key]["suggestion"]["path"], trial["hidden"]
+                        )
+                    else:
+                        self.assertNotIn(key, trial)
             del row["details"]
         self.assertNotIn("details", report)
         self.assertEqual(report, json.loads(summary.stdout))

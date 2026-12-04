@@ -3,7 +3,13 @@
 import unittest
 from dataclasses import replace
 
-from whatelse.analysis import REPLAY_STATUSES, Replay, ReplayTrial
+from whatelse.analysis import (
+    REPLAY_STATUSES,
+    Replay,
+    ReplayEvidence,
+    ReplayTrial,
+    Suggestion,
+)
 from whatelse.replay_comparison import (
     ReplayComparison,
     ReplayComparisonError,
@@ -74,6 +80,40 @@ def _diagnosed(rows: tuple[ReplayTrial, ...]) -> Replay:
 
 
 class ReplayComparisonTests(unittest.TestCase):
+    def test_paired_evidence_preserves_each_side_only_when_details_requested(
+        self,
+    ) -> None:
+        baseline, variant = _paired_rows()
+        left, right = _diagnosed(baseline), _diagnosed(variant)
+        assert left.details is not None
+        assert right.details is not None
+        suggestion = Suggestion("a", "trigger", 3, 4, 3, 10, 0.75, 2.5, ("commit",))
+        before = ReplayEvidence(suggestion, 1, ())
+        after = ReplayEvidence(suggestion, 4, ())
+        left = replace(
+            left,
+            details=(
+                replace(left.details[0], hidden_evidence=before),
+                *left.details[1:],
+            ),
+        )
+        right = replace(
+            right,
+            details=(
+                replace(right.details[0], hidden_evidence=after),
+                *right.details[1:],
+            ),
+        )
+
+        detailed = compare_replays(left, right, details=True)
+
+        assert detailed.details is not None
+        self.assertEqual(detailed.details[0].baseline_hidden_evidence, before)
+        self.assertEqual(detailed.details[0].variant_hidden_evidence, after)
+        self.assertIsNone(detailed.details[1].baseline_hidden_evidence)
+        self.assertIsNone(detailed.details[1].variant_hidden_evidence)
+        self.assertEqual(compare_replays(left, right), replace(detailed, details=None))
+
     def test_diagnostics_survive_summary_and_detailed_comparisons(self) -> None:
         baseline, variant = _paired_rows()
         left, right = _diagnosed(baseline), _diagnosed(variant)

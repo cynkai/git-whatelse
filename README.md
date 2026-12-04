@@ -11,7 +11,7 @@
 Download the single-file CLI and run the built-in example. You need Python 3.10+ and Git 2.31+. The demo creates its own temporary repository and cleans it up when it finishes.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.20.0/git-whatelse.pyz
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.21.0/git-whatelse.pyz
 python3 git-whatelse.pyz demo
 ```
 
@@ -30,7 +30,7 @@ On your own repository, the evidence IDs open with `git show <id>`. The CLI read
 Install the Git subcommand with [uv](https://docs.astral.sh/uv/) or `pipx`. Git finds the installed `git-whatelse` executable on your PATH.
 
 ```sh
-uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.20.0'
+uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.21.0'
 ```
 
 | From a working tree | What you get |
@@ -304,6 +304,10 @@ git whatelse replay --diagnose --compare broader --details --json
 
 JSON includes totals in `diagnostics` and, with `--details`, each trial's `hidden_status`. Comparisons include `baseline_diagnostics` and `variant_diagnostics`, and detail rows label each side's hidden status. With multiple policies, each candidate includes its own variant counts. Training windows, predictions and the frequency baseline use the existing replay settings.
 
+With `--diagnose --details --json`, a trial that reaches pair scoring also includes `hidden_evidence` if a joint edit exists. Its `rank` is the file's one-based position among qualified candidates before the top-K limit, with primary candidates followed by broader candidates. If no pair qualifies under the enabled ranking rules, the rank is `null` and the report shows the closest pair, chosen by the fewest failed primary thresholds and then the usual primary order.
+
+The evidence includes the trigger path, joint-edit counts, confidence, lift and up to three earlier commit IDs. `failed_primary_thresholds` lists the primary criteria the pair missed, including for candidates that qualified through broader ranking. Comparisons show evidence under `baseline_hidden_evidence` and `variant_hidden_evidence`. [Click examples](docs/benchmark.md#explain-the-two-gained-hits)
+
 ## Compare replay settings
 
 Use `--compare` to measure one setting on the same commit and hidden path in each trial.
@@ -365,7 +369,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: cynkai/git-whatelse@v0.20.0
+      - uses: cynkai/git-whatelse@v0.21.0
 ```
 
 Set `broader: 'true'` under the action's `with` block to include broader suggestions or `follow-renames: 'true'` to trace file moves. Use the target branch's [shared policy](#share-settings-with-your-team) for the whole team, or pass `history`, `top`, `min-support`, `min-confidence`, `min-lift` and `max-files` for a workflow override. For a manual workflow, set `base` to a locally available ref or commit.

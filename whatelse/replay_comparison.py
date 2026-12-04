@@ -6,7 +6,7 @@ from collections import Counter
 from dataclasses import dataclass
 from typing import Literal
 
-from .analysis import REPLAY_STATUSES, Replay, ReplayStatus, ReplayTrial
+from .analysis import REPLAY_STATUSES, Replay, ReplayEvidence, ReplayStatus, ReplayTrial
 
 ReplayOutcome = Literal["gained", "lost", "both_hit", "neither"]
 
@@ -40,6 +40,8 @@ class PairedTrial:
     variant_eligible_training_commits: int
     baseline_hidden_status: ReplayStatus | None = None
     variant_hidden_status: ReplayStatus | None = None
+    baseline_hidden_evidence: ReplayEvidence | None = None
+    variant_hidden_evidence: ReplayEvidence | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -172,6 +174,8 @@ def compare_replays(
                     variant_eligible_training_commits=after.eligible_training_commits,
                     baseline_hidden_status=before.hidden_status,
                     variant_hidden_status=after.hidden_status,
+                    baseline_hidden_evidence=before.hidden_evidence,
+                    variant_hidden_evidence=after.hidden_evidence,
                 )
             )
     return ReplayComparison(

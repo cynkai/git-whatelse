@@ -165,3 +165,12 @@ Add `--focus 'src/click/**'` to require a visible source edit as well. Replay se
 Add `--diagnose` to the test-only comparison above. Four hidden tests qualified for ranking on the baseline and fell outside the top three. The test-only policy recovered two of those four. Both policies missed nine tests below the enabled thresholds and three with no joint edits with a visible path. One other test was unseen in eligible training history, and one was absent from its trial's first parent.
 
 The comparison's `baseline_diagnostics` and `variant_diagnostics` give the counts. With `--details --json`, the two gained rows have `baseline_hidden_status` of `outside_top` and `variant_hidden_status` of `recommended`.
+
+The evidence on those two rows shows how far each test moved before the three-slot limit was applied.
+
+| Hidden test and trial commit | Baseline rank | Test-only rank |
+| --- | ---: | ---: |
+| [`tests/test_termui.py`](https://github.com/pallets/click/commit/63274a79d08fdc5c19220696144489f7144a8547) | 4 | 2 |
+| [`tests/test_options.py`](https://github.com/pallets/click/commit/565f36d5bc4a15d304337b749e113fb4477b1843) | 10 | 1 |
+
+In a trial that still missed `tests/test_deprecations.py`, the closest trigger was `tests/test_testing.py`. That pair co-changed once across six earlier edits to the trigger, so it missed both minimum support and minimum confidence. Its evidence includes the earlier joint-edit commit. [Held-out trial](https://github.com/pallets/click/commit/cfa01eeb7894a408af70b29d28c0b24f8680f9fb) · [Joint-edit commit](https://github.com/pallets/click/commit/333c28d79cd982990ee98eef61ec20ab1a4f38ba)

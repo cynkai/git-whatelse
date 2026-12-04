@@ -76,6 +76,7 @@ def print_replay(
         hidden_path_patterns=options.hidden_path_patterns,
         details=options.details or len(profiles) > 1,
         diagnose=options.diagnose,
+        diagnostic_evidence=options.details,
         variant_policies=variants,
     )
     shallow = repo.shallow()
@@ -126,6 +127,8 @@ def print_replay(
             for trial in report["details"]:
                 if trial["hidden_status"] is None:
                     del trial["hidden_status"]
+                if trial["hidden_evidence"] is None:
+                    del trial["hidden_evidence"]
                 if not show_training:
                     del trial["training_commits"]
                     del trial["eligible_training_commits"]

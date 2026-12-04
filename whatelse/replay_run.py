@@ -58,6 +58,7 @@ def run_replays(
     focus_patterns: tuple[str, ...] = (),
     hidden_path_patterns: tuple[str, ...] = (),
     diagnose: bool = False,
+    diagnostic_evidence: bool = True,
 ) -> tuple[list[Replay], int]:
     """Evaluate profiles from the same tip, sharing each required Git read."""
     if variant_policies:
@@ -111,6 +112,7 @@ def run_replays(
                 focus_patterns=focus_patterns,
                 hidden_path_patterns=hidden_path_patterns,
                 diagnose=diagnose,
+                diagnostic_evidence=diagnostic_evidence,
             )
         else:
             result = replay(
@@ -124,6 +126,7 @@ def run_replays(
                 focus_patterns=focus_patterns,
                 hidden_path_patterns=hidden_path_patterns,
                 diagnose=diagnose,
+                diagnostic_evidence=diagnostic_evidence,
             )
         results.append(result)
     return results, len(renamed) if needs_renames else len(raw)
