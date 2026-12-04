@@ -1,0 +1,84 @@
+"""Render opt-in replay trial rows with escaped paths and stored evidence."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Sequence
+
+from .analysis import ReplayEvidence, ReplayStatus, ReplayTrial
+from .replay_policies import REPLAY_STATUS_LABELS
+from .review_markdown import code, commit_reference, table
+
+
+def details_table(
+    trials: int, headers: Sequence[str], rows: Iterable[Sequence[str]]
+) -> list[str]:
+    """Wrap already escaped rows in a collapsed GitHub Markdown details block."""
+    return [
+        "",
+        "<details>",
+        f"<summary>Trial details ({trials})</summary>",
+        "",
+        *(table(headers, rows) if trials else ["No trials to show."]),
+        "",
+        "</details>",
+    ]
+
+
+def paths_cell(paths: Sequence[str]) -> str:
+    """Preserve ranked path order without allowing table or HTML injection."""
+    return "<br>".join(code(path) for path in paths) or "—"
+
+
+def diagnosis_cell(
+    status: ReplayStatus | None, evidence: ReplayEvidence | None, url: str | None
+) -> str:
+    """Show a stored outcome and pair evidence using a normalized repository URL."""
+    parts = [] if status is None else [REPLAY_STATUS_LABELS[status]]
+    if evidence is not None:
+        if evidence.rank is not None:
+            parts.append(f"Rank {evidence.rank}")
+        if evidence.failed_primary_thresholds:
+            labels = ", ".join(
+                code(name) for name in evidence.failed_primary_thresholds
+            )
+            parts.append(f"Failed primary thresholds {labels}")
+        parts.append(
+            f"Trigger {code(evidence.suggestion.trigger)} "
+            f"({evidence.suggestion.together}/{evidence.suggestion.trigger_commits} commits)"
+        )
+        references = " ".join(
+            commit_reference(oid, url) for oid in evidence.suggestion.evidence
+        )
+        if references:
+            parts.append(f"Evidence {references}")
+    return "<br>".join(parts) or "—"
+
+
+def replay_details_lines(
+    trials: Sequence[ReplayTrial], *, diagnose: bool, url: str | None
+) -> list[str]:
+    """Format existing trial rows without changing their order or predictions."""
+    headers = [
+        "Commit",
+        "Hidden path",
+        "Visible paths",
+        "Co-change suggestions",
+        "Frequency suggestions",
+        "Training commits",
+    ]
+    if diagnose:
+        headers.append("Diagnosis")
+    rows = []
+    for trial in trials:
+        row = [
+            commit_reference(trial.oid, url),
+            code(trial.hidden),
+            paths_cell(trial.visible),
+            paths_cell(trial.suggestions),
+            paths_cell(trial.frequency),
+            f"{trial.training_commits} raw<br>{trial.eligible_training_commits} eligible",
+        ]
+        if diagnose:
+            row.append(diagnosis_cell(trial.hidden_status, trial.hidden_evidence, url))
+        rows.append(row)
+    return details_table(len(trials), headers, rows)

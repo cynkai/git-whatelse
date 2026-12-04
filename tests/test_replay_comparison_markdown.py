@@ -4,13 +4,18 @@ import unittest
 from dataclasses import replace
 from pathlib import Path
 
-from whatelse.analysis import REPLAY_STATUSES, ReplayTopPoint
+from whatelse.analysis import (
+    REPLAY_STATUSES,
+    ReplayEvidence,
+    ReplayTopPoint,
+    Suggestion,
+)
 from whatelse.policy import Policy
-from whatelse.replay_comparison import ReplayComparison, ReplayMetrics
+from whatelse.replay_comparison import PairedTrial, ReplayComparison, ReplayMetrics
 from whatelse.replay_comparison_markdown import render_replay_comparison_markdown
 from whatelse.replay_policies import PolicyComparisons, ReplayOptions
 from whatelse.replay_run import ReplayProfile
-from whatelse.review_markdown import code
+from whatelse.review_markdown import MarkdownError, code
 
 
 def _options() -> ReplayOptions:
@@ -54,7 +59,208 @@ def _table_rows(markdown: str) -> list[list[str]]:
     ]
 
 
+def _detailed_result() -> PolicyComparisons:
+    hidden = "tests/a|b\n<script>.py"
+    suggestion = Suggestion(hidden, "src/one|.py", 2, 4, 2, 10, 0.5, 2.5, ("e" * 40,))
+    rows = (
+        PairedTrial(
+            "1" * 40,
+            hidden,
+            ("src/one|.py", "src/\x1b[31m.py"),
+            "gained",
+            (),
+            (hidden,),
+            (hidden,),
+            (),
+            10,
+            8,
+            7,
+            "below_threshold",
+            "recommended",
+            ReplayEvidence(suggestion, None, ("min_support",)),
+            ReplayEvidence(suggestion, 1, ()),
+        ),
+        PairedTrial(
+            "2" * 40,
+            "two.py",
+            ("trigger.py",),
+            "lost",
+            ("two.py",),
+            (),
+            (),
+            ("two.py",),
+            11,
+            9,
+            8,
+        ),
+        PairedTrial(
+            "3" * 40,
+            "three.py",
+            ("trigger.py",),
+            "both_hit",
+            ("three.py", "extra.py"),
+            ("three.py", "extra.py"),
+            (),
+            (),
+            12,
+            10,
+            9,
+        ),
+        PairedTrial(
+            "4" * 40,
+            "four.py",
+            ("trigger.py",),
+            "neither",
+            ("miss.py",),
+            ("miss.py",),
+            (),
+            (),
+            13,
+            11,
+            10,
+        ),
+    )
+    metrics = ReplayMetrics(2, 3, 4, 1, 1, 1)
+    comparison = ReplayComparison(4, metrics, metrics, 1, 1, 1, 1, rows)
+    return replace(_result(), comparisons=(comparison,))
+
+
 class ReplayComparisonMarkdownTests(unittest.TestCase):
+    def test_detail_rows_preserve_order_outcomes_predictions_and_training(self) -> None:
+        result = _detailed_result()
+        options = replace(
+            _options(), details=True, repository_url="https://github.com/owner/repo/"
+        )
+
+        markdown = render_replay_comparison_markdown(result, options)
+
+        self.assertIn("<summary>Trial details (4)</summary>", markdown)
+        body = markdown.split("<summary>Trial details (4)</summary>", 1)[1]
+        rows = _table_rows(body)
+        self.assertEqual(
+            rows[0],
+            [
+                "Commit",
+                "Hidden path",
+                "Visible paths",
+                "Co-change outcome",
+                "Baseline predictions",
+                "Variant predictions",
+                "Training commits",
+            ],
+        )
+        trials = rows[2:]
+        self.assertEqual(len(trials), 4)
+        self.assertEqual(
+            [row[3] for row in trials], ["Gained", "Lost", "Both hit", "Neither hit"]
+        )
+        for position, row in enumerate(trials, 1):
+            self.assertEqual(len(row), 7)
+            self.assertIn(
+                f"https://github.com/owner/repo/commit/{str(position) * 40}", row[0]
+            )
+        hidden = "tests/a|b\n<script>.py"
+        self.assertEqual(trials[0][1], code(hidden))
+        self.assertEqual(trials[0][4], f"Co-change —<br>Frequency {code(hidden)}")
+        self.assertEqual(trials[0][5], f"Co-change {code(hidden)}<br>Frequency —")
+        self.assertEqual(
+            trials[0][6], "Raw 10<br>Baseline eligible 8<br>Variant eligible 7"
+        )
+        self.assertNotIn("<script>", markdown)
+        self.assertNotIn("\x1b", markdown)
+        self.assertNotIn("/commit/" + "e" * 40, body)
+
+    def test_diagnosed_details_include_both_sides_status_and_evidence(self) -> None:
+        markdown = render_replay_comparison_markdown(
+            _detailed_result(),
+            replace(
+                _options(),
+                details=True,
+                diagnose=True,
+                repository_url="https://github.com/owner/repo/",
+            ),
+        )
+
+        body = markdown.split("<summary>Trial details (4)</summary>", 1)[1]
+        first = _table_rows(body)[2]
+        self.assertIn("Below ranking thresholds", first[4])
+        self.assertIn("Recovered in the shortlist", first[5])
+        self.assertIn(code("min_support"), first[4])
+        self.assertIn("Rank 1", first[5])
+        self.assertIn(code("src/one|.py"), first[4])
+        self.assertIn("/commit/" + "e" * 40, first[4])
+        self.assertIn("/commit/" + "e" * 40, first[5])
+
+    def test_batch_has_separate_detail_tables_for_candidates_in_input_order(
+        self,
+    ) -> None:
+        result = _detailed_result()
+        comparison = result.comparisons[0]
+        paths = (Path("z|first.json"), Path("a-second.json"))
+        result = replace(
+            result,
+            comparisons=(comparison, comparison),
+            policies=(*result.policies, Policy()),
+            profiles=(*result.profiles, result.profiles[1]),
+        )
+
+        markdown = render_replay_comparison_markdown(
+            result,
+            replace(_options(), details=True, compare=None, compare_policies=paths),
+        )
+
+        self.assertEqual(markdown.count("<summary>Trial details (4)</summary>"), 2)
+        first = markdown.index(f"#### Policy {code(str(paths[0]))}\n")
+        second = markdown.index(f"#### Policy {code(str(paths[1]))}\n")
+        self.assertLess(first, markdown.index("<summary>Trial details (4)</summary>"))
+        self.assertLess(markdown.index("</details>"), second)
+        self.assertIn("<summary>Trial details (4)</summary>", markdown[second:])
+
+    def test_details_are_opt_in_and_empty_samples_are_explicit(self) -> None:
+        result = _detailed_result()
+        self.assertNotIn(
+            "<details>", render_replay_comparison_markdown(result, _options())
+        )
+        self.assertNotIn(
+            "<details>",
+            render_replay_comparison_markdown(
+                _result(), replace(_options(), details=True)
+            ),
+        )
+        zero = ReplayMetrics(0, 0, 0, 0, 0, 0)
+        empty = replace(
+            result, comparisons=(ReplayComparison(0, zero, zero, 0, 0, 0, 0, ()),)
+        )
+
+        markdown = render_replay_comparison_markdown(
+            empty, replace(_options(), details=True)
+        )
+
+        self.assertIn("<summary>Trial details (0)</summary>", markdown)
+        self.assertIn("No trials to show.", markdown)
+
+    def test_detail_commit_ids_and_repository_urls_are_validated(self) -> None:
+        result = _detailed_result()
+        comparison = result.comparisons[0]
+        assert comparison.details is not None
+        invalid = replace(
+            comparison,
+            details=(
+                replace(comparison.details[0], oid="bad)link"),
+                *comparison.details[1:],
+            ),
+        )
+        with self.assertRaises(MarkdownError):
+            render_replay_comparison_markdown(
+                replace(result, comparisons=(invalid,)),
+                replace(_options(), details=True),
+            )
+        with self.assertRaises(MarkdownError):
+            render_replay_comparison_markdown(
+                result,
+                replace(_options(), details=True, repository_url="javascript:alert(1)"),
+            )
+
     def test_paired_report_preserves_both_predictors_and_outcome_counts(self) -> None:
         markdown = render_replay_comparison_markdown(_result(), _options())
 

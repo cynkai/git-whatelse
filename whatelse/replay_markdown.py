@@ -2,21 +2,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 
 from .analysis import Replay, ReplayStatus, ReplayTopPoint
 from .policy import Policy
+from .replay_markdown_details import replay_details_lines
 from .replay_policies import REPLAY_STATUS_LABELS, ReplayOptions, fraction
-from .review_markdown import code, commit_reference, normalize_repository_url
-
-
-def table(headers: Sequence[str], rows: Iterable[Sequence[str]]) -> list[str]:
-    """Build a table from trusted or already escaped Markdown cells."""
-    return [
-        "| " + " | ".join(headers) + " |",
-        "| " + " | ".join("---" for _ in headers) + " |",
-        *("| " + " | ".join(row) + " |" for row in rows),
-    ]
+from .review_markdown import code, commit_reference, normalize_repository_url, table
 
 
 def replay_context_lines(
@@ -210,4 +202,13 @@ def render_replay_markdown(
         lines.extend(diagnostics_lines(score.diagnostics, score.trials))
     if score.top_curve:
         lines.extend(top_curve_lines(score.top_curve, score.trials))
+    if options.details and score.details is not None:
+        url = (
+            None
+            if options.repository_url is None
+            else normalize_repository_url(options.repository_url)
+        )
+        lines.extend(
+            replay_details_lines(score.details, diagnose=options.diagnose, url=url)
+        )
     return "\n".join(lines) + "\n"

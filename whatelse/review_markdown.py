@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 import sys
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 
 from .analysis import Suggestion
 from .review import Review
@@ -30,6 +30,15 @@ def code(value: str) -> str:
         char if char.isalnum() or char == " " else f"&#{ord(char)};" for char in visible
     )
     return f"<code>{content}</code>"
+
+
+def table(headers: Sequence[str], rows: Iterable[Sequence[str]]) -> list[str]:
+    """Build a table from trusted or already escaped Markdown cells."""
+    return [
+        "| " + " | ".join(headers) + " |",
+        "| " + " | ".join("---" for _ in headers) + " |",
+        *("| " + " | ".join(row) + " |" for row in rows),
+    ]
 
 
 def normalize_repository_url(url: str) -> str:

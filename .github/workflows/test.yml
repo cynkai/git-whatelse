@@ -70,10 +70,12 @@ jobs:
           assert first["variant_settings"]["top"] == 5
           assert second["variant_settings"]["min_confidence"] == 0.55
           markdown = subprocess.check_output([
-              *command[:-1], "--markdown", "--repository-url", "https://github.com/example/project",
+              *command[:-1], "--markdown", "--details",
+              "--repository-url", "https://github.com/example/project",
           ], encoding="utf-8")
           assert markdown.startswith("### Git Whatelse replay comparison\n")
           assert "https://github.com/example/project/commit/" in markdown
+          assert "<summary>Trial details (" in markdown
       - name: Prepare a pull request with a missing companion
         id: fixture
         if: runner.os == 'Linux'
