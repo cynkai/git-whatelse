@@ -11,7 +11,7 @@
 Download the single-file CLI and run the built-in example. You need Python 3.10+ and Git 2.31+. The demo creates its own temporary repository and cleans it up when it finishes.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.27.0/git-whatelse.pyz
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.28.0/git-whatelse.pyz
 python3 git-whatelse.pyz demo
 ```
 
@@ -30,7 +30,7 @@ On your own repository, the evidence IDs open with `git show <id>`. The CLI read
 Install the Git subcommand with [uv](https://docs.astral.sh/uv/) or `pipx`. Git finds the installed `git-whatelse` executable on your PATH.
 
 ```sh
-uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.27.0'
+uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.28.0'
 ```
 
 | From a working tree | What you get |
@@ -379,12 +379,14 @@ Use the HTTPS web URL of a GitHub or GitHub Enterprise repository to include cli
 ## Share a replay report as Markdown
 
 ```sh
-git whatelse replay --compare broader --history 1200 --lookback 150 --trials 60 \
-  --diagnose --top-curve 3 --top-curve 5 --markdown \
+git whatelse replay --compare broader --history 1200 --lookback 150 --trials 20 \
+  --diagnose --top-curve 3 --top-curve 5 --details --markdown \
   --repository-url https://github.com/OWNER/REPO > whatelse-replay.md
 ```
 
-The report records the history revision, trial sample, ranking settings and recovery metrics. Use `--compare-policy` for proposed policies, or omit the comparison to share a single run. The repository URL links the history revision to its commit. Use `--details --json` for individual trial predictions and evidence. [Click comparison example](docs/benchmark.md#evaluate-a-subset-of-hidden-files)
+The report records the history revision, trial sample, ranking settings and recovery metrics. Use `--compare-policy` for proposed policies, or omit the comparison to share a single run.
+
+Add `--details` to include a collapsible **Trial details** section with each hidden path, the predictions and the training counts. In a comparison, each candidate has its own section showing where co-change recommendations gained or lost hits. Add `--diagnose` to see the status and available evidence for each hidden path. The repository URL links the history revision, trial commits and any evidence commits shown in the report. [Click comparison example](docs/benchmark.md#evaluate-a-subset-of-hidden-files)
 
 ## Use in a pull request
 
@@ -404,7 +406,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: cynkai/git-whatelse@v0.27.0
+      - uses: cynkai/git-whatelse@v0.28.0
         id: whatelse
 ```
 
@@ -417,7 +419,7 @@ Set `focus: '["src/**", "packages/ui/**"]'` under `with` to focus the Action on 
 Save a proposed policy such as `{"include-suggestions":["tests/**"]}` in `.github/whatelse-tests.json` in the checkout and pass its path to the Action.
 
 ```yaml
-      - uses: cynkai/git-whatelse@v0.27.0
+      - uses: cynkai/git-whatelse@v0.28.0
         id: whatelse
         with:
           compare-policies: '[".github/whatelse-tests.json"]'

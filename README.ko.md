@@ -9,7 +9,7 @@
 Python 3.10 이상과 Git 2.31 이상이 필요합니다. 데모는 임시 저장소를 만들고 실행 후 정리합니다.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.27.0/git-whatelse.pyz
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.28.0/git-whatelse.pyz
 python3 git-whatelse.pyz demo
 ```
 
@@ -18,7 +18,7 @@ python3 git-whatelse.pyz demo
 ## 내 저장소에서 사용하기
 
 ```sh
-uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.27.0'
+uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.28.0'
 git whatelse                        # 스테이징한 변경 검토
 git whatelse --worktree             # 스테이징 전 변경과 새 파일까지 검토
 git whatelse --worktree --focus 'src/**'  # 소스 변경을 기준으로 추천
@@ -122,7 +122,9 @@ git whatelse --base origin/main --markdown \
 
 추천 파일과 공동 변경 횟수, 근거 커밋을 PR이나 리뷰 문서에 붙여넣을 수 있습니다. GitHub 또는 GitHub Enterprise 저장소의 HTTPS URL을 지정하면 근거 커밋이 링크로 표시됩니다. URL을 생략하면 로컬에서 조회할 수 있는 전체 커밋 ID가 표시됩니다. GitHub Actions의 작업 요약에서도 같은 형식을 사용합니다.
 
-리플레이 결과는 `git whatelse replay --compare broader --lookback 150 --markdown`으로 공유할 수 있습니다. 평가에 사용한 리비전과 표본, 설정, 적중 수가 한 문서에 들어갑니다. `--repository-url`을 추가하면 리비전에 커밋 링크가 붙고, `--compare-policy`로 여러 후보 정책의 결과를 담을 수 있습니다. [리플레이 보고서 예시](README.md#share-a-replay-report-as-markdown)
+리플레이 결과는 `git whatelse replay --compare broader --lookback 150 --markdown`으로 공유할 수 있습니다. 평가에 사용한 리비전과 표본, 설정, 적중 수가 한 문서에 들어갑니다. `--compare-policy`를 반복해 여러 후보 정책을 비교할 수 있습니다.
+
+`--details`를 추가하면 펼침 표에서 회차별로 숨긴 파일, 추천 목록, 학습 커밋 수와 적중 변화를 확인할 수 있습니다. `--diagnose`를 함께 쓰면 순위와 기준 미달 등 진단 근거가 표시됩니다. `--repository-url`을 지정하면 리비전과 회차, 근거 커밋에 링크가 붙습니다. [리플레이 보고서 예시](README.md#share-a-replay-report-as-markdown)
 
 ## 특정 파일의 추천 이유 확인하기
 

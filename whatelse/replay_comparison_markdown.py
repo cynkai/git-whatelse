@@ -3,16 +3,17 @@
 from __future__ import annotations
 
 from .policy import Policy
-from .replay_comparison import ReplayMetrics
+from .replay_comparison import ReplayComparison, ReplayMetrics, ReplayOutcome
 from .replay_markdown import (
     diagnostics_lines,
     replay_context_lines,
     table,
     top_curve_lines,
 )
+from .replay_markdown_details import details_table, diagnosis_cell, paths_cell
 from .replay_policies import PolicyComparisons, ReplayOptions, fraction
 from .replay_run import ReplayProfile
-from .review_markdown import code
+from .review_markdown import code, commit_reference, normalize_repository_url
 
 
 def _settings_lines(policy: Policy, profile: ReplayProfile) -> list[str]:
@@ -71,6 +72,81 @@ def _variant_label(options: ReplayOptions) -> str:
             return "Variant following exact renames"
         case None:
             return "Variant"
+
+
+def _predictions_cell(
+    suggestions: tuple[str, ...], frequency: tuple[str, ...], diagnosis: str | None
+) -> str:
+    cell = f"Co-change {paths_cell(suggestions)}<br>Frequency {paths_cell(frequency)}"
+    return cell if diagnosis is None else cell + "<br>" + diagnosis
+
+
+def _trial_details_lines(
+    comparison: ReplayComparison, options: ReplayOptions
+) -> list[str]:
+    url = (
+        normalize_repository_url(options.repository_url)
+        if options.repository_url is not None
+        else None
+    )
+    outcomes: dict[ReplayOutcome, str] = {
+        "gained": "Gained",
+        "lost": "Lost",
+        "both_hit": "Both hit",
+        "neither": "Neither hit",
+    }
+    rows: list[tuple[str, ...]] = []
+    for trial in comparison.details or ():
+        baseline = _predictions_cell(
+            trial.baseline_suggestions,
+            trial.baseline_frequency,
+            diagnosis_cell(
+                trial.baseline_hidden_status,
+                trial.baseline_hidden_evidence,
+                url,
+            )
+            if options.diagnose
+            else None,
+        )
+        variant = _predictions_cell(
+            trial.variant_suggestions,
+            trial.variant_frequency,
+            diagnosis_cell(
+                trial.variant_hidden_status,
+                trial.variant_hidden_evidence,
+                url,
+            )
+            if options.diagnose
+            else None,
+        )
+        rows.append(
+            (
+                commit_reference(trial.oid, url),
+                code(trial.hidden),
+                paths_cell(trial.visible),
+                outcomes[trial.outcome],
+                baseline,
+                variant,
+                (
+                    f"Raw {trial.training_commits}<br>"
+                    f"Baseline eligible {trial.baseline_eligible_training_commits}<br>"
+                    f"Variant eligible {trial.variant_eligible_training_commits}"
+                ),
+            )
+        )
+    return details_table(
+        comparison.trials,
+        (
+            "Commit",
+            "Hidden path",
+            "Visible paths",
+            "Co-change outcome",
+            "Baseline predictions",
+            "Variant predictions",
+            "Training commits",
+        ),
+        rows,
+    )
 
 
 def render_replay_comparison_markdown(
@@ -166,4 +242,6 @@ def render_replay_comparison_markdown(
                     heading=f"{label} recovery by recommendation limit",
                 )
             )
+        if options.details and comparison.details is not None:
+            lines.extend(_trial_details_lines(comparison, options))
     return "\n".join(lines).rstrip() + "\n"

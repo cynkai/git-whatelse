@@ -425,7 +425,7 @@ def make_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--details",
         action="store_true",
-        help="include hidden paths and per-commit predictions in replay JSON",
+        help="include hidden paths and per-commit predictions in replay reports",
     )
     parser.add_argument(
         "--diagnose",
@@ -508,8 +508,8 @@ def validate_flags(parser: argparse.ArgumentParser, args: argparse.Namespace) ->
         parser.error(
             "--compare tracked-only requires literal paths without --follow-renames"
         )
-    if args.details and (args.mode != "replay" or not args.json):
-        parser.error("--details requires replay mode and --json")
+    if args.details and (args.mode != "replay" or not (args.json or args.markdown)):
+        parser.error("--details requires replay mode and either --json or --markdown")
     if args.diagnose and args.mode != "replay":
         parser.error("--diagnose applies to replay mode")
     if args.top_curve is not None and (

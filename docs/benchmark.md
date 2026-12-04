@@ -202,7 +202,7 @@ git -C click whatelse replay --no-config \
 
 Add `--focus 'src/click/**'` to require a visible source edit as well. Replay selects the newest trials that satisfy both conditions, using the original hidden path and training window for every trial.
 
-To share these results in a PR, use `--markdown --repository-url https://github.com/pallets/click` in place of `--details --json`. The report includes the selected sample, both policies' metrics and a link to the pinned Click revision.
+To share these results in a PR, keep `--details` and replace `--json` with `--markdown --repository-url https://github.com/pallets/click`. Open **Trial details** and look for **Gained** to see the two hidden files and their trial commits. Add `--diagnose` to see the ranks and evidence discussed below.
 
 ### Explain the two gained hits
 

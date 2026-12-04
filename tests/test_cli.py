@@ -311,6 +311,8 @@ class CliTests(unittest.TestCase):
                 "--markdown",
             )
             single = cli(root, *args)
+            detailed = cli(root, *args, "--details")
+            json_details = cli(root, *args[:-1], "--json", "--details")
             linked = cli(
                 root,
                 *args,
@@ -318,15 +320,22 @@ class CliTests(unittest.TestCase):
                 "https://github.com/example/project/",
                 "--compare-policy",
                 "policy [alt].json",
+                "--details",
             )
             pair = cli(root, *args, "--compare", "broader")
 
-        for result in (single, linked, pair):
+        for result in (single, detailed, linked, pair):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("hidden-file outcomes", result.stdout.lower())
             self.assertIn("recovery by recommendation limit", result.stdout.lower())
         self.assertTrue(single.stdout.startswith("### Git Whatelse replay\n"))
         self.assertIn(f"<code>{anchor}</code>", single.stdout)
+        self.assertNotIn("<details>", single.stdout)
+        self.assertEqual(json_details.returncode, 0, json_details.stderr)
+        trial = json.loads(json_details.stdout)["details"][0]["oid"]
+        self.assertTrue(detailed.stdout.startswith(single.stdout))
+        self.assertIn("<summary>Trial details (2)</summary>", detailed.stdout)
+        self.assertIn(f"| <code>{trial}</code> |", detailed.stdout)
         self.assertTrue(
             linked.stdout.startswith("### Git Whatelse replay comparison\n")
         )
@@ -334,6 +343,11 @@ class CliTests(unittest.TestCase):
             f"[{anchor[:12]}](https://github.com/example/project/commit/{anchor})",
             linked.stdout,
         )
+        self.assertIn(
+            f"| [{trial[:12]}](https://github.com/example/project/commit/{trial}) |",
+            linked.stdout,
+        )
+        self.assertIn("<summary>Trial details (2)</summary>", linked.stdout)
         self.assertIn("<code>policy &#91;alt&#93;&#46;json</code>", linked.stdout)
         self.assertIn("Gained", pair.stdout)
 
@@ -1471,7 +1485,7 @@ class CliTests(unittest.TestCase):
                 (("replay", "--base", "main"), "--base applies"),
                 (("--trials", "1"), "--trials requires"),
                 (("config", "--markdown"), "--markdown applies"),
-                (("replay", "--markdown", "--details"), "--details requires"),
+                (("review", "--markdown", "--details"), "--details requires"),
                 (("--markdown", "--json"), "not allowed with argument"),
                 (
                     ("--repository-url", "https://github.com/owner/repo"),
