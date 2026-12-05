@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Git Whatelse · Interactive demo</title>
+  <meta name="description" content="Try Git Whatelse on an example change. See how earlier commits can point you to a companion file worth reviewing.">
+  <meta property="og:title" content="Git Whatelse · Interactive demo">
+  <meta property="og:description" content="See which files a diff might have missed, with evidence from Git history.">
+  <meta property="og:type" content="website">
+  <link rel="canonical" href="https://cynkai.github.io/git-whatelse/">
+  <link rel="stylesheet" href="./style.css">
+  <script src="./demo.js" defer></script>
+</head>
+<body>
+  <header class="site-header page">
+    <span class="wordmark"><span class="prompt-mark" aria-hidden="true">&gt;_</span> git whatelse</span>
+    <nav aria-label="Project">
+      <a href="https://github.com/cynkai/git-whatelse">View on GitHub<span aria-hidden="true"> ↗</span></a>
+    </nav>
+  </header>
+
+  <main class="page">
+    <section class="intro" aria-labelledby="intro-title">
+      <h1 id="intro-title">What else should<br class="desktop-break"> change with this diff?</h1>
+      <p>Git Whatelse finds companion files by looking at what changed together in earlier commits. Try it on a feature flag parser.</p>
+    </section>
+
+    <section class="workspace" aria-label="Interactive review">
+      <div class="review-input">
+        <fieldset id="scenario-picker" disabled>
+          <legend>Choose a scenario</legend>
+          <label class="choice">
+            <input type="radio" name="scenario" value="parser-only" checked>
+            <span>Parser only</span>
+          </label>
+          <label class="choice">
+            <input type="radio" name="scenario" value="parser-and-test">
+            <span>Parser and test</span>
+          </label>
+          <label class="choice">
+            <input type="radio" name="scenario" value="higher-threshold">
+            <span>90% confidence minimum</span>
+          </label>
+        </fieldset>
+
+        <div class="diff" id="review-inputs" hidden>
+          <h2>Changed files</h2>
+          <ul id="changed-files"></ul>
+          <p id="settings"></p>
+        </div>
+      </div>
+
+      <div class="review-output">
+        <h2 class="panel-title">Review result</h2>
+        <p id="outcome" class="outcome" role="status"></p>
+        <noscript>
+          <p>The interactive demo needs JavaScript. Run the <a href="https://github.com/cynkai/git-whatelse#try-it-without-installing">command-line demo</a> locally.</p>
+        </noscript>
+        <div id="pair" hidden>
+          <p class="companion"><code id="companion-path"></code></p>
+          <p class="measure" id="measure"></p>
+          <dl class="metrics">
+            <div><dt>Joint edits</dt><dd id="joint-edits"></dd></div>
+            <div><dt>Confidence</dt><dd id="confidence"></dd></div>
+            <div><dt>vs. usual</dt><dd id="lift"></dd></div>
+          </dl>
+          <details id="evidence" open>
+            <summary>Evidence commits</summary>
+            <ul id="evidence-commits"></ul>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <footer class="after-demo">
+      <p>These results come from the CLI’s built-in example.<span id="fixture-version"></span></p>
+      <a class="install" href="https://github.com/cynkai/git-whatelse#use-it-on-a-change">Install the CLI<span aria-hidden="true"> →</span></a>
+    </footer>
+  </main>
+</body>
+</html>
