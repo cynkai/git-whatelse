@@ -211,9 +211,11 @@ class CliTests(unittest.TestCase):
             base = git(root, "rev-parse", "HEAD")
             git(root, "switch", "--quiet", "-c", "topic")
             git(root, "commit", "-qm", "Add one untested parser alias")
+            reviewed_head = git(root, "rev-parse", "HEAD")
             git(root, "switch", "--quiet", "main")
             (root / "README.md").write_text("New documentation\n", encoding="utf-8")
             git(root, "commit", "-qam", "Rewrite documentation")
+            review_base = git(root, "rev-parse", "HEAD")
             git(root, "switch", "--quiet", "topic")
             git(root, "rm", "--quiet", "tests/test_parser.py")
 
@@ -235,6 +237,9 @@ class CliTests(unittest.TestCase):
                 root, "explain", "tests/test_parser.py", "--base", "main"
             )
             compared = cli(root, "--base", "main", "--compare-policy", "candidate.json")
+            compared_json = cli(
+                root, "--base", "main", "--compare-policy", "candidate.json", "--json"
+            )
             markdown = cli(root, "--base", "main", "--markdown")
             comparison_markdown = cli(
                 root,
@@ -250,6 +255,10 @@ class CliTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         report = json.loads(result.stdout)
         self.assertEqual((report["scope"], report["history_tip"]), ("branch", base))
+        self.assertEqual(
+            (report["review_base"], report["reviewed_head"]),
+            (review_base, reviewed_head),
+        )
         self.assertEqual(report["changed"], ["src/parser.py"])
         self.assertEqual(
             [s["path"] for s in report["suggestions"]], ["tests/test_parser.py"]
@@ -259,14 +268,30 @@ class CliTests(unittest.TestCase):
         explanation = json.loads(explained.stdout)
         self.assertEqual(explanation["status"], "recommended")
         self.assertEqual(explanation["history_tip"], base)
+        self.assertEqual(explanation["review_base"], review_base)
+        self.assertEqual(explanation["reviewed_head"], reviewed_head)
         self.assertEqual(explanation["suggestion"], report["suggestions"][0])
         for human in (text, explanation_text, compared, markdown, comparison_markdown):
             self.assertEqual(human.returncode, 0, human.stderr)
         for human in (text, explanation_text, compared):
             self.assertEqual(human.stdout.count(f"History tip (merge base) {base}."), 1)
+            self.assertIn(f"Comparison base {review_base}.", human.stdout)
+            self.assertIn(f"Reviewed head {reviewed_head}.", human.stdout)
+        self.assertEqual(compared_json.returncode, 0, compared_json.stderr)
+        compared_report = json.loads(compared_json.stdout)
+        self.assertEqual(compared_report["review_base"], review_base)
+        self.assertEqual(compared_report["reviewed_head"], reviewed_head)
         self.assertIn(f"History tip (merge base) <code>{base}</code>.", markdown.stdout)
         self.assertIn(
             f"History tip (merge base) [{base[:12]}]({url}/commit/{base}).",
+            comparison_markdown.stdout,
+        )
+        self.assertIn(
+            f"[{review_base[:12]}]({url}/commit/{review_base})",
+            comparison_markdown.stdout,
+        )
+        self.assertIn(
+            f"[{reviewed_head[:12]}]({url}/commit/{reviewed_head})",
             comparison_markdown.stdout,
         )
 
@@ -348,7 +373,8 @@ class CliTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
         expected_report = json.loads(expected.stdout)
         report = json.loads(review.stdout)
-        self.assertEqual(report.pop("reviewed_head"), reviewed)
+        self.assertEqual(report["reviewed_head"], reviewed)
+        self.assertEqual(report["review_base"], base_tip)
         self.assertEqual(report, expected_report)
         self.assertEqual(report["changed"], ["src/parser.py"])
         self.assertEqual(report["history_tip"], merge_base)

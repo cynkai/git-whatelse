@@ -8,7 +8,12 @@ from unittest.mock import patch
 
 from whatelse.analysis import Settings
 from whatelse.git_changes import PathChange
-from whatelse.repository import GitError, Repository, WorktreeSnapshot
+from whatelse.repository import (
+    AmbiguousMergeBaseError,
+    GitError,
+    Repository,
+    WorktreeSnapshot,
+)
 from whatelse.review import inspect_diff
 
 
@@ -491,6 +496,45 @@ class RepositoryTests(unittest.TestCase):
         self.commit("root")
         with self.assertRaises(GitError):
             self.repo.merge_base("--all")
+
+    def test_branch_review_rejects_multiple_best_merge_bases(self) -> None:
+        root = self.commit("root")
+        left = self.commit("left")
+        self.git("switch", "-qc", "topic", root)
+        right = self.commit("right")
+        self.git("merge", "--no-ff", "-qm", "topic merge", left)
+        self.git("switch", "-q", "main")
+        self.git("merge", "--no-ff", "-qm", "main merge", right)
+        self.git("switch", "-q", "topic")
+        topic = self.commit("extra")
+        self.assertEqual(
+            set(self.git("merge-base", "--all", "main", topic).splitlines()),
+            {left, right},
+        )
+
+        for follow_renames in (False, True):
+            for head in (None, topic):
+                with self.subTest(follow_renames=follow_renames, head=head):
+                    with self.assertRaises(AmbiguousMergeBaseError) as raised:
+                        inspect_diff(
+                            self.repo,
+                            Settings(),
+                            20,
+                            "main",
+                            head=head,
+                            follow_renames=follow_renames,
+                        )
+                    self.assertIn(left, str(raised.exception))
+                    self.assertIn(right, str(raised.exception))
+
+        for base, expected in (
+            (left, ["extra", "right"]),
+            (right, ["extra", "left"]),
+        ):
+            with self.subTest(selected_base=base):
+                result = inspect_diff(self.repo, Settings(), 20, base)
+                self.assertEqual(result.history_tip, base)
+                self.assertEqual(result.changed, expected)
 
     def test_resolve_revision_peels_tag_from_dirty_subdirectory(self) -> None:
         tip = self.commit("nested/file")

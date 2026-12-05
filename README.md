@@ -11,7 +11,7 @@
 Download the single-file CLI and run the built-in example. You need Python 3.10+ and Git 2.31+. The demo creates its own temporary repository and cleans it up when it finishes.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.56.0/git-whatelse.pyz
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.57.0/git-whatelse.pyz
 python3 git-whatelse.pyz demo
 ```
 
@@ -30,14 +30,14 @@ On your own repository, the evidence IDs open with `git show <id>`. The CLI read
 Install the Git subcommand with [uv](https://docs.astral.sh/uv/) or `pipx`. Git finds the installed `git-whatelse` executable on your PATH.
 
 ```sh
-uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.56.0'
+uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.57.0'
 ```
 
 For installation without an index, download the wheel from the release and install it locally. The release also provides `SHA256SUMS` for checking the wheel and the standalone executable.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.56.0/git_whatelse-0.56.0-py3-none-any.whl
-uv tool install --offline ./git_whatelse-0.56.0-py3-none-any.whl
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.57.0/git_whatelse-0.57.0-py3-none-any.whl
+uv tool install --offline ./git_whatelse-0.57.0-py3-none-any.whl
 ```
 
 | From a working tree | What you get |
@@ -268,7 +268,7 @@ Frequency won on this sample. One case illustrates what a co-change can surface.
 
 Add `--details --json` to see each commit ID, the visible and hidden paths, the ranked candidates from both methods, and whether the hidden path appeared in earlier eligible commits.
 
-Use `--revision REF` to pin a replay to a commit, tag or branch without checking it out. A pinned replay reads the policy committed at that revision. Use `--no-config` for a benchmark with built-in settings plus explicit flags.
+Use `--revision REF` to pin a replay to a commit, tag or branch without checking it out. A pinned replay reads the policy committed at that revision. Replay reports identify the tool version as well as the history commit. Use `--no-config` for a benchmark with built-in settings plus explicit flags.
 
 Use `--lookback N` to give every trial exactly N immediately preceding first-parent commits. The history budget (`--history`) covers both the requested trials and their training records. A commit without a full window is skipped. Empty or bulk commits use a slot in the window and follow the normal rules for scoring eligibility. `--skip-trials N` moves past the newest N eligible trials, which lets you use older trials while saving recent ones for validation.
 
@@ -418,7 +418,9 @@ git whatelse --base origin/main --markdown \
 
 The report identifies the commit used to start the history scan. For a branch review, this is the merge base. For staged and working-tree reviews, it is the recorded HEAD. Use the HTTPS web URL of a GitHub or GitHub Enterprise repository to link this commit and the supporting evidence. A `github.com` HTTPS clone URL ending in `.git` also works. Omit `--repository-url` to print full commit IDs you can look up locally. The command writes UTF-8 Markdown to standard output, ready to paste into a pull request or review note. Run `git whatelse demo --markdown` for an example.
 
-Use `--base REF --head REF` in a review, policy comparison or `explain` to inspect a local branch, remote-tracking ref, tag or commit without checking it out. The base ref supplies the policy, and evidence starts at the two commits' merge base. Reports identify the resolved head separately as `reviewed_head` in JSON or **Reviewed head** in text and Markdown.
+Use `--base REF --head REF` in a review, policy comparison or `explain` to inspect a local branch, remote-tracking ref, tag or commit without checking it out. The base ref supplies the policy, and evidence starts at the two commits' merge base. JSON records the resolved commits as `review_base`, `reviewed_head` and `history_tip`. Text and Markdown show the reviewed head and history tip, and identify the comparison base when it differs from the history tip.
+
+When Git finds multiple best merge bases, the review lists the candidates and asks you to select an ancestor with `--base <chosen-ancestor>`. The selected ancestor also supplies the policy.
 
 Committed reviews also run directly in a bare clone, for example `git -C project.git whatelse --base main --head topic`. Use `config --base REF` to inspect its committed policy or `replay --revision REF` to evaluate its history.
 
@@ -466,7 +468,7 @@ Add the hook to `.pre-commit-config.yaml` to print the review before every commi
 ```yaml
 repos:
   - repo: https://github.com/cynkai/git-whatelse
-    rev: v0.56.0
+    rev: v0.57.0
     hooks:
       - id: git-whatelse
 ```
@@ -484,7 +486,7 @@ exec git whatelse
 
 The GitHub Action writes the same Markdown report and clickable evidence commits to the workflow run's **job summary**. It needs read access to repository contents. Fetch full history so the action can find the merge base and earlier changes.
 
-If a shallow checkout lacks a usable base, the Action explains how to use `fetch-depth: 0` and check the base ref. [GitHub checkout history options](https://github.com/actions/checkout#fetch-all-history-for-all-tags-and-branches)
+If a shallow checkout lacks a usable base or the requested head, the Action explains how to use `fetch-depth: 0` and check the relevant ref. [GitHub checkout history options](https://github.com/actions/checkout#fetch-all-history-for-all-tags-and-branches)
 
 When later workflow steps rely on the recommendation count or paths, set `require-full-history: 'true'` on Git Whatelse and `fetch-depth: 0` on `actions/checkout`. A shallow checkout can resolve the base while missing relevant co-change history. With this option, the Action fails before writing the summary or step outputs for any shallow checkout.
 
@@ -504,7 +506,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: cynkai/git-whatelse@v0.56.0
+      - uses: cynkai/git-whatelse@v0.57.0
         id: whatelse
 ```
 
@@ -532,7 +534,7 @@ If the checkout step sets `path: source`, set `working-directory: source` on Git
 Set the optional `head` input to review a locally available commit or ref while keeping the runner checkout in place. The Action uses the checkout's HEAD when the input is omitted.
 
 ```yaml
-      - uses: cynkai/git-whatelse@v0.56.0
+      - uses: cynkai/git-whatelse@v0.57.0
         with:
           working-directory: source
 ```
@@ -544,7 +546,7 @@ For a checkout of another repository, also supply `base` from that checkout and 
 Save a proposed policy such as `{"include-suggestions":["tests/**"]}` in `.github/whatelse-tests.json` in the checkout and pass its path to the Action.
 
 ```yaml
-      - uses: cynkai/git-whatelse@v0.56.0
+      - uses: cynkai/git-whatelse@v0.57.0
         id: whatelse
         with:
           compare-policies: '[".github/whatelse-tests.json"]'

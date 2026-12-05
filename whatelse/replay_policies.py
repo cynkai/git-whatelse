@@ -8,6 +8,7 @@ from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Literal
 
+from . import __version__
 from .analysis import (
     BROADER_MIN_SIMILARITY,
     BROADER_RANKING_LABELS,
@@ -272,6 +273,7 @@ def print_comparisons(result: PolicyComparisons, options: ReplayOptions) -> None
             ):
                 del item["broader_ranking"]
         context = {
+            "tool_version": __version__,
             "history_tip": result.history_tip,
             "shallow": result.shallow,
             "history_limit": policy.history,

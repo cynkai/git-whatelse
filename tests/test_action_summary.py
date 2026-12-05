@@ -34,6 +34,46 @@ SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "action_summary.py"
 
 
 class ActionSummaryTests(unittest.TestCase):
+    def test_missing_head_in_shallow_checkout_explains_full_history_fix(self) -> None:
+        with demo_repository() as original, TemporaryDirectory() as temporary:
+            env = demo_environment()
+            head = subprocess.check_output(
+                ["git", "rev-parse", "HEAD~1"], cwd=original, env=env, text=True
+            ).strip()
+            shallow = Path(temporary) / "shallow"
+            subprocess.run(
+                ["git", "clone", "--depth=1", original.as_uri(), str(shallow)],
+                env=env,
+                check=True,
+                capture_output=True,
+            )
+            summary = Path(temporary) / "summary.md"
+            output = Path(temporary) / "output.txt"
+            summary.write_text("existing summary\n", encoding="utf-8")
+            output.write_text("existing output\n", encoding="utf-8")
+            env.update(
+                WHATELSE_BASE="HEAD",
+                WHATELSE_HEAD=head,
+                GITHUB_SERVER_URL="https://github.com",
+                GITHUB_REPOSITORY="example/project",
+                GITHUB_STEP_SUMMARY=str(summary),
+                GITHUB_OUTPUT=str(output),
+            )
+
+            result = subprocess.run(
+                [sys.executable, "-I", "-X", "utf8", str(SCRIPT)],
+                cwd=shallow,
+                env=env,
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("fetch-depth: 0", result.stderr)
+            self.assertEqual(summary.read_text(), "existing summary\n")
+            self.assertEqual(output.read_text(), "existing output\n")
+
     def test_explicit_head_reviews_another_commit_without_changing_checkout(
         self,
     ) -> None:
@@ -84,6 +124,7 @@ class ActionSummaryTests(unittest.TestCase):
                     )
                     self.assertEqual(result.returncode, 2 if expected is None else 0)
                     if expected is None:
+                        self.assertNotIn("fetch-depth", result.stderr)
                         self.assertEqual(summary.read_text(), "existing summary\n")
                         self.assertEqual(output.read_text(), "existing=output\n")
                     else:
@@ -913,6 +954,7 @@ class ActionSummaryTests(unittest.TestCase):
             ["parser.py"],
             [suggestion],
             reviewed_head="c" * 40,
+            review_base="d" * 40,
         )
         candidate = CandidateReview(
             Path("policies") / "exclude.json",
@@ -946,12 +988,14 @@ class ActionSummaryTests(unittest.TestCase):
             self.assertIn("Shallow clone.", preview)
             self.assertIn(review.history_tip, preview)
             self.assertIn(review.reviewed_head, preview)
+            self.assertIn(review.review_base, preview)
             self.assertIn(code(suggestion.path), preview)
             self.assertIn(code(candidate.comparison_policy.as_posix()), preview)
             self.assertIn("0 added, 1 removed, 0 reordered", preview)
             self.assertIn("1 MiB", stderr.getvalue())
             self.assertIn(review.history_tip, stderr.getvalue())
             self.assertIn(review.reviewed_head, stderr.getvalue())
+            self.assertIn(review.review_base, stderr.getvalue())
             self.assertEqual(output.read_bytes(), expected_outputs)
 
     def test_notice_only_summary_preserves_history_tip(self) -> None:

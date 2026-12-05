@@ -65,6 +65,8 @@ def render_review_comparison_json(
         report["focus_paths"] = review.focus_paths
     if review.reviewed_head is not None:
         report["reviewed_head"] = review.reviewed_head
+    if review.review_base is not None:
+        report["review_base"] = review.review_base
     if policy_source is not None:
         report["policy_source"] = policy_source
     return json.dumps(report, indent=2) + "\n"
@@ -132,7 +134,11 @@ def _context_lines(
             f"{review.eligible_commits} eligible historical commits."
         ),
         *review_revision_lines(
-            review.scope, review.history_tip, review.reviewed_head, format_tip
+            review.scope,
+            review.history_tip,
+            review.reviewed_head,
+            format_tip,
+            review_base=review.review_base,
         ),
     ]
     if not review.changed:

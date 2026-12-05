@@ -1,3 +1,3 @@
 """Find the files that tend to travel with a Git change."""
 
-__version__ = "0.56.0"
+__version__ = "0.57.0"

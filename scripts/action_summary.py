@@ -16,7 +16,12 @@ from urllib.parse import urlsplit
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from whatelse.analysis import BROADER_RANKINGS
 from whatelse.cli import main as cli_main
-from whatelse.repository import GitError, PartialClonePolicyError, Repository
+from whatelse.repository import (
+    AmbiguousMergeBaseError,
+    GitError,
+    PartialClonePolicyError,
+    Repository,
+)
 from whatelse.review import Review
 from whatelse.review_comparison import CandidateReview, ReviewComparison
 from whatelse.review_markdown import (
@@ -165,7 +170,12 @@ def _append_step_summary(
     if review.shallow:
         notice += " Shallow clone. The available history limits the evidence."
     notice += " " + " ".join(
-        review_revision_lines(review.scope, review.history_tip, review.reviewed_head)
+        review_revision_lines(
+            review.scope,
+            review.history_tip,
+            review.reviewed_head,
+            review_base=review.review_base,
+        )
     )
     print(f"git whatelse action: {notice}", file=sys.stderr)
     heading = "\n\n### Git Whatelse\n\n" if existing_bytes else "### Git Whatelse\n\n"
@@ -328,23 +338,27 @@ def explain_incomplete_checkout(base: str, *, head: str, use_config: bool) -> No
     """Add checkout guidance when the failed review lacks local Git data."""
     try:
         repo = Repository.discover()
-        head_oid = repo.resolve_revision(head) if head else None
         shallow = repo.shallow()
     except GitError:
         return
     merge_base: str | None = None
-    if shallow:
-        try:
+    try:
+        head_oid = repo.resolve_revision(head) if head else None
+        if shallow:
             merge_base = repo.merge_base(base, head_oid=head_oid)
-        except GitError:
+    except AmbiguousMergeBaseError:
+        return
+    except GitError:
+        if shallow:
             print(
                 "git whatelse action: This checkout is shallow and Git could not resolve "
-                "a common ancestor with the base input. Set fetch-depth: 0 on "
-                "actions/checkout for this checkout, and verify base names an available "
+                "the head input or a common ancestor with the base input. "
+                "Set fetch-depth: 0 on actions/checkout for this checkout, "
+                "and verify base names an available "
                 "commit or ref, along with any explicit head input.",
                 file=sys.stderr,
             )
-            return
+        return
     try:
         if not repo.partial_clone():
             return

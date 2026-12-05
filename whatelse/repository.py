@@ -23,6 +23,10 @@ class PartialClonePolicyError(GitError):
     """The target policy blob is absent in a partial clone."""
 
 
+class AmbiguousMergeBaseError(GitError):
+    """The reviewed commits have several equally valid merge bases."""
+
+
 POLICY_PATH: Final = ".whatelse.json"
 POLICY_MAX_BYTES: Final = 64 * 1024
 
@@ -520,16 +524,24 @@ class Repository:
     def merge_base(self, ref: str, *, head_oid: str | None = None) -> str:
         result = self._git(
             "merge-base",
+            "--all",
             self.resolve_revision(ref),
             _pinned_treeish(head_oid),
             allow_missing=True,
         )
+        target = "HEAD" if head_oid is None else f"Commit {head_oid}"
         if result.returncode:
-            target = "HEAD" if head_oid is None else f"Commit {head_oid}"
             raise GitError(
                 f"{target} and {ref!r} have no common ancestor in the available history."
             )
-        return result.stdout.decode("ascii").strip()
+        bases = result.stdout.decode("ascii").splitlines()
+        if len(bases) > 1:
+            raise AmbiguousMergeBaseError(
+                f"{target} and {ref!r} have multiple best merge bases: "
+                f"{', '.join(sorted(bases))}. "
+                "Choose the intended ancestor explicitly with --base <chosen-ancestor>."
+            )
+        return bases[0]
 
     def branch_changes(self, base_oid: str, *, head_oid: str | None = None) -> set[str]:
         args = (
