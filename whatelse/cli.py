@@ -44,6 +44,7 @@ from .review_comparison_output import (
 )
 from .review_markdown import (
     MarkdownError,
+    history_tip_line,
     normalize_repository_url,
     render_review_markdown,
     write_markdown,
@@ -94,6 +95,7 @@ def show_review(result: Review) -> None:
         f"{len(result.changed)} {result.scope} {noun} | "
         f"{result.eligible_commits} eligible historical commits"
     )
+    print(history_tip_line(result.scope, result.history_tip))
     if result.focus_paths is not None:
         show_review_focus(
             result.focus_patterns, len(result.focus_paths), len(result.changed)
@@ -289,6 +291,7 @@ def print_explanation(
     print(
         f"{snapshot.scope.capitalize()} review | {eligible} eligible historical commits"
     )
+    print(history_tip_line(snapshot.scope, snapshot.history_tip))
     if settings.broader:
         _show_broader_ranking(settings.broader_ranking)
     if focus_paths is not None:

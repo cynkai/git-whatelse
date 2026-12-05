@@ -227,6 +227,24 @@ class CliTests(unittest.TestCase):
                 ".79",
                 "--json",
             )
+            (root / "candidate.json").write_text("{}", encoding="utf-8")
+            url = "https://github.com/example/project"
+            text = cli(root, "--base", "main")
+            explanation_text = cli(
+                root, "explain", "tests/test_parser.py", "--base", "main"
+            )
+            compared = cli(root, "--base", "main", "--compare-policy", "candidate.json")
+            markdown = cli(root, "--base", "main", "--markdown")
+            comparison_markdown = cli(
+                root,
+                "--base",
+                "main",
+                "--compare-policy",
+                "candidate.json",
+                "--markdown",
+                "--repository-url",
+                url,
+            )
 
         self.assertEqual(result.returncode, 0, result.stderr)
         report = json.loads(result.stdout)
@@ -241,6 +259,15 @@ class CliTests(unittest.TestCase):
         self.assertEqual(explanation["status"], "recommended")
         self.assertEqual(explanation["history_tip"], base)
         self.assertEqual(explanation["suggestion"], report["suggestions"][0])
+        for human in (text, explanation_text, compared, markdown, comparison_markdown):
+            self.assertEqual(human.returncode, 0, human.stderr)
+        for human in (text, explanation_text, compared):
+            self.assertEqual(human.stdout.count(f"History tip (merge base) {base}."), 1)
+        self.assertIn(f"History tip (merge base) <code>{base}</code>.", markdown.stdout)
+        self.assertIn(
+            f"History tip (merge base) [{base[:12]}]({url}/commit/{base}).",
+            comparison_markdown.stdout,
+        )
 
     def test_explain_reports_thresholds_and_matches_review(self) -> None:
         with demo_repository() as root:
@@ -2380,10 +2407,15 @@ class CliTests(unittest.TestCase):
             (root / "first").write_bytes(b"hello")
             git(root, "add", "--force", "first")
             result = cli(root, "--json")
+            text = cli(root)
+            markdown = cli(root, "--markdown")
         self.assertEqual(result.returncode, 0, result.stderr)
         report = json.loads(result.stdout)
         self.assertIsNone(report["history_tip"])
         self.assertEqual((report["changed"], report["suggestions"]), (["first"], []))
+        for human in (text, markdown):
+            self.assertEqual(human.returncode, 0, human.stderr)
+            self.assertIn("History tip unavailable.", human.stdout)
 
     def test_errors_and_version_from_outside_a_repository(self) -> None:
         with TemporaryDirectory() as temporary:

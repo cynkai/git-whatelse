@@ -411,7 +411,7 @@ git whatelse --base origin/main --markdown \
   --repository-url https://github.com/OWNER/REPO > whatelse-review.md
 ```
 
-Use the HTTPS web URL of a GitHub or GitHub Enterprise repository to include clickable commit evidence. A `github.com` HTTPS clone URL ending in `.git` also works. Omit `--repository-url` to print full commit IDs you can look up locally. The command writes UTF-8 Markdown to standard output, ready to paste into a pull request or review note. It also works with staged edits and `--worktree`. Run `git whatelse demo --markdown` for an example.
+The report identifies the commit used to start the history scan. For a branch review, this is the merge base. For staged and working-tree reviews, it is the recorded HEAD. Use the HTTPS web URL of a GitHub or GitHub Enterprise repository to link this commit and the supporting evidence. A `github.com` HTTPS clone URL ending in `.git` also works. Omit `--repository-url` to print full commit IDs you can look up locally. The command writes UTF-8 Markdown to standard output, ready to paste into a pull request or review note. Run `git whatelse demo --markdown` for an example.
 
 ## Share a replay report as Markdown
 

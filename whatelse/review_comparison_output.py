@@ -10,7 +10,13 @@ from .analysis import BROADER_RANKING_LABELS
 from .policy import Policy
 from .review import Review
 from .review_comparison import CandidateReview, ReviewComparison
-from .review_markdown import code, normalize_repository_url, suggestion_lines
+from .review_markdown import (
+    code,
+    commit_reference,
+    history_tip_line,
+    normalize_repository_url,
+    suggestion_lines,
+)
 
 
 def render_review_comparison_json(
@@ -115,12 +121,15 @@ def _delta_lines(candidate: CandidateReview, quote: Callable[[str], str]) -> lis
     return lines or ["No path or rank changes."]
 
 
-def _context_lines(review: Review, quote: Callable[[str], str]) -> list[str]:
+def _context_lines(
+    review: Review, quote: Callable[[str], str], format_tip: Callable[[str], str] = str
+) -> list[str]:
     lines = [
         (
             f"{len(review.changed)} {quote(review.scope)} changed paths with "
             f"{review.eligible_commits} eligible historical commits."
-        )
+        ),
+        history_tip_line(review.scope, review.history_tip, format_tip),
     ]
     if not review.changed:
         lines.append("No changed paths.")
@@ -191,7 +200,11 @@ def render_review_comparison_markdown(
     if url is not None:
         url = normalize_repository_url(url)
     lines = ["### Git Whatelse policy comparison", ""]
-    lines.extend(_context_lines(comparison.baseline, code))
+    lines.extend(
+        _context_lines(
+            comparison.baseline, code, lambda tip: commit_reference(tip, url)
+        )
+    )
     if policy_source is not None:
         lines.append(f"Settings from {code(policy_source)}.")
     lines.extend(

@@ -183,7 +183,15 @@ class ReviewComparisonOutputTests(unittest.TestCase):
             comparison, "https://github.com/owner/repo"
         )
         self.assertEqual(
-            markdown.count("/commit/"), len(comparison.baseline.suggestions)
+            markdown.count(f"/commit/{comparison.baseline.history_tip}"), 1
+        )
+        self.assertEqual(
+            sum(
+                line.count("/commit/")
+                for line in markdown.splitlines()
+                if line.startswith("  Evidence ")
+            ),
+            len(comparison.baseline.suggestions),
         )
 
     def test_same_paths_with_changed_evidence_retain_details_and_precise_thresholds(
@@ -232,7 +240,14 @@ class ReviewComparisonOutputTests(unittest.TestCase):
             ],
         )
         self.assertIn("/commit/" + "c" * 40, markdown)
-        self.assertEqual(markdown.count("/commit/"), 4)
+        self.assertEqual(
+            sum(
+                line.count("/commit/")
+                for line in markdown.splitlines()
+                if line.startswith("  Evidence ")
+            ),
+            4,
+        )
 
 
 if __name__ == "__main__":
