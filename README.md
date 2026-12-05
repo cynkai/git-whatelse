@@ -11,7 +11,7 @@
 Download the single-file CLI and run the built-in example. You need Python 3.10+ and Git 2.31+. The demo creates its own temporary repository and cleans it up when it finishes.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.41.0/git-whatelse.pyz
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.42.0/git-whatelse.pyz
 python3 git-whatelse.pyz demo
 ```
 
@@ -30,14 +30,14 @@ On your own repository, the evidence IDs open with `git show <id>`. The CLI read
 Install the Git subcommand with [uv](https://docs.astral.sh/uv/) or `pipx`. Git finds the installed `git-whatelse` executable on your PATH.
 
 ```sh
-uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.41.0'
+uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.42.0'
 ```
 
 For installation without an index, download the wheel from the release and install it locally. The release also provides `SHA256SUMS` for checking the wheel and the standalone executable.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.41.0/git_whatelse-0.41.0-py3-none-any.whl
-uv tool install --offline ./git_whatelse-0.41.0-py3-none-any.whl
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.42.0/git_whatelse-0.42.0-py3-none-any.whl
+uv tool install --offline ./git_whatelse-0.42.0-py3-none-any.whl
 ```
 
 | From a working tree | What you get |
@@ -207,9 +207,9 @@ git whatelse explain tests/test_parser.py --worktree --all-triggers
 
 Add `--all-triggers` to inspect one row per changed path in the selected review scope. Each row shows whether the pair passed the primary thresholds, qualified through `--broader`, fell below the thresholds, or had no joint changes. The row includes counts and evidence commits when available. It also lists failed primary thresholds for broader or below-threshold pairs. Combine it with `--focus` to inspect only selected changed paths.
 
-With `--json`, the optional `trigger_details` array is in path order. The main verdict and recommendation rank still describe the whole scoped shortlist. A path outside the candidate pool, already changed, or excluded from suggestions has an empty array.
+With `--json`, the optional `trigger_details` array is in path order. A path outside the candidate pool, already changed, or excluded from suggestions has an empty array. The `rank` field gives the position in the displayed shortlist. For `outside_top`, `qualified_rank` gives the position before the result limit, with primary candidates ahead of broader candidates.
 
-At a pinned Pallets Click revision, an edit to `src/click/testing.py` leaves `tests/test_testing.py` outside the recommendations. Explanation shows 16 joint changes out of 29, or 55.2% confidence, below the default 60% minimum. With `--min-confidence 0.55`, the same candidate is recommended. A different case occurs with `knip.config.js` in the [Prettier example](#exclude-paths-from-suggestions). With the default settings it qualifies and falls outside the top three. Setting `--top 4` includes it. [Pinned Click revision](https://github.com/pallets/click/commit/08b803cf32ceb2ae6a772c62d5da42757a897d44)
+At a pinned Pallets Click revision, an edit to `src/click/testing.py` leaves `tests/test_testing.py` outside the recommendations. Explanation shows 16 joint changes out of 29, or 55.2% confidence, below the default 60% minimum. With `--min-confidence 0.55`, the same candidate is recommended. In the Prettier example, `knip.config.js` qualifies at position four with the default settings. Setting `--top 4` includes it. [Pinned Click revision](https://github.com/pallets/click/commit/08b803cf32ceb2ae6a772c62d5da42757a897d44) · [Prettier example](#exclude-paths-from-suggestions)
 
 Reproduce the Click case in a disposable checkout.
 
@@ -258,6 +258,8 @@ Use `--revision REF` to pin a replay to a commit, tag or branch without checking
 Use `--lookback N` to give every trial exactly N immediately preceding first-parent commits. The history budget (`--history`) covers both the requested trials and their training records. A commit without a full window is skipped. Empty or bulk commits use a slot in the window and follow the normal rules for scoring eligibility. `--skip-trials N` moves past the newest N eligible trials, which lets you use older trials while saving recent ones for validation.
 
 Replay without `--lookback` uses one shared history window with a strictly earlier cutoff for each trial. JSON reports `trials` and `requested_trials` as well as the configured `history_limit` and the actual `history_commits` read. It also includes `lookback` and `skip_trials`, even at their defaults. Add `--details` to see `training_commits` and `eligible_training_commits` for each trial. Terminal output flags a sample that falls short of the requested trial count.
+
+Saved replay JSON includes the effective ranking `settings`, including command-line overrides. Comparisons expose `baseline_settings` and `variant_settings` for each side. For `--compare broader`, these record `broader` as false and true respectively.
 
 Add `--tracked-only` to use a candidate pool closer to a live review. Both co-change and frequency ranking can then suggest only paths tracked in the held-out commit's first parent. Replay still uses the same hidden path, historical counts and sample of commits. If the hidden path was absent from the parent, the trial remains a miss and is counted in `untracked_hidden`. With `--details --json`, each trial also reports `hidden_tracked`.
 
@@ -443,7 +445,7 @@ Add the hook to `.pre-commit-config.yaml` to print the review before every commi
 ```yaml
 repos:
   - repo: https://github.com/cynkai/git-whatelse
-    rev: v0.41.0
+    rev: v0.42.0
     hooks:
       - id: git-whatelse
 ```
@@ -481,7 +483,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: cynkai/git-whatelse@v0.41.0
+      - uses: cynkai/git-whatelse@v0.42.0
         id: whatelse
 ```
 
@@ -507,7 +509,7 @@ In the checkout step, set `ref: ${{ github.event.pull_request.head.sha || github
 If the checkout step sets `path: source`, set `working-directory: source` on Git Whatelse. Use the checkout root relative to the workflow workspace. Focus patterns, candidate policy paths and suggested paths are relative to the selected repository. [GitHub checkout path examples](https://github.com/actions/checkout#checkout-multiple-repos-side-by-side)
 
 ```yaml
-      - uses: cynkai/git-whatelse@v0.41.0
+      - uses: cynkai/git-whatelse@v0.42.0
         with:
           working-directory: source
 ```
@@ -519,7 +521,7 @@ For a checkout of another repository, also supply `base` from that checkout and 
 Save a proposed policy such as `{"include-suggestions":["tests/**"]}` in `.github/whatelse-tests.json` in the checkout and pass its path to the Action.
 
 ```yaml
-      - uses: cynkai/git-whatelse@v0.41.0
+      - uses: cynkai/git-whatelse@v0.42.0
         id: whatelse
         with:
           compare-policies: '[".github/whatelse-tests.json"]'
