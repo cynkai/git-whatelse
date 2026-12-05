@@ -9,7 +9,7 @@
 Python 3.10 이상과 Git 2.31 이상이 필요합니다. 데모는 임시 저장소를 만들고 실행 후 정리합니다.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.57.0/git-whatelse.pyz
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.58.0/git-whatelse.pyz
 python3 git-whatelse.pyz demo
 ```
 
@@ -18,7 +18,7 @@ python3 git-whatelse.pyz demo
 ## 내 저장소에서 사용하기
 
 ```sh
-uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.57.0'
+uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.58.0'
 git whatelse                        # 스테이징한 변경 검토
 git whatelse --worktree             # 스테이징 전 변경과 새 파일까지 검토
 git whatelse --worktree --focus 'src/**'  # 소스 변경을 기준으로 추천
@@ -31,11 +31,11 @@ git whatelse replay --trials 30      # 과거 커밋에서 추천 적중률 확�
 git whatelse -h                      # 임계값과 이력 범위 옵션 확인
 ```
 
-릴리스의 wheel 파일을 내려받아 `uv tool install --offline ./git_whatelse-0.57.0-py3-none-any.whl`로 설치할 수 있습니다. 릴리스의 `SHA256SUMS`에는 wheel과 단일 실행 파일의 체크섬이 함께 제공됩니다. [릴리스 파일](https://github.com/cynkai/git-whatelse/releases/tag/v0.57.0)
+릴리스의 wheel 파일을 내려받아 `uv tool install --offline ./git_whatelse-0.58.0-py3-none-any.whl`로 설치할 수 있습니다. 릴리스의 `SHA256SUMS`에는 wheel과 단일 실행 파일의 체크섬이 함께 제공됩니다. [릴리스 파일](https://github.com/cynkai/git-whatelse/releases/tag/v0.58.0)
 
 기본값은 최근 커밋 최대 500개, 공동 변경 3회 이상, 동반 수정 비율 60% 이상, 평소 빈도 대비 1.2배 이상입니다. 후보 파일은 세 개까지 보여줍니다. 근거가 충분하지 않으면 빈 목록을 반환합니다. 실제 수정이 필요한지는 해당 커밋과 현재 변경을 보고 판단할 수 있습니다.
 
-일반 리뷰와 데모의 JSON에는 실제 적용한 추천 설정 `settings`, 조회할 커밋 수의 상한 `history_limit`, 파일 이동 추적 여부 `follow_renames`가 기록됩니다. 정책에 명령행 옵션을 덮어쓴 결과를 확인할 수 있습니다.
+리뷰, 데모, 정책 비교, `explain`의 JSON에는 실행 버전 `tool_version`, 조회할 커밋 수의 상한 `history_limit`, 파일 이동 추적 여부 `follow_renames`가 기록됩니다. `eligible_commits`는 조회한 이력에서 점수 계산에 사용한 커밋 수입니다.
 
 `.whatelse.json`과 후보 정책은 UTF-8 JSON을 사용합니다. 파일 맨 앞에 UTF-8 BOM이 있어도 읽을 수 있습니다.
 
@@ -61,6 +61,8 @@ PR에서는 작업 요약에서 근거 커밋을 바로 열 수 있고, Action �
 
 Action의 `suggestion-count`는 추천 개수를 제공합니다. `suggested-paths`는 추천 경로를 순위대로 담은 JSON 배열입니다. 후속 단계에서 추천이 있을 때만 작업을 실행하거나 배열을 읽어 추가 검토에 사용할 수 있습니다. 추천이 없으면 `0`과 `[]`입니다. [후속 단계 예시](README.md#use-suggestions-in-later-workflow-steps)
 
+`review-provenance`는 비교 기준 `review_base`, 검토한 커밋 `reviewed_head`, 이력을 조회한 병합 기준점 `history_tip`의 전체 커밋 ID와 얕은 체크아웃 여부 `shallow`를 JSON으로 제공합니다. 후속 단계에서 추천 결과를 정확한 커밋과 연결할 수 있습니다.
+
 전체 보고서가 GitHub의 단계별 작업 요약 한도인 1 MiB를 넘으면 Action에 상위 추천과 후보 정책별 변경 요약이 표시됩니다. 단계 출력에는 전체 추천 경로와 정책별 변경이 담깁니다. 작업 요약에서 모든 근거를 보려면 `top`을 낮추거나 `compare-policies`를 여러 단계로 나눕니다. [GitHub 작업 요약 한도](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands#step-isolation-and-limits)
 
 얕은 체크아웃에서는 축약한 요약에도 이력 부족 경고가 표시됩니다. 요약 공간이 모두 찼다면 단계 로그에서 경고를 확인할 수 있습니다.
@@ -79,7 +81,7 @@ Action에 `compare-policies: '[".github/whatelse-tests.json"]'`를 지정하면 
 
 ## 커밋할 때마다 확인하기
 
-[pre-commit](https://pre-commit.com/)을 쓰면 커밋할 때마다 검토 결과를 출력할 수 있습니다. `.pre-commit-config.yaml`의 `repos`에 `repo: https://github.com/cynkai/git-whatelse`, `rev: v0.57.0`과 훅 `id: git-whatelse`를 추가합니다. 추천이 있어도 커밋을 막지 않고, 정책 파일이 잘못됐거나 Git 오류가 나면 커밋을 멈춥니다. pre-commit 없이 쓰려면 `#!/bin/sh`와 `exec git whatelse` 두 줄을 `.git/hooks/pre-commit`에 저장하고 실행 권한을 줍니다. `git commit -a`나 `git commit PATH`로 커밋해도 실제로 커밋할 경로만 검토합니다. [설정 예시](README.md#check-each-commit)
+[pre-commit](https://pre-commit.com/)을 쓰면 커밋할 때마다 검토 결과를 출력할 수 있습니다. `.pre-commit-config.yaml`의 `repos`에 `repo: https://github.com/cynkai/git-whatelse`, `rev: v0.58.0`과 훅 `id: git-whatelse`를 추가합니다. 추천이 있어도 커밋을 막지 않고, 정책 파일이 잘못됐거나 Git 오류가 나면 커밋을 멈춥니다. pre-commit 없이 쓰려면 `#!/bin/sh`와 `exec git whatelse` 두 줄을 `.git/hooks/pre-commit`에 저장하고 실행 권한을 줍니다. `git commit -a`나 `git commit PATH`로 커밋해도 실제로 커밋할 경로만 검토합니다. [설정 예시](README.md#check-each-commit)
 
 ## 팀 추천 기준 공유하기
 
@@ -186,7 +188,7 @@ Markdown 비교 보고서에서 `--detail-outcome changed`를 지정하면 공�
 
 ## CI에서 리플레이 비교 결과 확인하기
 
-비교 명령에 `--min-trials 30`을 추가하면 필터와 건너뛰기 조건을 적용한 뒤 실제로 평가한 회차가 30개 이상인지 검사합니다. `--min-net-hits`와 `--max-lost-hits`는 표본 기준을 충족한 뒤 순적중과 잃은 적중을 검사합니다. 기준을 충족하면 종료 코드 `0`을 반환합니다. 기준에 미달하거나 표본이 비어 있으면 보고서는 표준 출력으로 제공하고 사유는 표준 오류로 출력한 뒤 `1`을 반환합니다. [명령 예시](README.md#check-replay-comparisons-in-ci)
+단일 리플레이와 비교 모두 `--min-trials 30`을 사용할 수 있습니다. 필터와 건너뛰기 조건을 적용한 뒤 실제로 평가한 회차가 30개 이상인지 검사합니다. 비교에서는 표본 기준을 충족한 뒤 `--min-net-hits`와 `--max-lost-hits`로 순적중과 잃은 적중을 검사할 수 있습니다. 지정한 기준을 충족하면 종료 코드 `0`을 반환합니다. 기준에 미달하거나 표본이 비어 있으면 보고서는 표준 출력에 남기고 사유는 표준 오류로 출력한 뒤 `1`을 반환합니다. [명령 예시](README.md#check-replay-comparisons-in-ci)
 
 기준을 지정하면 JSON의 `criteria`와 Markdown의 **Acceptance criteria**에 설정값과 판정이 기록됩니다. 표본이 부족해 적중 기준을 평가하지 못했을 때도 저장된 보고서에서 사유를 확인할 수 있습니다.
 
