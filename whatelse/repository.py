@@ -123,6 +123,9 @@ class Repository:
             "core.fsmonitor=false",
             "-c",
             "log.follow=false",
+            "-c",
+            # Git for Windows also recognizes /dev/null as the null device.
+            "diff.orderFile=/dev/null",
             *args,
         ]
         environment = dict(os.environ if self.env is None else self.env)

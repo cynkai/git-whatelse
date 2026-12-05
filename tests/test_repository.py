@@ -497,6 +497,28 @@ class RepositoryTests(unittest.TestCase):
         with self.assertRaises(GitError):
             self.repo.merge_base("--all")
 
+    def test_metadata_reads_ignore_a_missing_diff_order_file(self) -> None:
+        self.commit("original", "other")
+        self.git("mv", "original", "renamed")
+        tip = self.commit("other")
+        (self.root / "staged").touch()
+        self.git("add", "--", "staged")
+        (self.root / "unstaged").touch()
+        self.git("config", "diff.orderFile", "missing-review-order")
+
+        self.assertEqual(self.repo.staged(), {"staged"})
+        self.assertEqual(self.repo.worktree(), {"staged", "unstaged"})
+        self.assertEqual(
+            self.repo.history(tip, 10)[0].paths, {"original", "renamed", "other"}
+        )
+        self.assertCountEqual(
+            self.repo.rename_history(tip, 10)[0].changes,
+            (PathChange("R", "renamed", "original"), PathChange("M", "other")),
+        )
+        self.assertEqual(
+            self.git("config", "--get", "diff.orderFile"), "missing-review-order"
+        )
+
     def test_branch_review_rejects_multiple_best_merge_bases(self) -> None:
         root = self.commit("root")
         left = self.commit("left")
