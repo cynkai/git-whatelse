@@ -222,7 +222,7 @@ def _trigger_detail_lines(
 
 def print_explanation(
     snapshot: ReviewSnapshot,
-    settings: Settings,
+    policy: Policy,
     path: str,
     source: str | None,
     *,
@@ -232,6 +232,7 @@ def print_explanation(
     focus_patterns: tuple[str, ...] = (),
     all_triggers: bool = False,
 ) -> None:
+    settings = policy.settings()
     focus_paths = snapshot.focused_paths(focus_patterns)
     result = explain(
         snapshot.history,
@@ -264,9 +265,12 @@ def print_explanation(
                     del row["failed_broader_thresholds"]
             report_outcome["trigger_details"] = trigger_rows
         report = {
+            "tool_version": __version__,
             "path": path,
             "scope": snapshot.scope,
             "history_tip": snapshot.history_tip,
+            "history_limit": policy.history,
+            "follow_renames": policy.follow_renames,
             "shallow": snapshot.shallow,
             "eligible_commits": eligible,
             "changed": sorted(snapshot.changed),
@@ -966,7 +970,7 @@ def _run(
                 )
                 print_explanation(
                     snapshot,
-                    policy.settings(),
+                    policy,
                     args.path,
                     source,
                     as_json=args.json,
@@ -1036,6 +1040,7 @@ def _run(
     if args.json:
         report = asdict(result)
         report.update(
+            tool_version=__version__,
             settings=asdict(policy.settings()),
             history_limit=policy.history,
             follow_renames=policy.follow_renames,

@@ -295,6 +295,27 @@ class CliTests(unittest.TestCase):
             comparison_markdown.stdout,
         )
 
+    def test_review_json_modes_record_the_effective_history_settings(self) -> None:
+        with demo_repository() as root:
+            (root / ".whatelse.json").write_text(
+                '{"history":17,"follow-renames":true}', encoding="utf-8"
+            )
+            (root / "candidate.json").write_text('{"top":2}', encoding="utf-8")
+            commands = (
+                (),
+                ("explain", "tests/test_parser.py"),
+                ("--compare-policy", "candidate.json"),
+            )
+
+            for command in commands:
+                with self.subTest(command=command):
+                    result = cli(root, *command, "--history", "23", "--json")
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    report = json.loads(result.stdout)
+                    self.assertEqual(report["history_limit"], 23)
+                    self.assertTrue(report["follow_renames"])
+                    self.assertEqual(report["tool_version"], __version__)
+
     def test_explain_reports_thresholds_and_matches_review(self) -> None:
         with demo_repository() as root:
             review = cli(root, "--json")
