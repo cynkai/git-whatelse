@@ -15,6 +15,15 @@ from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
 
+class DistributionVerificationError(ValueError):
+    """A release file or installed command failed a verification check."""
+
+
+def _require(condition: bool, message: str) -> None:
+    if not condition:
+        raise DistributionVerificationError(message)
+
+
 def verify(directory: Path, release_tag: str | None) -> None:
     directory = directory.resolve()
     (wheel,) = directory.glob("git_whatelse-*-py3-none-any.whl")
@@ -24,8 +33,9 @@ def verify(directory: Path, release_tag: str | None) -> None:
             f"{sha256(path.read_bytes()).hexdigest()}  {path.name}\n"
             for path in (standalone, wheel)
         )
-        assert (directory / "SHA256SUMS").read_text(encoding="ascii") == checksums, (
-            "Downloaded files do not match SHA256SUMS."
+        _require(
+            (directory / "SHA256SUMS").read_text(encoding="ascii") == checksums,
+            "Downloaded files do not match SHA256SUMS.",
         )
 
     with ZipFile(wheel) as archive:
@@ -33,14 +43,20 @@ def verify(directory: Path, release_tag: str | None) -> None:
             name for name in archive.namelist() if name.endswith(".dist-info/METADATA")
         )
         metadata = BytesParser().parsebytes(archive.read(metadata_name))
-        assert metadata["License-Expression"] == "MIT"
-        assert metadata.get_all("Requires-Dist") is None
+        _require(metadata["License-Expression"] == "MIT", "Expected an MIT wheel.")
+        _require(
+            metadata.get_all("Requires-Dist") is None,
+            "Wheel metadata declares runtime dependencies.",
+        )
         license_name = metadata_name.removesuffix("METADATA") + "licenses/LICENSE"
-        assert license_name in archive.namelist()
+        _require(
+            license_name in archive.namelist(), f"Wheel is missing {license_name}."
+        )
+    wheel_version = metadata["Version"]
     if release_tag is not None:
-        assert release_tag == f"v{metadata['Version']}", (
-            release_tag,
-            metadata["Version"],
+        _require(
+            release_tag == f"v{wheel_version}",
+            f"Release tag {release_tag!r} does not match wheel version {wheel_version!r}.",
         )
 
     subprocess.check_call(
@@ -57,37 +73,50 @@ def verify(directory: Path, release_tag: str | None) -> None:
         ]
     )
     installed = distribution("git-whatelse")
-    assert installed.version == metadata["Version"], (
-        installed.version,
-        metadata["Version"],
+    _require(
+        installed.version == wheel_version,
+        f"Installed version {installed.version!r} does not match wheel version {wheel_version!r}.",
     )
     script_name = "git-whatelse.exe" if os.name == "nt" else "git-whatelse"
     scripts = [record for record in installed.files or () if record.name == script_name]
-    assert len(scripts) == 1, (
-        f"Expected one installed {script_name} in the wheel RECORD."
+    _require(
+        len(scripts) == 1,
+        f"Expected one installed {script_name} in the wheel RECORD.",
     )
     console_command = [str(Path(str(scripts[0].locate())).resolve())]
     git_command = ["git", "whatelse"]
     archive_command = [sys.executable, str(standalone)]
-    version = f"git whatelse {metadata['Version']}"
+    version = f"git whatelse {wheel_version}"
     with TemporaryDirectory(prefix="whatelse-distributions-") as cwd:
         archive_demo = json.loads(
             subprocess.check_output([*archive_command, "demo", "--json"], cwd=cwd)
         )
         archive_help = subprocess.check_output([*archive_command, "--help"], cwd=cwd)
-        assert archive_help.startswith(b"usage: git whatelse ")
+        _require(
+            archive_help.startswith(b"usage: git whatelse "),
+            f"{standalone.name} did not report git whatelse usage.",
+        )
         for command in (console_command, git_command, archive_command):
             actual_version = subprocess.check_output(
                 [*command, "--version"], cwd=cwd, text=True
             ).strip()
-            assert actual_version == version, (actual_version, version)
+            _require(
+                actual_version == version,
+                f"{' '.join(command)} reported {actual_version!r}. Expected {version!r}.",
+            )
         for command, help_flag in ((console_command, "--help"), (git_command, "-h")):
             actual_demo = json.loads(
                 subprocess.check_output([*command, "demo", "--json"], cwd=cwd)
             )
-            assert actual_demo == archive_demo, command
+            _require(
+                actual_demo == archive_demo,
+                f"{' '.join(command)} demo output differs from {standalone.name}.",
+            )
             actual_help = subprocess.check_output([*command, help_flag], cwd=cwd)
-            assert actual_help == archive_help, command
+            _require(
+                actual_help == archive_help,
+                f"{' '.join(command)} help differs from {standalone.name}.",
+            )
     print(f"Verified the wheel and standalone CLI for {version}.")
 
 
@@ -98,4 +127,7 @@ if __name__ == "__main__":
     )
     parser.add_argument("--release-tag", help="check the tag version and SHA256SUMS")
     args = parser.parse_args()
-    verify(args.directory, args.release_tag)
+    try:
+        verify(args.directory, args.release_tag)
+    except DistributionVerificationError as error:
+        parser.exit(1, f"{parser.prog}: {error}\n")
