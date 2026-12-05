@@ -115,6 +115,8 @@ def collect_review(
         else:
             changed = repo.staged(base_oid=tip or repo.empty_tree())
         candidates = repo.tracked()
+        if follow_renames and not worktree and tip:
+            candidates.difference_update(repo.intent_to_add(base_oid=tip))
         scope = "worktree" if worktree else "staged"
     else:
         head_oid = reviewed_head if reviewed_head is not None else repo.head()

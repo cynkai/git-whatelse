@@ -306,6 +306,21 @@ class Repository:
         """Read index changes, pairing byte-identical moves as renames."""
         return parse_changes(self._staged_diff(_RENAME_OPTIONS, base_oid))
 
+    def intent_to_add(self, *, base_oid: str) -> set[str]:
+        """Identify placeholder entries without reading worktree contents."""
+        options = (*_DIFF_OPTIONS[1:], "--name-status")
+        visible = set(
+            parse_changes(
+                self._staged_diff((*options, "--ita-visible-in-index"), base_oid)
+            )
+        )
+        invisible = set(
+            parse_changes(
+                self._staged_diff((*options, "--ita-invisible-in-index"), base_oid)
+            )
+        )
+        return {change.path for change in visible ^ invisible}
+
     def worktree(self) -> set[str]:
         """Collect staged, unstaged and untracked paths."""
         return self.worktree_snapshot().changed

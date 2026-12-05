@@ -298,6 +298,7 @@ class RepositoryTests(unittest.TestCase):
                     call.args[1:]
                     for call in traced_git.call_args_list
                     if call.args[1] == "diff"
+                    and not any(arg.startswith("--ita-") for arg in call.args[2:])
                 ]
 
                 self.assertEqual(result.scope, scope)
@@ -1071,6 +1072,50 @@ class RepositoryTests(unittest.TestCase):
                 self.assertEqual(result.previous_paths, {})
                 self.assertEqual(result.suggestions, [])
                 self.assertEqual(index.read_bytes(), index_bytes)
+
+    def test_staged_review_does_not_recommend_recreated_intent_to_add_path(
+        self,
+    ) -> None:
+        path, companion = "parser.py", "test_parser.py"
+        self.commit("README")
+        for _ in range(3):
+            self.commit(path, companion)
+            self.commit("README")
+        self.git("rm", "--", path)
+        self.commit()
+        (self.root / path).write_bytes(b"A new and unrelated implementation\n")
+        self.git("add", "--intent-to-add", "--", path)
+        with (self.root / companion).open("ab") as stream:
+            stream.write(b"staged edit\n")
+        self.git("add", "--", companion)
+        index = self.root / ".git" / "index"
+        index_bytes = index.read_bytes()
+
+        result = inspect_diff(self.repo, Settings(), 20, None, follow_renames=True)
+
+        self.assertEqual(result.changed, [companion])
+        self.assertEqual(result.suggestions, [])
+        self.assertEqual(index.read_bytes(), index_bytes)
+
+    def test_intent_to_add_distinguishes_placeholders_from_staged_empty_files(
+        self,
+    ) -> None:
+        tip = self.commit("existing", "old")
+        self.git("mv", "old", "renamed")
+        (self.root / "staged-empty").touch()
+        self.git("add", "--", "staged-empty")
+        self.git("rm", "--cached", "--", "existing")
+        (self.root / "placeholder-empty").touch()
+        (self.root / "placeholder-content").write_bytes(b"new contents\n")
+        placeholders = {"existing", "placeholder-empty", "placeholder-content"}
+        self.git("add", "--intent-to-add", "--", *sorted(placeholders))
+        index = self.root / ".git" / "index"
+        index_bytes = index.read_bytes()
+
+        actual = self.repo.intent_to_add(base_oid=tip)
+
+        self.assertEqual(actual, placeholders)
+        self.assertEqual(index.read_bytes(), index_bytes)
 
     def test_worktree_move_counts_staged_and_untracked_destinations_together(
         self,
