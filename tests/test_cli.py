@@ -48,6 +48,31 @@ def git(root: Path, *args: str) -> str:
 
 
 class CliTests(unittest.TestCase):
+    def test_help_groups_options_outside_a_repository(self) -> None:
+        with TemporaryDirectory() as temporary:
+            result = cli(Path(temporary), "--help")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, "")
+        sections = {}
+        heading = ""
+        for line in result.stdout.splitlines():
+            if line and not line.startswith(" ") and line.endswith(":"):
+                heading = line[:-1]
+                sections[heading] = []
+            elif line.startswith("  --"):
+                sections[heading].append(line.split()[0])
+        expected = {
+            "Review scope": "--base",
+            "Path filters": "--focus",
+            "Ranking": "--min-support",
+            "Replay": "--lookback",
+            "Comparison": "--compare-policy",
+            "Output": "--json",
+        }
+        for group, option in expected.items():
+            with self.subTest(group=group):
+                self.assertIn(option, sections.get(group, []))
+
     def test_closed_output_pipe_returns_one_without_a_traceback(self) -> None:
         commands = (
             ((), ("--help",)),

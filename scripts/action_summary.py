@@ -82,6 +82,15 @@ def _append_outputs(
                 "added": item.added,
                 "removed": item.removed,
                 "rank_changes": [asdict(change) for change in item.rank_changes],
+                **(
+                    {
+                        "trigger_changes": [
+                            asdict(change) for change in item.trigger_changes
+                        ]
+                    }
+                    if item.trigger_changes
+                    else {}
+                ),
             }
             for item in candidates
         ],
@@ -167,6 +176,11 @@ def _append_step_summary(
         lines.extend(
             f"- {code(item.comparison_policy.as_posix())} · {len(item.added)} added, "
             f"{len(item.removed)} removed, {len(item.rank_changes)} reordered"
+            + (
+                f", changed triggers: {len(item.trigger_changes)}"
+                if item.trigger_changes
+                else ""
+            )
             for item in candidates[:SUMMARY_PREVIEW_LIMIT]
         )
     preview = ("\n".join(lines) + "\n").encode("utf-8")

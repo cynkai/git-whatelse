@@ -18,6 +18,13 @@ class RankChange:
 
 
 @dataclass(frozen=True, slots=True)
+class TriggerChange:
+    path: str
+    before: str
+    after: str
+
+
+@dataclass(frozen=True, slots=True)
 class CandidateReview:
     comparison_policy: Path
     policy: Policy
@@ -25,6 +32,7 @@ class CandidateReview:
     added: tuple[str, ...]
     removed: tuple[str, ...]
     rank_changes: tuple[RankChange, ...]
+    trigger_changes: tuple[TriggerChange, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,9 +51,8 @@ def compare_review_policies(
 ) -> ReviewComparison:
     """Rank policy overlays and describe their changes from the shared baseline."""
     original = snapshot.review(baseline.settings(), focus_patterns=focus_patterns)
-    before = {
-        item.path: position for position, item in enumerate(original.suggestions, 1)
-    }
+    original_triggers = {item.path: item.trigger for item in original.suggestions}
+    before = {path: position for position, path in enumerate(original_triggers, 1)}
     results: list[CandidateReview] = []
     for comparison_policy, policy in candidates:
         review = snapshot.review(policy.settings(), focus_patterns=focus_patterns)
@@ -63,6 +70,12 @@ def compare_review_policies(
                     RankChange(path, before[path], position)
                     for path, position in after.items()
                     if path in before and before[path] != position
+                ),
+                trigger_changes=tuple(
+                    TriggerChange(item.path, original_triggers[item.path], item.trigger)
+                    for item in review.suggestions
+                    if item.path in original_triggers
+                    and original_triggers[item.path] != item.trigger
                 ),
             )
         )

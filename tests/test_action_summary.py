@@ -21,7 +21,12 @@ from whatelse.analysis import Suggestion
 from whatelse.demo import demo_environment, demo_repository
 from whatelse.policy import Policy
 from whatelse.review import Review
-from whatelse.review_comparison import CandidateReview, RankChange, ReviewComparison
+from whatelse.review_comparison import (
+    CandidateReview,
+    RankChange,
+    ReviewComparison,
+    TriggerChange,
+)
 from whatelse.review_markdown import code, render_review_markdown
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "action_summary.py"
@@ -664,6 +669,83 @@ class ActionSummaryTests(unittest.TestCase):
                         payload,
                         {"changed": len(candidates) == 2, "candidates": expected},
                     )
+
+    def test_trigger_only_comparison_outputs_preserve_shortlist_changed_flag(
+        self,
+    ) -> None:
+        suggestion = Suggestion(
+            "tests/검사.py", "first\nsource.py", 3, 4, 3, 10, 0.75, 2.5, ("a" * 40,)
+        )
+        baseline = Review(
+            "branch",
+            "b" * 40,
+            10,
+            False,
+            [suggestion.trigger, "second.py"],
+            [suggestion],
+        )
+        candidate = CandidateReview(
+            Path("policy.json"),
+            Policy(),
+            replace(baseline, suggestions=[replace(suggestion, trigger="second.py")]),
+            (),
+            (),
+            (),
+            (TriggerChange(suggestion.path, suggestion.trigger, "second.py"),),
+        )
+        comparison = ReviewComparison(Policy(), baseline, (candidate,))
+        for oversized in (False, True):
+            with self.subTest(oversized=oversized), TemporaryDirectory() as temporary:
+                summary = Path(temporary) / "summary.md"
+                output = Path(temporary) / "output.txt"
+                with (
+                    patch.dict(
+                        os.environ,
+                        {
+                            "GITHUB_STEP_SUMMARY": str(summary),
+                            "GITHUB_OUTPUT": str(output),
+                        },
+                    ),
+                    redirect_stderr(StringIO()),
+                ):
+                    append_comparison(
+                        "x" * (1024 * 1024 + 1) if oversized else "Full report\n",
+                        comparison,
+                    )
+
+                records = output.read_text(encoding="ascii").splitlines()
+                self.assertEqual(len(records), 3)
+                self.assertEqual(records[0], "suggestion-count=1")
+                self.assertEqual(
+                    json.loads(records[1].removeprefix("suggested-paths=")),
+                    [suggestion.path],
+                )
+                payload = json.loads(records[2].removeprefix("policy-comparison="))
+                self.assertFalse(payload["changed"])
+                self.assertEqual(
+                    payload["candidates"],
+                    [
+                        {
+                            "comparison_policy": "policy.json",
+                            "suggested_paths": [suggestion.path],
+                            "added": [],
+                            "removed": [],
+                            "rank_changes": [],
+                            "trigger_changes": [
+                                {
+                                    "path": suggestion.path,
+                                    "before": suggestion.trigger,
+                                    "after": "second.py",
+                                }
+                            ],
+                        }
+                    ],
+                )
+                if oversized:
+                    self.assertIn("changed triggers: 1", summary.read_text())
+                    self.assertLessEqual(summary.stat().st_size, 1024 * 1024)
+                else:
+                    self.assertEqual(summary.read_text(), "Full report\n")
 
     def test_oversized_utf8_summary_keeps_ranked_paths_and_policy_outputs(self) -> None:
         suggestion = Suggestion(
