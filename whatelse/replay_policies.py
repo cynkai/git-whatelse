@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import json
+from collections.abc import MutableMapping
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Literal
 
-from .analysis import ReplayStatus, ReplayTopPoint
+from .analysis import BROADER_MIN_SIMILARITY, ReplayStatus, ReplayTopPoint
 from .policy import Policy
 from .replay_comparison import ReplayComparison
 from .replay_run import ReplayAxis, ReplayProfile
@@ -114,6 +115,14 @@ def show_top_curve(
         )
 
 
+def include_similarity_threshold(evidence: MutableMapping[str, object]) -> None:
+    """Add the applied threshold when a replay reports a similarity score."""
+    if evidence["similarity"] is None:
+        del evidence["similarity"]
+    else:
+        evidence["broader_min_similarity"] = BROADER_MIN_SIMILARITY
+
+
 def _comparison_json(comparison: ReplayComparison) -> dict[str, object]:
     report = asdict(comparison)
     if comparison.trial_groups is None:
@@ -128,14 +137,14 @@ def _comparison_json(comparison: ReplayComparison) -> dict[str, object]:
         del report["details"]
     else:
         for row in report["details"]:
-            for key in (
-                "baseline_hidden_status",
-                "variant_hidden_status",
-                "baseline_hidden_evidence",
-                "variant_hidden_evidence",
-            ):
+            for key in ("baseline_hidden_status", "variant_hidden_status"):
                 if row[key] is None:
                     del row[key]
+            for key in ("baseline_hidden_evidence", "variant_hidden_evidence"):
+                if row[key] is None:
+                    del row[key]
+                else:
+                    include_similarity_threshold(row[key])
     return report
 
 
