@@ -59,6 +59,10 @@ Action에 `compare-policies: '[".github/whatelse-tests.json"]'`를 지정하면 
 
 `--follow-renames`는 Git이 내용이 동일하다고 판정한 이동을 따라갑니다. 추천 파일은 현재 경로로 표시하고 근거에서 볼 수 있는 이전 경로를 함께 보여줍니다. PyPA Packaging이 `src/`로 옮긴 커밋에서 이동 후 `version.py`를 편집하는 상황을 재현했을 때, 예전 수정 25회 중 15회 함께 바뀐 `tests/test_version.py`를 복원했습니다. PR에서는 Action의 `follow-renames: 'true'`로 켤 수 있습니다. [적용 범위와 재현 명령](README.md#keep-evidence-after-a-move)
 
+## 커밋할 때마다 확인하기
+
+[pre-commit](https://pre-commit.com/)을 쓰면 커밋할 때마다 검토 결과를 출력할 수 있습니다. `.pre-commit-config.yaml`의 `repos`에 `repo: https://github.com/cynkai/git-whatelse`, `rev: v0.39.0`과 훅 `id: git-whatelse`를 추가합니다. 추천이 있어도 커밋을 막지 않고, 정책 파일이 잘못됐거나 Git 오류가 나면 커밋을 멈춥니다. pre-commit 없이 쓰려면 `#!/bin/sh`와 `exec git whatelse` 두 줄을 `.git/hooks/pre-commit`에 저장하고 실행 권한을 줍니다. `git commit -a`나 `git commit PATH`로 커밋해도 실제로 커밋할 경로만 검토합니다. [설정 예시](README.md#check-each-commit)
+
 ## 팀 추천 기준 공유하기
 
 저장소 루트에 `.whatelse.json`을 커밋하면 추천 개수, 이력 범위, 공동 수정 기준과 이름 변경 추적을 함께 설정할 수 있습니다.

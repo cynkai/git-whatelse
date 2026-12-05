@@ -181,6 +181,36 @@ jobs:
               assert filtered.split("<details>", 1)[0] == markdown.split("<details>", 1)[0]
               assert f"<summary>Trial details (0 of {report['trials']}, {outcome})</summary>" in filtered
               assert "No trials match this outcome filter." in filtered
+      - name: Run the pre-commit hook from this checkout
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --disable-pip-version-check pre-commit==4.6.2
+          hooks="$PWD"
+          work="$RUNNER_TEMP/pre-commit-hook"
+          git init -q -b main "$work"
+          cd "$work"
+          git config user.name GitHub Actions
+          git config user.email actions@example.invalid
+          printf 'readme\n' > README
+          git add README
+          git commit -qm 'Add a readme'
+          for change in 1 2 3; do
+            printf '%s\n' "$change" >> source.txt
+            printf '%s\n' "$change" >> test.txt
+            git add source.txt test.txt
+            git commit -qm "Change the source and test $change"
+          done
+          for change in 1 2; do
+            printf '%s\n' "$change" >> NEWS
+            git add NEWS
+            git commit -qm "Update the news $change"
+          done
+          printf 'more\n' >> source.txt
+          git add source.txt
+          pre-commit try-repo "$hooks" git-whatelse | tee "$RUNNER_TEMP/pre-commit.txt"
+          grep -q 'changed with source.txt in 3/3 commits' "$RUNNER_TEMP/pre-commit.txt"
       - name: Prepare a pull request with a missing companion
         id: fixture
         if: runner.os == 'Linux'
