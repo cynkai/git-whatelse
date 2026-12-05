@@ -32,11 +32,13 @@ def _options() -> ReplayOptions:
     )
 
 
-def _render(repo: Repository, options: ReplayOptions) -> tuple[int, str, str]:
+def _render(
+    repo: Repository, options: ReplayOptions, policy: Policy | None = None
+) -> tuple[int, str, str]:
     stdout = io.StringIO()
     stderr = io.StringIO()
     with redirect_stdout(stdout), redirect_stderr(stderr):
-        status = print_replay(repo, Policy(), None, options)
+        status = print_replay(repo, policy or Policy(), None, options)
     return status, stdout.getvalue(), stderr.getvalue()
 
 
@@ -160,6 +162,54 @@ class ReplayCriteriaTests(unittest.TestCase):
 
 
 class ReplaySampleReportingTests(unittest.TestCase):
+    def test_json_records_effective_ranking_settings_for_single_and_axis_replay(
+        self,
+    ) -> None:
+        with demo_repository() as root:
+            repo = Repository.discover(root, env=demo_environment())
+            policy = Policy(
+                top=2,
+                min_support=2,
+                min_confidence=0.4,
+                min_lift=1.1,
+                max_files=8,
+                broader=True,
+                include_suggestions=("src/**",),
+                exclude_suggestions=("src/generated/**",),
+                broader_ranking="similar-commits",
+            )
+            expected = {
+                "top": 2,
+                "min_support": 2,
+                "min_confidence": 0.4,
+                "min_lift": 1.1,
+                "max_files": 8,
+                "broader": True,
+                "include_suggestions": ["src/**"],
+                "exclude_suggestions": ["src/generated/**"],
+                "broader_ranking": "similar-commits",
+            }
+            for axis in (
+                None,
+                "broader",
+                "tracked-only",
+                "follow-renames",
+                "focus-triggers",
+            ):
+                with self.subTest(axis=axis):
+                    options = replace(
+                        _options(), compare=axis, as_json=True, focus_patterns=("**",)
+                    )
+                    status, report, diagnostic = _render(repo, options, policy)
+                    self.assertEqual((status, diagnostic), (0, ""))
+                    payload = json.loads(report)
+                    if axis is None:
+                        self.assertEqual(payload["settings"], expected)
+                    else:
+                        baseline = {**expected, "broader": axis != "broader"}
+                        self.assertEqual(payload["baseline_settings"], baseline)
+                        self.assertEqual(payload["variant_settings"], expected)
+
     def test_single_replay_reports_short_sample_without_extra_flags(self) -> None:
         with demo_repository() as root:
             repo = Repository.discover(root, env=demo_environment())

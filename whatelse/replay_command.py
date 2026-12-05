@@ -180,6 +180,7 @@ def print_replay(
         if not score.top_curve:
             del report["top_curve"]
         report.update(
+            settings=asdict(policy.settings()),
             requested_trials=options.trials,
             history_limit=policy.history,
             history_commits=history_commits,
