@@ -96,7 +96,11 @@ class Repository:
     env: Mapping[str, str] | None = field(default=None, repr=False, compare=False)
 
     def _git(
-        self, *args: str, allow_missing: bool = False, input_data: bytes | None = None
+        self,
+        *args: str,
+        allow_missing: bool = False,
+        input_data: bytes | None = None,
+        literal_paths: bool = False,
     ) -> subprocess.CompletedProcess[bytes]:
         command = [
             "git",
@@ -113,6 +117,13 @@ class Repository:
         environment.update(
             GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="", GIT_TERMINAL_PROMPT="0"
         )
+        if literal_paths:
+            environment.update(
+                GIT_LITERAL_PATHSPECS="1",
+                GIT_GLOB_PATHSPECS="0",
+                GIT_NOGLOB_PATHSPECS="0",
+                GIT_ICASE_PATHSPECS="0",
+            )
         try:
             result = subprocess.run(
                 command,
@@ -183,7 +194,13 @@ class Repository:
         """Read policy from the target ref itself, independent of the checkout."""
         revision = self.resolve_revision(ref)
         raw = self._git(
-            "ls-tree", "-z", "--full-tree", revision, "--", POLICY_PATH
+            "ls-tree",
+            "-z",
+            "--full-tree",
+            revision,
+            "--",
+            POLICY_PATH,
+            literal_paths=True,
         ).stdout
         if not raw:
             return revision, None

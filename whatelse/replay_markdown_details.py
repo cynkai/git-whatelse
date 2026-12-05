@@ -45,7 +45,7 @@ def diagnosis_cell(
             parts.append(f"Rank {evidence.rank}")
         if evidence.similarity is not None:
             parts.append(
-                f"Similar-commit score {evidence.similarity:.3f} "
+                f"Similar-commit score {evidence.similarity} "
                 f"(broader minimum {BROADER_MIN_SIMILARITY})"
             )
         if evidence.failed_primary_thresholds:

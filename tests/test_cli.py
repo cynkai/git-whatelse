@@ -133,6 +133,9 @@ class CliTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         report = json.loads(result.stdout)
         self.assertEqual(report["changed"], ["src/parser.py"])
+        self.assertEqual(report["history_limit"], 500)
+        self.assertFalse(report["follow_renames"])
+        self.assertEqual(report["settings"]["top"], 3)
         self.assertEqual(report["eligible_commits"], 10)
         self.assertEqual(
             [s["path"] for s in report["suggestions"]], ["tests/test_parser.py"]
@@ -1582,7 +1585,8 @@ class CliTests(unittest.TestCase):
     ) -> None:
         with demo_repository() as root:
             (root / ".whatelse.json").write_text(
-                '{"min-support": 5, "broader": true, "top": 2}', encoding="utf-8"
+                '{"history": 12, "min-support": 5, "broader": true, "top": 2}',
+                encoding="utf-8",
             )
             ceiling = {"GIT_CEILING_DIRECTORIES": str(root.parent.resolve())}
             inherited = cli(root / "src", "--json", extra_env=ceiling)
@@ -1594,8 +1598,13 @@ class CliTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
         report = json.loads(inherited.stdout)
         self.assertEqual(report["policy_source"], ".whatelse.json")
+        self.assertEqual(report["history_limit"], 12)
+        self.assertEqual(report["settings"]["min_support"], 5)
         self.assertTrue(report["suggestions"][0]["broader"])
-        self.assertFalse(json.loads(overridden.stdout)["suggestions"][0]["broader"])
+        override = json.loads(overridden.stdout)
+        self.assertEqual(override["settings"]["min_support"], 3)
+        self.assertFalse(override["settings"]["broader"])
+        self.assertFalse(override["suggestions"][0]["broader"])
         replay_report = json.loads(replayed.stdout)
         self.assertEqual(replay_report["top"], 2)
         self.assertTrue(replay_report["broader"])
@@ -1635,6 +1644,8 @@ class CliTests(unittest.TestCase):
         report = json.loads(inherited.stdout)
         self.assertEqual(report["history_tip"], base)
         self.assertEqual(report["policy_source"], f"{target}:.whatelse.json")
+        self.assertTrue(report["follow_renames"])
+        self.assertFalse(json.loads(bypassed.stdout)["follow_renames"])
         suggestion = report["suggestions"][0]
         self.assertEqual(suggestion["path"], "tests/test_parser.py")
         self.assertTrue(suggestion["broader"])
@@ -2030,7 +2041,7 @@ class CliTests(unittest.TestCase):
         self.assertEqual(explanation["broader_min_similarity"], 0.075)
         self.assertGreaterEqual(explanation["similarity"], 0.075)
         self.assertIn(
-            f"Similar-commit score {explanation['similarity']:.3f}. "
+            f"Similar-commit score {explanation['similarity']}. "
             "Broader suggestions need at least 0.075.",
             explained_text.stdout,
         )
@@ -2139,7 +2150,7 @@ class CliTests(unittest.TestCase):
                     )
                     self.assertNotIn("similarity", ordinary_trial["hidden_evidence"])
                     self.assertIn(
-                        f"Similar-commit score {expected:.3f} (broader minimum 0.075)",
+                        f"Similar-commit score {evidence['similarity']} (broader minimum 0.075)",
                         markdown.stdout,
                     )
 

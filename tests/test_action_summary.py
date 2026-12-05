@@ -669,7 +669,7 @@ class ActionSummaryTests(unittest.TestCase):
         suggestion = Suggestion(
             "tests/검사.py", "parser.py", 3, 4, 3, 10, 0.75, 2.5, ("a" * 40,)
         )
-        review = Review("branch", "b" * 40, 10, False, ["parser.py"], [suggestion])
+        review = Review("branch", "b" * 40, 10, True, ["parser.py"], [suggestion])
         candidate = CandidateReview(
             Path("policies") / "exclude.json",
             Policy(),
@@ -699,6 +699,7 @@ class ActionSummaryTests(unittest.TestCase):
             preview = summary.read_text(encoding="utf-8")
             self.assertTrue(preview.startswith("Existing summary\n"))
             self.assertIn("1 MiB", preview)
+            self.assertIn("Shallow clone.", preview)
             self.assertIn(code(suggestion.path), preview)
             self.assertIn(code(candidate.comparison_policy.as_posix()), preview)
             self.assertIn("0 added, 1 removed, 0 reordered", preview)
@@ -706,7 +707,7 @@ class ActionSummaryTests(unittest.TestCase):
             self.assertEqual(output.read_bytes(), expected_outputs)
 
     def test_summary_accepts_exact_byte_limit_and_keeps_existing_content(self) -> None:
-        review = Review("branch", "b" * 40, 10, False, [], [])
+        review = Review("branch", "b" * 40, 10, True, [], [])
         header = "기존".encode()
         markdown = "x" * (1024 * 1024 - len(header))
         with TemporaryDirectory() as temporary:
@@ -729,6 +730,7 @@ class ActionSummaryTests(unittest.TestCase):
             self.assertEqual(summary.read_bytes(), header + markdown.encode("utf-8"))
             self.assertEqual(output.read_bytes(), first_outputs * 2)
             self.assertIn("1 MiB", stderr.getvalue())
+            self.assertIn("Shallow clone.", stderr.getvalue())
 
     def test_action_output_budget_counts_utf16_and_preserves_existing_files(
         self,
