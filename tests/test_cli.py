@@ -2020,6 +2020,7 @@ class CliTests(unittest.TestCase):
                 )
                 for args in ((), ("explain", companion))
             ]
+
         def escaped(text: str) -> bytes:
             return text.encode("cp1252", errors="backslashreplace")
 
@@ -2028,9 +2029,7 @@ class CliTests(unittest.TestCase):
             self.assertNotIn(b"Traceback", result.stderr)
         self.assertEqual(escaped(companion), rb"\ud14c\uc2a4\ud2b8.py")
         self.assertIn(b"  " + escaped(companion), review.stdout)
-        self.assertIn(
-            escaped(f"changed with {source} in 1/1 commits"), review.stdout
-        )
+        self.assertIn(escaped(f"changed with {source} in 1/1 commits"), review.stdout)
         self.assertIn(
             escaped(f"{companion} | the path is recommended at position 1"),
             explanation.stdout,
