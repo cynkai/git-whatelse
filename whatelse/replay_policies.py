@@ -259,10 +259,17 @@ def print_comparisons(result: PolicyComparisons, options: ReplayOptions) -> None
         if not any(item.include_suggestions for item in result.policies):
             for item in settings:
                 del item["include_suggestions"]
-        if not any(profile.broader for profile in result.profiles) and all(
-            item.broader_ranking == DEFAULT_BROADER_RANKING for item in result.policies
+        shared_ranking = not options.compare_policies and any(
+            profile.broader for profile in result.profiles
+        )
+        for item, profile, lane_policy in zip(
+            settings, result.profiles, result.policies, strict=True
         ):
-            for item in settings:
+            if (
+                not shared_ranking
+                and not profile.broader
+                and lane_policy.broader_ranking == DEFAULT_BROADER_RANKING
+            ):
                 del item["broader_ranking"]
         context = {
             "history_tip": result.history_tip,
@@ -363,6 +370,16 @@ def print_comparisons(result: PolicyComparisons, options: ReplayOptions) -> None
             if options.compare_policies
             else ("Variant",)
         )
+        if (
+            not options.compare_policies
+            and (ranking := _broader_ranking(result)) is not None
+        ):
+            label = BROADER_RANKING_LABELS[ranking]
+            print(f"Broader suggestions are ranked by {label}.")
+        if len(options.compare_policies) > 1:
+            show_policies(result, options)
+        else:
+            show_comparison(comparison, options, policy.top, result.policies[1].top)
         if options.compare_policies:
             for label, lane_policy, profile in zip(
                 ("Baseline", *labels), result.policies, result.profiles, strict=True
@@ -370,13 +387,6 @@ def print_comparisons(result: PolicyComparisons, options: ReplayOptions) -> None
                 if profile.broader:
                     ranking_label = BROADER_RANKING_LABELS[lane_policy.broader_ranking]
                     print(f"{label} broader suggestions are ranked by {ranking_label}.")
-        elif (ranking := _broader_ranking(result)) is not None:
-            label = BROADER_RANKING_LABELS[ranking]
-            print(f"Broader suggestions are ranked by {label}.")
-        if len(options.compare_policies) > 1:
-            show_policies(result, options)
-        else:
-            show_comparison(comparison, options, policy.top, result.policies[1].top)
         if comparison.baseline_diagnostics is not None:
             show_diagnostics(
                 comparison.baseline_diagnostics, "Baseline hidden-file outcomes"

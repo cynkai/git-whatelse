@@ -248,6 +248,8 @@ class ReplaySampleReportingTests(unittest.TestCase):
             )
             similar_top_two = root / "similar-top-two.json"
             similar_top_two.write_text('{"broader": true, "top": 2}', encoding="utf-8")
+            inactive = root / "inactive.json"
+            inactive.write_text("{}", encoding="utf-8")
             options = replace(
                 _options(), compare=None, compare_policies=(similar, pair), trials=1
             )
@@ -268,6 +270,7 @@ class ReplaySampleReportingTests(unittest.TestCase):
             )
             self.assertEqual((status, diagnostic), (0, ""))
             payload = json.loads(report)
+            self.assertNotIn("broader_ranking", payload["baseline_settings"])
             self.assertEqual(
                 payload["variant_settings"]["broader_ranking"], "similar-commits"
             )
@@ -275,14 +278,20 @@ class ReplaySampleReportingTests(unittest.TestCase):
             status, report, diagnostic = _render(
                 repo,
                 replace(
-                    options, compare_policies=(similar, similar_top_two), as_json=True
+                    options,
+                    compare_policies=(similar, inactive, pair, similar_top_two),
+                    as_json=True,
                 ),
             )
             self.assertEqual((status, diagnostic), (0, ""))
-            candidates = json.loads(report)["candidates"]
+            batch = json.loads(report)
+            self.assertEqual(batch["baseline_settings"], payload["baseline_settings"])
             self.assertEqual(
-                [item["variant_settings"]["broader_ranking"] for item in candidates],
-                ["similar-commits", "similar-commits"],
+                [
+                    item["variant_settings"].get("broader_ranking")
+                    for item in batch["candidates"]
+                ],
+                ["similar-commits", None, "pair-confidence", "similar-commits"],
             )
 
     def test_text_reports_resolved_history_once_for_each_replay_shape(self) -> None:
