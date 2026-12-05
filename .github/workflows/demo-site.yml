@@ -5,6 +5,7 @@ on:
       - '.github/workflows/demo-site.yml'
       - 'demo-site/**'
       - 'docs/parser-history.png'
+      - 'examples/companion-files.yml'
       - 'git-whatelse'
       - 'scripts/build_demo_site.py'
       - 'tests/test_demo_site.py'

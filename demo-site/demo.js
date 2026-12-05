@@ -86,20 +86,32 @@ async function start() {
   }
 }
 
-const copyButton = document.getElementById("copy-command");
-const command = document.getElementById("quick-start-command");
-const copyStatus = document.getElementById("copy-status");
+function enableCopy(buttonId, fieldId, messages) {
+  const button = document.getElementById(buttonId);
+  const field = document.getElementById(fieldId);
+  const status = button.closest(".quick-start").querySelector(".copy-status");
+  button.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(field.value);
+      status.textContent = messages.copied;
+    } catch {
+      const details = field.closest("details");
+      if (details) details.open = true;
+      field.focus();
+      field.select();
+      status.textContent = messages.selected;
+    }
+  });
+  button.hidden = false;
+}
 
-copyButton.addEventListener("click", async () => {
-  try {
-    await navigator.clipboard.writeText(command.value);
-    copyStatus.textContent = "Command copied.";
-  } catch {
-    command.focus();
-    command.select();
-    copyStatus.textContent = "Command selected. Copy it and paste it into your terminal.";
-  }
+enableCopy("copy-command", "quick-start-command", {
+  copied: "Command copied.",
+  selected: "Command selected. Copy it and paste it into your terminal.",
 });
-copyButton.hidden = false;
+enableCopy("copy-workflow", "quick-start-workflow", {
+  copied: "Workflow copied. Save it as .github/workflows/companion-files.yml.",
+  selected: "Workflow selected. Copy it and save it as .github/workflows/companion-files.yml.",
+});
 
 start();

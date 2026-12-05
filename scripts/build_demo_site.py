@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 import sys
+from html import escape
 from pathlib import Path
 from typing import TypedDict
 
@@ -17,6 +18,7 @@ from whatelse.demo import demo_environment, demo_repository
 ROOT = Path(__file__).resolve().parents[1]
 TEST_PATH = "tests/test_parser.py"
 VERSION_PLACEHOLDER = "__GIT_WHATELSE_VERSION__"
+WORKFLOW_PLACEHOLDER = "__GIT_WHATELSE_WORKFLOW__"
 
 
 class DemoPair(TypedDict):
@@ -101,7 +103,14 @@ def build_site(output: Path) -> None:
     shutil.copytree(ROOT / "demo-site", output, dirs_exist_ok=True)
     index = output / "index.html"
     index.write_text(
-        index.read_text(encoding="utf-8").replace(VERSION_PLACEHOLDER, __version__),
+        index.read_text(encoding="utf-8")
+        .replace(VERSION_PLACEHOLDER, __version__)
+        .replace(
+            WORKFLOW_PLACEHOLDER,
+            escape(
+                (ROOT / "examples" / "companion-files.yml").read_text(encoding="utf-8")
+            ),
+        ),
         encoding="utf-8",
     )
     shutil.copyfile(ROOT / "docs" / "parser-history.png", output / "parser-history.png")
