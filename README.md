@@ -11,7 +11,7 @@
 Download the single-file CLI and run the built-in example. You need Python 3.10+ and Git 2.31+. The demo creates its own temporary repository and cleans it up when it finishes.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.46.0/git-whatelse.pyz
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.47.0/git-whatelse.pyz
 python3 git-whatelse.pyz demo
 ```
 
@@ -30,14 +30,14 @@ On your own repository, the evidence IDs open with `git show <id>`. The CLI read
 Install the Git subcommand with [uv](https://docs.astral.sh/uv/) or `pipx`. Git finds the installed `git-whatelse` executable on your PATH.
 
 ```sh
-uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.46.0'
+uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.47.0'
 ```
 
 For installation without an index, download the wheel from the release and install it locally. The release also provides `SHA256SUMS` for checking the wheel and the standalone executable.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.46.0/git_whatelse-0.46.0-py3-none-any.whl
-uv tool install --offline ./git_whatelse-0.46.0-py3-none-any.whl
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.47.0/git_whatelse-0.47.0-py3-none-any.whl
+uv tool install --offline ./git_whatelse-0.47.0-py3-none-any.whl
 ```
 
 | From a working tree | What you get |
@@ -211,7 +211,7 @@ git whatelse explain --base origin/main tests/test_parser.py --json
 git whatelse explain tests/test_parser.py --worktree --all-triggers
 ```
 
-Add `--all-triggers` to inspect one row per changed path in the selected review scope. Each row shows whether the pair passed the primary thresholds, qualified through `--broader`, fell below the thresholds, or had no joint changes. The row includes counts and evidence commits when available. It also lists failed primary thresholds for broader or below-threshold pairs. Combine it with `--focus` to inspect only selected changed paths.
+Add `--all-triggers` to inspect one row per changed path in the selected review scope. Each row shows whether the pair passed the primary thresholds, qualified through `--broader`, fell below the thresholds, or had no joint changes. The row includes counts and evidence commits when available. It lists failed primary thresholds for broader or below-threshold pairs. With `--broader` enabled, a below-threshold row also lists any broader thresholds it missed, even if another changed path earns the recommendation. In JSON, affected `trigger_details` rows include `failed_broader_thresholds`. Combine `--all-triggers` with `--focus` to inspect only selected changed paths.
 
 With `--json`, the optional `trigger_details` array is in path order. A path outside the candidate pool, already changed, or excluded from suggestions has an empty array. The `rank` field gives the position in the displayed shortlist. For `outside_top`, `qualified_rank` gives the position before the result limit, with primary candidates ahead of broader candidates.
 
@@ -417,7 +417,7 @@ git whatelse replay --compare broader --history 1200 --lookback 150 --trials 20 
   --repository-url https://github.com/OWNER/REPO > whatelse-replay.md
 ```
 
-The report records the history revision, trial sample, ranking settings and recovery metrics. Use `--compare-policy` for proposed policies, or omit the comparison to share a single run.
+The report records the requested revision name, when supplied, alongside the resolved history commit. It also records the trial sample, any eligible-trial offset from `--skip-trials`, ranking settings and recovery metrics. Use `--compare-policy` for proposed policies, or omit the comparison to share a single run.
 
 With multiple `--compare-policy` files, the **Policy overview** puts them next to the baseline in command-line order. Compare recovered files, gains and losses, and the number of suggestions each policy would display. [Click policy overview](docs/benchmark.md#scan-several-candidate-policies)
 
@@ -453,7 +453,7 @@ Add the hook to `.pre-commit-config.yaml` to print the review before every commi
 ```yaml
 repos:
   - repo: https://github.com/cynkai/git-whatelse
-    rev: v0.46.0
+    rev: v0.47.0
     hooks:
       - id: git-whatelse
 ```
@@ -491,7 +491,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: cynkai/git-whatelse@v0.46.0
+      - uses: cynkai/git-whatelse@v0.47.0
         id: whatelse
 ```
 
@@ -517,7 +517,7 @@ In the checkout step, set `ref: ${{ github.event.pull_request.head.sha || github
 If the checkout step sets `path: source`, set `working-directory: source` on Git Whatelse. Use the checkout root relative to the workflow workspace. Focus patterns, candidate policy paths and suggested paths are relative to the selected repository. [GitHub checkout path examples](https://github.com/actions/checkout#checkout-multiple-repos-side-by-side)
 
 ```yaml
-      - uses: cynkai/git-whatelse@v0.46.0
+      - uses: cynkai/git-whatelse@v0.47.0
         with:
           working-directory: source
 ```
@@ -529,7 +529,7 @@ For a checkout of another repository, also supply `base` from that checkout and 
 Save a proposed policy such as `{"include-suggestions":["tests/**"]}` in `.github/whatelse-tests.json` in the checkout and pass its path to the Action.
 
 ```yaml
-      - uses: cynkai/git-whatelse@v0.46.0
+      - uses: cynkai/git-whatelse@v0.47.0
         id: whatelse
         with:
           compare-policies: '[".github/whatelse-tests.json"]'

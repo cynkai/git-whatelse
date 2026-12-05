@@ -54,12 +54,15 @@ def print_replay(
     policy: Policy,
     source: str | None,
     options: ReplayOptions,
+    *,
+    pinned_tip: str | None = None,
 ) -> int:
-    tip = (
-        repo.head()
-        if options.revision is None
-        else repo.resolve_revision(options.revision)
-    )
+    if pinned_tip is not None:
+        tip = pinned_tip
+    elif options.revision is None:
+        tip = repo.head()
+    else:
+        tip = repo.resolve_revision(options.revision)
     active = ReplayProfile(
         policy.broader,
         options.tracked_only,
