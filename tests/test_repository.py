@@ -1,4 +1,5 @@
 import os
+import re
 import subprocess
 import tempfile
 import unittest
@@ -287,6 +288,18 @@ class RepositoryTests(unittest.TestCase):
         self.commit("root")
         for revision in ("--all", "--help", "HEAD:root", "HEAD:", "", "bad\0ref"):
             with self.subTest(revision=revision), self.assertRaises(GitError):
+                self.repo.resolve_revision(revision)
+
+    def test_unresolved_revisions_name_the_reference(self) -> None:
+        self.commit("root")
+        for revision in ("origin/missing", "HEAD:root", "HEAD~3", "--all"):
+            with (
+                self.subTest(revision=revision),
+                self.assertRaisesRegex(
+                    GitError,
+                    re.escape(f"Could not resolve {revision!r} to a commit."),
+                ),
+            ):
                 self.repo.resolve_revision(revision)
 
     def test_changed_git_limits_have_clear_diagnostics(self) -> None:
