@@ -256,6 +256,39 @@ class RepositoryTests(unittest.TestCase):
         self.assertEqual(repo.staged(), {"shared", "pending", "topic-only"})
         self.assertEqual(repo.tracked(), {"renamed", "pending"})
 
+    def test_followed_reviews_read_changed_paths_and_moves_in_one_diff(self) -> None:
+        (self.root / "before").write_bytes(b"contents of the moved file\n")
+        base = self.commit("deleted", "modified")
+        self.git("mv", "before", "after")
+        self.git("rm", "-q", "deleted")
+        (self.root / "added").write_bytes(b"new contents\n")
+        (self.root / "modified").write_bytes(b"updated contents\n")
+        self.git("add", "--", "added", "modified")
+
+        for scope, revision in (("staged", None), ("branch", base)):
+            with self.subTest(scope=scope):
+                if revision is not None:
+                    self.commit()
+                with patch.object(
+                    Repository, "_git", autospec=True, side_effect=Repository._git
+                ) as traced_git:
+                    result = inspect_diff(
+                        self.repo, Settings(), 10, revision, follow_renames=True
+                    )
+                net_diffs = [
+                    call.args[1:]
+                    for call in traced_git.call_args_list
+                    if call.args[1] == "diff"
+                ]
+
+                self.assertEqual(result.scope, scope)
+                self.assertEqual(
+                    result.changed, ["added", "after", "before", "deleted", "modified"]
+                )
+                self.assertEqual(result.previous_paths, {"after": ["before"]})
+                self.assertEqual(len(net_diffs), 1, net_diffs)
+                self.assertIn("--find-renames=100%", net_diffs[0])
+
     def test_branch_review_keeps_the_original_head_during_ref_changes(self) -> None:
         self.commit("README")
         for _ in range(3):
@@ -284,7 +317,7 @@ class RepositoryTests(unittest.TestCase):
                 for switch_after in (
                     ("rev-parse", "--verify", "--quiet", "HEAD^{commit}"),
                     ("merge-base",),
-                    ("diff", "--name-only"),
+                    ("diff",),
                 ):
                     with self.subTest(switch_after=switch_after):
 
