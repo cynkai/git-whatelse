@@ -17,7 +17,6 @@ BROADER_RANKINGS: Final[tuple[BroaderRanking, ...]] = (
     "similar-commits",
 )
 DEFAULT_BROADER_RANKING: Final[BroaderRanking] = "similar-commits"
-# Reports name a broader ranking only when it is not the default.
 BROADER_RANKING_LABELS: Final[dict[BroaderRanking, str]] = {
     "pair-confidence": "pair confidence",
     "similar-commits": "similar earlier commits",

@@ -9,7 +9,7 @@
 Python 3.10 이상과 Git 2.31 이상이 필요합니다. 데모는 임시 저장소를 만들고 실행 후 정리합니다.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.51.0/git-whatelse.pyz
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.52.0/git-whatelse.pyz
 python3 git-whatelse.pyz demo
 ```
 
@@ -18,7 +18,7 @@ python3 git-whatelse.pyz demo
 ## 내 저장소에서 사용하기
 
 ```sh
-uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.51.0'
+uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.52.0'
 git whatelse                        # 스테이징한 변경 검토
 git whatelse --worktree             # 스테이징 전 변경과 새 파일까지 검토
 git whatelse --worktree --focus 'src/**'  # 소스 변경을 기준으로 추천
@@ -30,7 +30,7 @@ git whatelse replay --trials 30      # 과거 커밋에서 추천 적중률 확�
 git whatelse -h                      # 임계값과 이력 범위 옵션 확인
 ```
 
-릴리스의 wheel 파일을 내려받아 `uv tool install --offline ./git_whatelse-0.51.0-py3-none-any.whl`로 설치할 수 있습니다. 릴리스의 `SHA256SUMS`에는 wheel과 단일 실행 파일의 체크섬이 함께 제공됩니다. [릴리스 파일](https://github.com/cynkai/git-whatelse/releases/tag/v0.51.0)
+릴리스의 wheel 파일을 내려받아 `uv tool install --offline ./git_whatelse-0.52.0-py3-none-any.whl`로 설치할 수 있습니다. 릴리스의 `SHA256SUMS`에는 wheel과 단일 실행 파일의 체크섬이 함께 제공됩니다. [릴리스 파일](https://github.com/cynkai/git-whatelse/releases/tag/v0.52.0)
 
 기본값은 최근 커밋 최대 500개, 공동 변경 3회 이상, 동반 수정 비율 60% 이상, 평소 빈도 대비 1.2배 이상입니다. 후보 파일은 세 개까지 보여줍니다. 근거가 충분하지 않으면 빈 목록을 반환합니다. 실제 수정이 필요한지는 해당 커밋과 현재 변경을 보고 판단할 수 있습니다.
 
@@ -43,6 +43,8 @@ git whatelse -h                      # 임계값과 이력 범위 옵션 확인
 `--broader`는 기본 추천 뒤에 남은 자리만 채웁니다. 추가 후보는 바뀐 경로와 공동 변경 2회 이상, 같은 리프트 기준을 통과해야 하며, 파일 한 쌍이 아니라 변경 전체와 비슷한 과거 커밋으로 고릅니다. 바뀐 경로를 더 많이 공유한 커밋은 크게, 경로가 많은 대형 커밋은 작게 반영하고, 점수가 0.075 이상인 후보를 점수 순으로 추가합니다. 공개 저장소 7개의 커밋 420개를 평가했을 때 상위 3개 적중은 119회에서 204회로, 전체 표시 후보는 274개에서 758개로 늘었습니다. `git whatelse explain PATH --broader`로 후보의 점수를 볼 수 있습니다. [벤치마크와 재현 방법](docs/benchmark.md)
 
 `--broader-ranking pair-confidence`를 쓰면 이전 규칙대로 바뀐 경로 하나와의 동반 수정 비율이 20% 이상인 후보를 그 비율 순으로 추가합니다. 같은 420회 평가에서 이 규칙은 186회 적중했고 후보 754개를 표시했습니다. 점수 설계에 쓰지 않은 공개 저장소 5개의 600회 평가에서는 기본 순위가 266회, 이전 규칙이 252회 적중했습니다. 팀 정책에서는 `"broader-ranking": "pair-confidence"`, Action에서는 `broader-ranking: 'pair-confidence'` 입력을 사용합니다. [점수 계산과 저장소별 결과](docs/benchmark.md#rank-broader-suggestions-by-similar-commits)
+
+확장 추천을 켜면 리뷰와 `replay` 결과에 사용한 순위 방식이 표시됩니다.
 
 PR에서는 작업 요약에서 근거 커밋을 바로 열 수 있고, Action 입력으로 로컬과 같은 기준을 설정할 수 있습니다. [GitHub Actions 설정](README.md#use-in-a-pull-request)
 
@@ -74,7 +76,7 @@ Action에 `compare-policies: '[".github/whatelse-tests.json"]'`를 지정하면 
 
 ## 커밋할 때마다 확인하기
 
-[pre-commit](https://pre-commit.com/)을 쓰면 커밋할 때마다 검토 결과를 출력할 수 있습니다. `.pre-commit-config.yaml`의 `repos`에 `repo: https://github.com/cynkai/git-whatelse`, `rev: v0.51.0`과 훅 `id: git-whatelse`를 추가합니다. 추천이 있어도 커밋을 막지 않고, 정책 파일이 잘못됐거나 Git 오류가 나면 커밋을 멈춥니다. pre-commit 없이 쓰려면 `#!/bin/sh`와 `exec git whatelse` 두 줄을 `.git/hooks/pre-commit`에 저장하고 실행 권한을 줍니다. `git commit -a`나 `git commit PATH`로 커밋해도 실제로 커밋할 경로만 검토합니다. [설정 예시](README.md#check-each-commit)
+[pre-commit](https://pre-commit.com/)을 쓰면 커밋할 때마다 검토 결과를 출력할 수 있습니다. `.pre-commit-config.yaml`의 `repos`에 `repo: https://github.com/cynkai/git-whatelse`, `rev: v0.52.0`과 훅 `id: git-whatelse`를 추가합니다. 추천이 있어도 커밋을 막지 않고, 정책 파일이 잘못됐거나 Git 오류가 나면 커밋을 멈춥니다. pre-commit 없이 쓰려면 `#!/bin/sh`와 `exec git whatelse` 두 줄을 `.git/hooks/pre-commit`에 저장하고 실행 권한을 줍니다. `git commit -a`나 `git commit PATH`로 커밋해도 실제로 커밋할 경로만 검토합니다. [설정 예시](README.md#check-each-commit)
 
 ## 팀 추천 기준 공유하기
 

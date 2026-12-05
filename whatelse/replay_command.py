@@ -6,7 +6,7 @@ import json
 import sys
 from dataclasses import asdict, replace
 
-from .analysis import BROADER_RANKING_LABELS, DEFAULT_BROADER_RANKING, Replay
+from .analysis import BROADER_RANKING_LABELS, Replay
 from .policy import Policy, load_comparison_policy
 from .replay_comparison import compare_replays
 from .replay_comparison_markdown import render_replay_comparison_markdown
@@ -184,8 +184,7 @@ def print_replay(
                     del trial["hidden_tracked"]
         if policy.broader:
             report["broader"] = True
-            if policy.broader_ranking != DEFAULT_BROADER_RANKING:
-                report["broader_ranking"] = policy.broader_ranking
+            report["broader_ranking"] = policy.broader_ranking
         if source:
             report["policy_source"] = source
         if policy.exclude_suggestions:
@@ -213,7 +212,7 @@ def print_replay(
         show_trial_filters(options)
         if options.follow_renames:
             print("Training follows exact renames recorded before each trial.")
-        if policy.broader and policy.broader_ranking != DEFAULT_BROADER_RANKING:
+        if policy.broader:
             label = BROADER_RANKING_LABELS[policy.broader_ranking]
             print(f"Broader suggestions are ranked by {label}.")
         if options.tracked_only:

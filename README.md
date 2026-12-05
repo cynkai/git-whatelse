@@ -11,7 +11,7 @@
 Download the single-file CLI and run the built-in example. You need Python 3.10+ and Git 2.31+. The demo creates its own temporary repository and cleans it up when it finishes.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.51.0/git-whatelse.pyz
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.52.0/git-whatelse.pyz
 python3 git-whatelse.pyz demo
 ```
 
@@ -30,14 +30,14 @@ On your own repository, the evidence IDs open with `git show <id>`. The CLI read
 Install the Git subcommand with [uv](https://docs.astral.sh/uv/) or `pipx`. Git finds the installed `git-whatelse` executable on your PATH.
 
 ```sh
-uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.51.0'
+uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.52.0'
 ```
 
 For installation without an index, download the wheel from the release and install it locally. The release also provides `SHA256SUMS` for checking the wheel and the standalone executable.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.51.0/git_whatelse-0.51.0-py3-none-any.whl
-uv tool install --offline ./git_whatelse-0.51.0-py3-none-any.whl
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.52.0/git_whatelse-0.52.0-py3-none-any.whl
+uv tool install --offline ./git_whatelse-0.52.0-py3-none-any.whl
 ```
 
 | From a working tree | What you get |
@@ -148,6 +148,8 @@ The default review looks back up to 500 first-parent commits. It requires at lea
 Use `--broader` to fill open slots after the default recommendations. Additional candidates need at least two joint changes with a changed path and the same lift threshold. They are chosen by the whole change instead of one pair at a time. Each earlier commit that touched a changed path counts once. Commits sharing more of the changed paths count more, and large commits count less. A candidate's score is its weighted share of those commits. Extra candidates need a score of at least 0.075 and appear in score order. `--min-support` and `--min-confidence` control the first pass. The CLI labels these extra results `[broader]`; JSON sets their `broader` field to true. `git whatelse explain PATH --broader` shows a candidate's score.
 
 Add `--broader-ranking pair-confidence` for the earlier rule. It requires 20% confidence with one changed path and orders the extra results by that pair. On the held-out benchmark it recovered 186 of 420 hidden files instead of 204, with 754 suggestions instead of 758. On 600 trials from five repositories that played no part in choosing the score, it recovered 252 instead of 266. Share it with `"broader-ranking": "pair-confidence"` in `.whatelse.json`. [Method and per-repository results](docs/benchmark.md#rank-broader-suggestions-by-similar-commits)
+
+Review and replay reports name the ranking method whenever broader suggestions are enabled.
 
 For an early review before staging, `--worktree` combines the index and working tree. It skips Git clean filters and can report extra changes for filtered paths. It includes submodule checkout changes. To review edits inside a submodule, run the command from that submodule.
 
@@ -455,7 +457,7 @@ Add the hook to `.pre-commit-config.yaml` to print the review before every commi
 ```yaml
 repos:
   - repo: https://github.com/cynkai/git-whatelse
-    rev: v0.51.0
+    rev: v0.52.0
     hooks:
       - id: git-whatelse
 ```
@@ -493,7 +495,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: cynkai/git-whatelse@v0.51.0
+      - uses: cynkai/git-whatelse@v0.52.0
         id: whatelse
 ```
 
@@ -519,7 +521,7 @@ In the checkout step, set `ref: ${{ github.event.pull_request.head.sha || github
 If the checkout step sets `path: source`, set `working-directory: source` on Git Whatelse. Use the checkout root relative to the workflow workspace. Focus patterns, candidate policy paths and suggested paths are relative to the selected repository. [GitHub checkout path examples](https://github.com/actions/checkout#checkout-multiple-repos-side-by-side)
 
 ```yaml
-      - uses: cynkai/git-whatelse@v0.51.0
+      - uses: cynkai/git-whatelse@v0.52.0
         with:
           working-directory: source
 ```
@@ -531,7 +533,7 @@ For a checkout of another repository, also supply `base` from that checkout and 
 Save a proposed policy such as `{"include-suggestions":["tests/**"]}` in `.github/whatelse-tests.json` in the checkout and pass its path to the Action.
 
 ```yaml
-      - uses: cynkai/git-whatelse@v0.51.0
+      - uses: cynkai/git-whatelse@v0.52.0
         id: whatelse
         with:
           compare-policies: '[".github/whatelse-tests.json"]'

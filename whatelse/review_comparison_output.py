@@ -6,7 +6,7 @@ import json
 from collections.abc import Callable
 from dataclasses import asdict
 
-from .analysis import BROADER_RANKING_LABELS, DEFAULT_BROADER_RANKING
+from .analysis import BROADER_RANKING_LABELS
 from .policy import Policy
 from .review import Review
 from .review_comparison import CandidateReview, ReviewComparison
@@ -71,7 +71,6 @@ def _policy_lines(policy: Policy, quote: Callable[[str], str]) -> list[str]:
             + (
                 f", ranked by {BROADER_RANKING_LABELS[policy.broader_ranking]}."
                 if policy.broader
-                and policy.broader_ranking != DEFAULT_BROADER_RANKING
                 else "."
             )
         )

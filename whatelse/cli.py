@@ -22,6 +22,7 @@ from .analysis import (
     BROADER_RANKING_LABELS,
     BROADER_RANKINGS,
     DEFAULT_BROADER_RANKING,
+    BroaderRanking,
     Settings,
     Suggestion,
     TriggerExplanation,
@@ -81,6 +82,10 @@ def visible(value: str) -> str:
 def show_review_focus(patterns: tuple[str, ...], matched: int, total: int) -> None:
     labels = ", ".join(ascii(pattern) for pattern in patterns)
     print(f"Focus patterns {labels} matched {matched} of {total} changed paths.")
+
+
+def _show_broader_ranking(ranking: BroaderRanking) -> None:
+    print(f"Broader suggestions are ranked by {BROADER_RANKING_LABELS[ranking]}.")
 
 
 def show_review(result: Review) -> None:
@@ -216,7 +221,7 @@ def print_explanation(
         report_settings = asdict(settings)
         if not settings.include_suggestions:
             del report_settings["include_suggestions"]
-        if settings.broader_ranking == DEFAULT_BROADER_RANKING:
+        if not settings.broader and settings.broader_ranking == DEFAULT_BROADER_RANKING:
             del report_settings["broader_ranking"]
         report_outcome = asdict(result)
         if not all_triggers:
@@ -284,6 +289,8 @@ def print_explanation(
     print(
         f"{snapshot.scope.capitalize()} review | {eligible} eligible historical commits"
     )
+    if settings.broader:
+        _show_broader_ranking(settings.broader_ranking)
     if focus_paths is not None:
         show_review_focus(focus_patterns, len(focus_paths), len(snapshot.changed))
     if pair:
@@ -730,7 +737,7 @@ def show_config(policy: Policy, source: str | None, *, as_json: bool) -> None:
     settings = {key.replace("_", "-"): value for key, value in asdict(policy).items()}
     if not policy.include_suggestions:
         del settings["include-suggestions"]
-    if policy.broader_ranking == DEFAULT_BROADER_RANKING:
+    if not policy.broader and policy.broader_ranking == DEFAULT_BROADER_RANKING:
         del settings["broader-ranking"]
     if as_json:
         print(json.dumps({"source": source, "settings": settings}, indent=2))
@@ -959,7 +966,7 @@ def _run(
             report["exclude_suggestions"] = policy.exclude_suggestions
         if policy.include_suggestions:
             report["include_suggestions"] = policy.include_suggestions
-        if policy.broader and policy.broader_ranking != DEFAULT_BROADER_RANKING:
+        if policy.broader:
             report["broader_ranking"] = policy.broader_ranking
         print(json.dumps(report, indent=2))
     else:
@@ -974,7 +981,6 @@ def _run(
             print(
                 f"Suggestion inclusion patterns applied  {len(policy.include_suggestions)}"
             )
-        if policy.broader and policy.broader_ranking != DEFAULT_BROADER_RANKING:
-            label = BROADER_RANKING_LABELS[policy.broader_ranking]
-            print(f"Broader suggestions are ranked by {label}.")
+        if policy.broader:
+            _show_broader_ranking(policy.broader_ranking)
     return 0
