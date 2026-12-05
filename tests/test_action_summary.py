@@ -870,7 +870,14 @@ class ActionSummaryTests(unittest.TestCase):
         # Given a long suggestion that cannot fit beside the truncation notice.
         suggestion = Suggestion(
             "tests/" + "x" * 400 + ".py",
-            "parser.py", 3, 4, 3, 10, 0.75, 2.5, ("a" * 40,),
+            "parser.py",
+            3,
+            4,
+            3,
+            10,
+            0.75,
+            2.5,
+            ("a" * 40,),
         )
         tip = "b" * 64
         review = Review("branch", tip, 10, False, ["parser.py"], [suggestion])
@@ -893,7 +900,7 @@ class ActionSummaryTests(unittest.TestCase):
             content = summary.read_bytes()
             self.assertTrue(content.startswith(prefix))
             self.assertLessEqual(len(content), 1024 * 1024)
-            notice = content[len(prefix):].decode("utf-8")
+            notice = content[len(prefix) :].decode("utf-8")
             self.assertIn(tip, notice)
             self.assertNotIn(suggestion.path, notice)
 
