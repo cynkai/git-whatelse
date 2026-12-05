@@ -16,7 +16,12 @@ from .replay_markdown import (
     top_curve_lines,
 )
 from .replay_markdown_details import details_table, diagnosis_cell, paths_cell
-from .replay_policies import PolicyComparisons, ReplayOptions, fraction
+from .replay_policies import (
+    PolicyComparisons,
+    ReplayOptions,
+    evaluate_criteria,
+    fraction,
+)
 from .replay_run import ReplayProfile
 from .review_markdown import code, commit_reference, normalize_repository_url
 
@@ -398,4 +403,19 @@ def render_replay_comparison_markdown(
             )
         if options.details and comparison.details is not None:
             lines.extend(_trial_details_lines(comparison, options))
+    criteria = evaluate_criteria(result, options)
+    if criteria is not None:
+        verdict = "Passed" if criteria.passed else "Failed"
+        if not criteria.evaluated:
+            verdict = "Not evaluated (insufficient sample)"
+        lines.extend(["", "#### Acceptance criteria", "", verdict, ""])
+        for label, limit in (
+            ("Minimum trials", criteria.min_trials),
+            ("Minimum net hits", criteria.min_net_hits),
+            ("Maximum lost hits", criteria.max_lost_hits),
+        ):
+            if limit is not None:
+                lines.append(f"- {label} {limit}")
+        for failure in criteria.failures:
+            lines.extend(["", code(failure)])
     return "\n".join(lines).rstrip() + "\n"

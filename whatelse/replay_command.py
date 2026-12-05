@@ -14,6 +14,7 @@ from .replay_markdown import render_replay_markdown
 from .replay_policies import (
     PolicyComparisons,
     ReplayOptions,
+    evaluate_criteria,
     fraction,
     include_similarity_threshold,
     print_comparisons,
@@ -38,54 +39,14 @@ def show_replay(result: Replay, top: int) -> None:
 
 
 def _criteria_exit_code(result: PolicyComparisons, options: ReplayOptions) -> int:
-    """Evaluate optional inclusive criteria after the complete paired report."""
-    if (
-        options.min_net_hits is None
-        and options.max_lost_hits is None
-        and options.min_trials is None
-    ):
+    """Use the same criteria evaluation as the archived report."""
+    criteria = evaluate_criteria(result, options)
+    if criteria is None:
         return 0
     sys.stdout.flush()
-    trials = result.comparisons[0].trials
-    if not trials:
-        print(
-            "git whatelse: replay criteria could not be evaluated (no trials selected).",
-            file=sys.stderr,
-        )
-        return 1
-    if options.min_trials is not None and trials < options.min_trials:
-        noun = "trial" if trials == 1 else "trials"
-        print(
-            "git whatelse: replay criteria could not be evaluated "
-            f"(selected {trials} {noun}, below minimum {options.min_trials}).",
-            file=sys.stderr,
-        )
-        return 1
-    labels = (
-        tuple(ascii(str(path)) for path in options.compare_policies)
-        if options.compare_policies
-        else (f"--compare {options.compare}",)
-    )
-    failed = False
-    for comparison, label in zip(result.comparisons, labels, strict=True):
-        reasons: list[str] = []
-        net_hits = comparison.gained - comparison.lost
-        if options.min_net_hits is not None and net_hits < options.min_net_hits:
-            reasons.append(f"net hits {net_hits} below minimum {options.min_net_hits}")
-        if (
-            options.max_lost_hits is not None
-            and comparison.lost > options.max_lost_hits
-        ):
-            reasons.append(
-                f"lost hits {comparison.lost} above maximum {options.max_lost_hits}"
-            )
-        if reasons:
-            failed = True
-            print(
-                f"git whatelse: replay criteria failed for {label} ({', '.join(reasons)}).",
-                file=sys.stderr,
-            )
-    return int(failed)
+    for failure in criteria.failures:
+        print(failure, file=sys.stderr)
+    return int(not criteria.passed)
 
 
 def print_replay(

@@ -53,6 +53,74 @@ class PolicyComparisons:
     policy_source: str | None
 
 
+@dataclass(frozen=True, slots=True)
+class ReplayCriteria:
+    min_net_hits: int | None
+    max_lost_hits: int | None
+    min_trials: int | None
+    evaluated: bool
+    passed: bool
+    failures: tuple[str, ...]
+
+
+def evaluate_criteria(
+    result: PolicyComparisons, options: ReplayOptions
+) -> ReplayCriteria | None:
+    """Evaluate shared sample sufficiency before any candidate hit limits."""
+    if all(
+        limit is None
+        for limit in (options.min_net_hits, options.max_lost_hits, options.min_trials)
+    ):
+        return None
+    trials = result.comparisons[0].trials
+    failures: list[str] = []
+    evaluated = True
+    if not trials:
+        evaluated = False
+        failures.append(
+            "git whatelse: replay criteria could not be evaluated (no trials selected)."
+        )
+    elif options.min_trials is not None and trials < options.min_trials:
+        evaluated = False
+        noun = "trial" if trials == 1 else "trials"
+        failures.append(
+            "git whatelse: replay criteria could not be evaluated "
+            f"(selected {trials} {noun}, below minimum {options.min_trials})."
+        )
+    else:
+        labels = (
+            tuple(ascii(str(path)) for path in options.compare_policies)
+            if options.compare_policies
+            else (f"--compare {options.compare}",)
+        )
+        for comparison, label in zip(result.comparisons, labels, strict=True):
+            reasons: list[str] = []
+            net_hits = comparison.gained - comparison.lost
+            if options.min_net_hits is not None and net_hits < options.min_net_hits:
+                reasons.append(
+                    f"net hits {net_hits} below minimum {options.min_net_hits}"
+                )
+            if (
+                options.max_lost_hits is not None
+                and comparison.lost > options.max_lost_hits
+            ):
+                reasons.append(
+                    f"lost hits {comparison.lost} above maximum {options.max_lost_hits}"
+                )
+            if reasons:
+                failures.append(
+                    f"git whatelse: replay criteria failed for {label} ({', '.join(reasons)})."
+                )
+    return ReplayCriteria(
+        min_net_hits=options.min_net_hits,
+        max_lost_hits=options.max_lost_hits,
+        min_trials=options.min_trials,
+        evaluated=evaluated,
+        passed=not failures,
+        failures=tuple(failures),
+    )
+
+
 REPLAY_STATUS_LABELS: dict[ReplayStatus, str] = {
     "recommended": "Recovered in the shortlist",
     "untracked": "Absent from the first parent",
@@ -273,6 +341,9 @@ def print_comparisons(result: PolicyComparisons, options: ReplayOptions) -> None
             report["focus_triggers"] = True
         if options.hidden_path_patterns:
             report["hidden_path_patterns"] = list(options.hidden_path_patterns)
+        criteria = evaluate_criteria(result, options)
+        if criteria is not None:
+            report["criteria"] = asdict(criteria)
         print(json.dumps(report, indent=2))
     else:
         show_trial_filters(options)
