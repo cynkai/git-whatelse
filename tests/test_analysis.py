@@ -2,10 +2,13 @@
 
 import unittest
 from dataclasses import replace
+from itertools import product
 from unittest.mock import patch
 
 from whatelse import analysis
 from whatelse.analysis import (
+    BROADER_MIN_SIMILARITY,
+    BROADER_RANKINGS,
     Commit,
     Explanation,
     Replay,
@@ -251,6 +254,95 @@ class RankingTests(unittest.TestCase):
         self.assertEqual([(row.path, row.together) for row in result], [("good", 3)])
         self.assertEqual(
             rank(history, {"a"}, None, Settings(broader=True, min_lift=2)), []
+        )
+
+    def test_similar_commit_scores_weight_overlap_and_commit_size(self) -> None:
+        history = history_of("a b c", "a x", "b x y z", "c")
+        index = analysis._index_history(history, Settings())
+
+        scores = index.similarity({"a", "b"}, {"a", "b"})
+        focused = index.similarity({"a", "b"}, {"a"})
+
+        # Weights 2*2/3, 1/2 and 1/4 sum to 25/12. The prior adds one commit
+        # at each candidate's overall rate: 2/4 for c and x, 1/4 for y and z.
+        expected = {"c": 22 / 37, "x": 15 / 37, "y": 6 / 37, "z": 6 / 37}
+        self.assertEqual(scores.keys(), expected.keys())
+        for path, value in expected.items():
+            self.assertAlmostEqual(scores[path], value)
+        # Only commits touching a focused trigger count. Changed b stays out.
+        self.assertEqual(focused.keys(), {"c", "x"})
+        self.assertAlmostEqual(focused["c"], 5 / 11)
+        self.assertAlmostEqual(focused["x"], 6 / 11)
+
+    def test_similar_commit_ranking_replaces_only_the_broader_rule(self) -> None:
+        history = history_of(
+            "a b both",
+            "a b both",
+            *("c p",) * 3,
+            *("a bulk g1 g2 g3 g4 g5 g6",) * 3,
+            *("a",) * 10,
+            *("b",) * 9,
+            *("noise",) * 3,
+        )
+        changed = {"a", "b", "c"}
+        similar = Settings(broader=True, broader_ranking="similar-commits")
+
+        pair_result = rank(history, changed, None, Settings(broader=True))
+        similar_result = rank(history, changed, None, similar)
+
+        self.assertEqual(
+            [(row.path, row.broader) for row in pair_result],
+            [("p", False), ("bulk", True), ("g1", True)],
+        )
+        self.assertEqual(similar_result[:1], pair_result[:1])
+        self.assertEqual(
+            [(row.path, row.trigger, row.together) for row in similar_result],
+            [("p", "c", 3), ("both", "b", 2)],
+        )
+        # Two small commits touched a, b and both. Each pair stays below 20%.
+        self.assertTrue(similar_result[1].broader)
+        self.assertLess(similar_result[1].confidence, 0.20)
+        self.assertEqual(
+            rank(history, changed, None, replace(similar, broader=False)),
+            rank(history, changed, None, Settings()),
+        )
+
+        candidates = {"both", "bulk", "p", "g1"}
+        accepted = explain(history, changed, candidates, similar, "both")
+        rejected = explain(history, changed, candidates, similar, "bulk")
+        self.assertEqual((accepted.status, accepted.rank), ("recommended", 2))
+        # Commit weights: 2 * 4/3 + 3 * 1/2 + 3 * 1/8 + 19 single-path commits.
+        self.assertAlmostEqual(accepted.similarity, (8 / 3 + 2 / 30) / (565 / 24 + 1))
+        self.assertEqual(rejected.status, "below_threshold")
+        self.assertLess(rejected.similarity, BROADER_MIN_SIMILARITY)
+        self.assertEqual(rejected.failed_thresholds, ("min-confidence",))
+        pair_explanation = explain(
+            history, changed, candidates, Settings(broader=True), "both"
+        )
+        self.assertIsNone(pair_explanation.similarity)
+
+    def test_similar_commit_ranking_orders_broader_candidates_by_score(self) -> None:
+        history = history_of(
+            "a pairwise",
+            "a pairwise",
+            "a b shared",
+            "a b shared",
+            *("b",) * 3,
+            *("noise",) * 4,
+        )
+        changed = {"a", "b"}
+        pair_order = rank(history, changed, None, Settings(broader=True, top=2))
+        similar = Settings(broader=True, top=2, broader_ranking="similar-commits")
+        similar_order = rank(history, changed, None, similar)
+
+        self.assertEqual([row.path for row in pair_order], ["pairwise", "shared"])
+        self.assertEqual([row.path for row in similar_order], ["shared", "pairwise"])
+        self.assertTrue(all(row.broader for row in similar_order))
+        index = analysis._index_history(history, similar)
+        qualifying = index._qualifying(changed, None)
+        self.assertEqual(
+            [qualifying.position(row.path) for row in similar_order],
+            [(row, position) for position, row in enumerate(similar_order, 1)],
         )
 
     def test_exclusion_leaves_triggers_scores_and_bulk_threshold_intact(self) -> None:
@@ -753,16 +845,17 @@ class ReplayTests(unittest.TestCase):
             "noise",
             "noise2",
         )
-        settings = Settings(
-            top=1,
-            broader=True,
-            min_lift=0,
-            include_suggestions=("a", "b", "keep", "excluded", "untracked"),
-            exclude_suggestions=("excluded",),
-        )
         tracked = {"a", "b", "keep", "excluded", "visible", "noise", "noise2"}
-        for lookback in (None, 4):
-            with self.subTest(lookback=lookback):
+        for ranking, lookback in product(BROADER_RANKINGS, (None, 4)):
+            settings = Settings(
+                top=1,
+                broader=True,
+                min_lift=0,
+                include_suggestions=("a", "b", "keep", "excluded", "untracked"),
+                exclude_suggestions=("excluded",),
+                broader_ranking=ranking,
+            )
+            with self.subTest(ranking=ranking, lookback=lookback):
                 curve = replay(
                     history,
                     settings,

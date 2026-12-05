@@ -151,7 +151,11 @@ def render_replay_markdown(
             f"Minimum support {policy.min_support} · minimum confidence {policy.min_confidence} · "
             f"minimum lift {policy.min_lift} · maximum files {policy.max_files}."
         ),
-        "Broader suggestions enabled."
+        (
+            "Broader suggestions enabled, ranked by similar earlier commits."
+            if policy.broader_ranking == "similar-commits"
+            else "Broader suggestions enabled."
+        )
         if policy.broader
         else "Broader suggestions disabled.",
     ]

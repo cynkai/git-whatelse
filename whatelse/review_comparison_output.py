@@ -60,7 +60,12 @@ def _policy_lines(policy: Policy, quote: Callable[[str], str]) -> list[str]:
         (
             f"Top {policy.top} with minimum support {policy.min_support}, "
             f"confidence {policy.min_confidence} and lift {policy.min_lift}. "
-            f"Broader suggestions {'on' if policy.broader else 'off'}."
+            f"Broader suggestions {'on' if policy.broader else 'off'}"
+            + (
+                ", ranked by similar earlier commits."
+                if policy.broader and policy.broader_ranking == "similar-commits"
+                else "."
+            )
         )
     ]
     if policy.include_suggestions:

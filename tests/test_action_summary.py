@@ -1492,7 +1492,31 @@ class ActionSummaryTests(unittest.TestCase):
                 text=True,
             )
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn("Broader suggestion.", summary.read_text(encoding="utf-8"))
+            content = summary.read_text(encoding="utf-8")
+            self.assertIn("Broader suggestion.", content)
+            note = "Broader suggestions are ranked by similar earlier commits."
+            self.assertNotIn(note, content)
+
+            broader = {"WHATELSE_BROADER": "true", "WHATELSE_MIN_SUPPORT": "5"}
+            for ranking, noted in (
+                ("similar-commits", True),
+                ("pair-confidence", False),
+                ("", False),
+            ):
+                with self.subTest(ranking=ranking):
+                    summary.write_text("")
+                    result = subprocess.run(
+                        [sys.executable, "-I", str(SCRIPT)],
+                        cwd=root,
+                        env={**env, **broader, "WHATELSE_BROADER_RANKING": ranking},
+                        check=False,
+                        capture_output=True,
+                        text=True,
+                    )
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    content = summary.read_text(encoding="utf-8")
+                    self.assertIn("Broader suggestion.", content)
+                    self.assertEqual(note in content, noted)
 
             summary.write_text("existing\n")
             result = subprocess.run(
@@ -1576,6 +1600,33 @@ class ActionSummaryTests(unittest.TestCase):
             self.assertEqual(result.returncode, 2)
             self.assertIn("follow-renames input must be true or false", result.stderr)
             self.assertEqual(summary.read_text(encoding="utf-8"), "existing\n")
+
+    def test_broader_ranking_input_accepts_only_named_rankings(self) -> None:
+        for value in ("similar-commits --top=99", "Similar-Commits", "lift"):
+            with self.subTest(value=value), TemporaryDirectory() as temporary:
+                summary = Path(temporary) / "summary.md"
+                summary.write_text("existing\n")
+                env = demo_environment()
+                env.update(
+                    WHATELSE_BASE="HEAD",
+                    WHATELSE_BROADER_RANKING=value,
+                    GITHUB_SERVER_URL="https://github.com",
+                    GITHUB_REPOSITORY="example/project",
+                    GITHUB_STEP_SUMMARY=str(summary),
+                )
+                result = subprocess.run(
+                    [sys.executable, "-I", str(SCRIPT)],
+                    env=env,
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(result.returncode, 2)
+                self.assertIn(
+                    "broader-ranking input must be pair-confidence or similar-commits",
+                    result.stderr,
+                )
+                self.assertEqual(summary.read_text(encoding="utf-8"), "existing\n")
 
     def test_policy_source_is_escaped_and_optional(self) -> None:
         source = "base:</code>[policy](https://other.invalid)\n<script>"

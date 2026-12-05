@@ -39,6 +39,8 @@ git whatelse replay --trials 30      # 과거 커밋에서 추천 적중률 확�
 
 `--broader`는 기본 추천 뒤에 남은 자리만 채웁니다. 추가 후보는 공동 변경 2회와 동반 수정 비율 20% 이상이어야 하며 같은 리프트 기준을 통과해야 합니다. 공개 저장소 7개의 커밋 420개를 평가했을 때 상위 3개 적중은 119회에서 186회로, 전체 표시 후보는 274개에서 754개로 늘었습니다. [벤치마크와 재현 방법](docs/benchmark.md)
 
+`--broader-ranking similar-commits`를 함께 쓰면 추가 후보를 파일 한 쌍이 아니라 변경 전체와 비슷한 과거 커밋으로 고릅니다. 바뀐 경로를 더 많이 공유한 커밋은 크게, 경로가 많은 대형 커밋은 작게 반영합니다. 이 점수가 20% 비율 기준을 대신하고 추가 후보의 순서를 정하며, 기본 추천은 그대로입니다. 같은 420회 평가에서 적중은 186회에서 204회로 늘었고 표시 후보는 754개에서 758개였습니다. 팀 정책에서는 `"broader-ranking": "similar-commits"`, Action에서는 `broader-ranking: 'similar-commits'` 입력을 사용합니다. `git whatelse explain PATH --broader --broader-ranking similar-commits`로 후보의 점수를 볼 수 있습니다. [점수 계산과 저장소별 결과](docs/benchmark.md#rank-broader-suggestions-by-similar-commits)
+
 PR에서는 작업 요약에서 근거 커밋을 바로 열 수 있고, Action 입력으로 로컬과 같은 기준을 설정할 수 있습니다. [GitHub Actions 설정](README.md#use-in-a-pull-request)
 
 부분 체크아웃에 기준 커밋의 `.whatelse.json` 파일 내용이 없으면 `filter`와 `sparse-checkout` 없이 새로 체크아웃합니다. 공유 정책을 건너뛰려면 `use-config: 'false'`를 설정합니다. [GitHub checkout 입력](https://github.com/actions/checkout#usage)
@@ -58,6 +60,10 @@ Action에 `compare-policies: '[".github/whatelse-tests.json"]'`를 지정하면 
 `--focus 'src/**'`를 쓰면 소스 변경을 기준으로 추천을 계산합니다. 다른 디렉터리의 테스트나 문서도 후보가 될 수 있고, 이미 수정한 파일은 전체 변경 목록을 기준으로 추천에서 제외합니다. 같은 패턴을 `explain`에 쓰거나 Action의 `focus: '["src/**"]'` 입력에 지정할 수 있습니다. [경로 예시](README.md#focus-on-part-of-a-change)
 
 `--follow-renames`는 Git이 내용이 동일하다고 판정한 이동을 따라갑니다. 추천 파일은 현재 경로로 표시하고 근거에서 볼 수 있는 이전 경로를 함께 보여줍니다. PyPA Packaging이 `src/`로 옮긴 커밋에서 이동 후 `version.py`를 편집하는 상황을 재현했을 때, 예전 수정 25회 중 15회 함께 바뀐 `tests/test_version.py`를 복원했습니다. PR에서는 Action의 `follow-renames: 'true'`로 켤 수 있습니다. [적용 범위와 재현 명령](README.md#keep-evidence-after-a-move)
+
+## 커밋할 때마다 확인하기
+
+[pre-commit](https://pre-commit.com/)을 쓰면 커밋할 때마다 검토 결과를 출력할 수 있습니다. `.pre-commit-config.yaml`의 `repos`에 `repo: https://github.com/cynkai/git-whatelse`, `rev: v0.39.0`과 훅 `id: git-whatelse`를 추가합니다. 추천이 있어도 커밋을 막지 않고, 정책 파일이 잘못됐거나 Git 오류가 나면 커밋을 멈춥니다. pre-commit 없이 쓰려면 `#!/bin/sh`와 `exec git whatelse` 두 줄을 `.git/hooks/pre-commit`에 저장하고 실행 권한을 줍니다. `git commit -a`나 `git commit PATH`로 커밋해도 실제로 커밋할 경로만 검토합니다. [설정 예시](README.md#check-each-commit)
 
 ## 팀 추천 기준 공유하기
 
@@ -190,6 +196,6 @@ git whatelse replay --compare-policy top-five.json --compare-policy confidence-5
   --broader --tracked-only --lookback 150 --trials 60
 ```
 
-`--compare-policy`는 저장소 정책과 명령줄 옵션을 적용한 기준 설정에 후보 JSON 파일의 항목만 덮어씁니다. 후보 파일은 명령을 실행한 디렉터리를 기준으로 읽습니다. `--revision`을 지정하면 기준 정책은 해당 커밋에서 가져옵니다. 후보 파일은 `top`, `min-support`, `min-confidence`, `min-lift`, `broader`, `exclude-suggestions`, `include-suggestions`를 바꿀 수 있습니다.
+`--compare-policy`는 저장소 정책과 명령줄 옵션을 적용한 기준 설정에 후보 JSON 파일의 항목만 덮어씁니다. 후보 파일은 명령을 실행한 디렉터리를 기준으로 읽습니다. `--revision`을 지정하면 기준 정책은 해당 커밋에서 가져옵니다. 후보 파일은 `top`, `min-support`, `min-confidence`, `min-lift`, `broader`, `broader-ranking`, `exclude-suggestions`, `include-suggestions`를 바꿀 수 있습니다.
 
 `--compare-policy`를 반복하면 후보마다 같은 기준과 평가 표본으로 비교합니다. 후보가 둘 이상이면 JSON의 `candidates` 배열에 입력 순서대로 적용 설정과 적중 증감을 표시합니다. `--details --json`으로 평가 회차별 추천 목록을 확인할 수 있습니다. [정책 비교 재현과 결과](docs/benchmark.md#compare-a-proposed-ranking-policy)

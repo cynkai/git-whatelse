@@ -1,6 +1,6 @@
 # How often does broader review recover a hidden file?
 
-Across seven public Git repositories, the default review recovered **119 of 420** hidden paths in its top three. Broader review recovered **186 of 420**. It showed more candidates, from **274** with the default to **754** with broader review. The historical-frequency baseline recovered **105 of 420** and used all **1,260** slots.
+Across seven public Git repositories, the default review recovered **119 of 420** hidden paths in its top three. Broader review recovered **186 of 420**. It showed more candidates, from **274** with the default to **754** with broader review. The historical-frequency baseline recovered **105 of 420** and used all **1,260** slots. An opt-in ranking of broader suggestions by similar earlier commits recovered **204 of 420** with **758** candidates. [Similar-commit ranking](#rank-broader-suggestions-by-similar-commits)
 
 | Repository and pinned revision | Default hits | Frequency hits | Broader hits |
 | --- | ---: | ---: | ---: |
@@ -93,6 +93,39 @@ git -C click whatelse replay --compare broader --no-config \
 ```
 
 Use `--compare tracked-only --broader` or `--compare follow-renames --broader` for the other rows.
+
+## Rank broader suggestions by similar commits
+
+`--broader-ranking similar-commits` changes which extra candidates broader review adds and their order. Default recommendations come first as before. An extra candidate still needs two joint changes with a changed path and the lift threshold.
+
+The pair rule asks whether one changed path predicts the candidate. The similar-commit score asks how often the candidate changed in earlier commits that resemble the whole change. Each eligible commit that touched a changed path counts once. Its weight is the number of changed paths it touched, squared, divided by the number of paths in that commit. A candidate's score is its share of the total weight, plus one more commit's weight at the candidate's overall change rate to temper small samples. Extra candidates need a score of at least 0.075 instead of 20% pair confidence and are sorted by score. In a focused review, or a replay with `--focus-triggers`, only the matching changed paths count.
+
+The weighting and the 0.075 floor were chosen on the 420 development trials before the 420 held-out trials were scored. On the development trials the ranking recovered 200 hidden files instead of 181, with 761 suggestions on each side.
+
+| Repository | Pair-confidence hits | Similar-commit hits | Gained | Lost | Suggestions displayed |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Pallets Click | 18/60 | 21/60 | 3 | 0 | 163 → 166 |
+| PyPA Packaging | 43/60 | 46/60 | 4 | 1 | 131 → 133 |
+| Pallets Jinja | 30/60 | 29/60 | 4 | 5 | 141 → 136 |
+| Requests | 20/60 | 25/60 | 6 | 1 | 103 → 106 |
+| GitHub CLI | 32/60 | 33/60 | 1 | 0 | 75 → 73 |
+| ripgrep | 16/60 | 23/60 | 7 | 0 | 83 → 98 |
+| Prettier | 27/60 | 27/60 | 0 | 0 | 58 → 46 |
+| All seven | 186/420 | 204/420 | 25 | 7 | 754 → 758 |
+
+With tracked candidates the totals are 189 and 206 of 420. With exact renames as well they are 191 and 207. Jinja lost one hit overall, so compare both rankings on your own history before sharing the setting.
+
+In one ripgrep trial the visible edit touched `CHANGELOG.md` and `crates/ignore/src/walk.rs`. The hidden `crates/ignore/src/dir.rs` changed in 3 of the 29 earlier commits that edited `CHANGELOG.md`, so its 10% pair confidence missed the broader floor. Those three commits touched two, three and six paths, and the six-path commit also changed `walk.rs`. The file scored 0.085 and ranked second, after `tests/regression.rs`, which both rankings suggested first. [Held-out commit](https://github.com/BurntSushi/ripgrep/commit/68b3c9e0d95950cfc835fb07924457919a4ec07d)
+
+```sh
+printf '%s\n' '{"broader-ranking":"similar-commits"}' > similar-commits.json
+git -C click whatelse replay --no-config --broader \
+  --compare-policy "$PWD/similar-commits.json" \
+  --revision 08b803cf32ceb2ae6a772c62d5da42757a897d44 \
+  --history 1200 --lookback 150 --trials 60 --details --json
+```
+
+Add `--skip-trials 60` for the development sample, or `--tracked-only` or `--follow-renames` for the other candidate pools. Add `--diagnose` to see each hidden file's rank and evidence under both rankings. For a change in your working tree, `git whatelse explain PATH --broader --broader-ranking similar-commits` prints the candidate's score.
 
 ## Compare recommendation limits
 

@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TypeAlias
 
-from .analysis import Settings
+from .analysis import BROADER_RANKINGS, BroaderRanking, Settings
 from .path_patterns import PathPatternError, validate_patterns
 from .repository import read_policy_file
 
@@ -33,6 +33,7 @@ class Policy:
     follow_renames: bool = False
     exclude_suggestions: tuple[str, ...] = ()
     include_suggestions: tuple[str, ...] = ()
+    broader_ranking: BroaderRanking = "pair-confidence"
 
     def settings(self) -> Settings:
         return Settings(
@@ -44,6 +45,7 @@ class Policy:
             broader=self.broader,
             exclude_suggestions=self.exclude_suggestions,
             include_suggestions=self.include_suggestions,
+            broader_ranking=self.broader_ranking,
         )
 
 
@@ -85,6 +87,17 @@ def _boolean(values: dict[str, JsonValue], key: str, default: bool) -> bool:
     if not isinstance(value, bool):
         raise PolicyError(f"{key} must be true or false.")
     return value
+
+
+def _broader_ranking(
+    values: dict[str, JsonValue], default: BroaderRanking
+) -> BroaderRanking:
+    value = values.get("broader-ranking", default)
+    for ranking in BROADER_RANKINGS:
+        if value == ranking:
+            return ranking
+    choices = " or ".join(repr(item) for item in BROADER_RANKINGS)
+    raise PolicyError(f"broader-ranking must be {choices}.")
 
 
 def _patterns(
@@ -158,6 +171,7 @@ def _parse(raw: bytes, defaults: Policy, *, comparison: bool) -> Policy:
         "min-lift",
         "max-files",
         "broader",
+        "broader-ranking",
         "follow-renames",
         "exclude-suggestions",
         "include-suggestions",
@@ -170,8 +184,8 @@ def _parse(raw: bytes, defaults: Policy, *, comparison: bool) -> Policy:
     if comparison and restricted:
         raise PolicyError(
             f"Comparison policy cannot set {min(restricted)!r}. "
-            "Use top, min-support, min-confidence, min-lift, broader, include-suggestions, "
-            "or exclude-suggestions."
+            "Use top, min-support, min-confidence, min-lift, broader, broader-ranking, "
+            "include-suggestions, or exclude-suggestions."
         )
 
     confidence = _number(values, "min-confidence", defaults.min_confidence)
@@ -195,4 +209,5 @@ def _parse(raw: bytes, defaults: Policy, *, comparison: bool) -> Policy:
         include_suggestions=_patterns(
             values, "include-suggestions", defaults.include_suggestions
         ),
+        broader_ranking=_broader_ranking(values, defaults.broader_ranking),
     )

@@ -1,0 +1,10 @@
+- id: git-whatelse
+  name: git whatelse
+  description: Print files that usually change with the staged paths
+  entry: git-whatelse
+  language: python
+  pass_filenames: false
+  always_run: true
+  verbose: true
+  stages: [pre-commit]
+  minimum_pre_commit_version: '3.2.0'

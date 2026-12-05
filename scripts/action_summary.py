@@ -14,6 +14,7 @@ from typing import BinaryIO, Final
 from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from whatelse.analysis import BROADER_RANKINGS
 from whatelse.cli import main as cli_main
 from whatelse.repository import GitError, PartialClonePolicyError, Repository
 from whatelse.review import Review
@@ -330,6 +331,13 @@ def review_action() -> int:
                 command.append(f"--{flag}")
             if value == "false":
                 command.append(f"--no-{flag}")
+        ranking = os.environ.get("WHATELSE_BROADER_RANKING", "")
+        if ranking and ranking not in BROADER_RANKINGS:
+            choices = " or ".join(BROADER_RANKINGS)
+            message = f"The broader-ranking input must be {choices}."
+            raise ValueError(message)
+        if ranking:
+            command.append(f"--broader-ranking={ranking}")
         use_config = os.environ.get("WHATELSE_USE_CONFIG", "")
         if use_config not in ("", "true", "false"):
             message = "The use-config input must be true or false."
