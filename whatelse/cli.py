@@ -776,15 +776,19 @@ def main(
     *,
     markdown_writer: Callable[[str, Review], None] | None = None,
     comparison_writer: Callable[[str, ReviewComparison], None] | None = None,
+    comparison_policy_root: Path | None = None,
 ) -> int:
     """Run the command and handle an early close of the console output pipe."""
     if markdown_writer is not None or comparison_writer is not None:
         return _run(
-            argv, markdown_writer=markdown_writer, comparison_writer=comparison_writer
+            argv,
+            markdown_writer=markdown_writer,
+            comparison_writer=comparison_writer,
+            comparison_policy_root=comparison_policy_root,
         )
     try:
         try:
-            return _run(argv)
+            return _run(argv, comparison_policy_root=comparison_policy_root)
         finally:
             # Include buffered output and argparse's early --help exit.
             sys.stdout.flush()
@@ -815,6 +819,7 @@ def _run(
     *,
     markdown_writer: Callable[[str, Review], None] | None = None,
     comparison_writer: Callable[[str, ReviewComparison], None] | None = None,
+    comparison_policy_root: Path | None = None,
 ) -> int:
     escape_unencodable_output()
     parser = make_parser()
@@ -898,8 +903,9 @@ def _run(
                 )
                 return 0
             if args.compare_policy:
+                policy_directory = comparison_policy_root or Path()
                 candidates = tuple(
-                    (path, load_comparison_policy(path, policy))
+                    (path, load_comparison_policy(policy_directory / path, policy))
                     for path in args.compare_policy
                 )
                 snapshot = collect_review(
