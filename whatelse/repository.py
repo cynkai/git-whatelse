@@ -19,6 +19,10 @@ class GitError(Exception):
     """A repository could not be read or a revision could not be resolved."""
 
 
+class PartialClonePolicyError(GitError):
+    """The target policy blob is absent in a partial clone."""
+
+
 POLICY_PATH: Final = ".whatelse.json"
 POLICY_MAX_BYTES: Final = 64 * 1024
 
@@ -83,6 +87,7 @@ class WorktreeSnapshot:
     changed: set[str]
     unstaged_deleted: set[str]
     untracked: set[str]
+    intent_to_add: set[str] = field(default_factory=set)
 
 
 @dataclass(frozen=True, slots=True)
@@ -192,11 +197,27 @@ class Repository:
             or fields[1] != b"blob"
         ):
             raise GitError(f"{POLICY_PATH} at {revision} must be a regular file.")
-        oid = fields[2].decode("ascii")
-        size = int(self._git("cat-file", "-s", oid).stdout)
+        oid = fields[2]
+        object_size = self._git(
+            "cat-file", "--batch-check=%(objectsize)", input_data=oid + b"\n"
+        ).stdout.strip()
+        if object_size == oid + b" missing":
+            label = f"{POLICY_PATH} at {revision}"
+            if self.partial_clone():
+                raise PartialClonePolicyError(
+                    f"{label}: Policy blob is missing from this partial clone. "
+                    "Use an unfiltered clone or pass --no-config to skip shared policy."
+                )
+            raise GitError(
+                f"{label}: Policy blob is missing from the local object database. "
+                "Restore the object or use a complete checkout."
+            )
+        if not object_size.isdigit():
+            raise GitError(f"Could not read the size of {POLICY_PATH} at {revision}.")
+        size = int(object_size)
         if size > POLICY_MAX_BYTES:
             raise GitError(f"{POLICY_PATH} exceeds the 65536-byte size limit.")
-        data = self._git("cat-file", "blob", oid).stdout
+        data = self._git("cat-file", "blob", oid.decode("ascii")).stdout
         if len(data) != size:
             raise GitError(f"{POLICY_PATH} changed while it was being read.")
         return revision, data
@@ -205,6 +226,24 @@ class Repository:
         return (
             self._git("rev-parse", "--is-shallow-repository").stdout.strip() == b"true"
         )
+
+    def partial_clone(self) -> bool:
+        """Check the local promisor configuration without fetching objects."""
+        legacy = self._git(
+            "config", "--local", "--get", "extensions.partialClone", allow_missing=True
+        ).stdout.strip()
+        if legacy:
+            return True
+        remotes = self._git(
+            "config",
+            "--local",
+            "--null",
+            "--type=bool",
+            "--get-regexp",
+            r"^remote\..+\.promisor$",
+            allow_missing=True,
+        ).stdout
+        return any(entry.endswith(b"\ntrue") for entry in remotes.split(b"\0"))
 
     def staged(self) -> set[str]:
         return _paths(self._git("diff", "--cached", *_DIFF_OPTIONS, "--").stdout)
@@ -250,6 +289,7 @@ class Repository:
         changed: set[str] = set()
         deleted: set[str] = set()
         untracked: set[str] = set()
+        intent_to_add: set[str] = set()
         conflicts = {b"DD", b"UD", b"DU", b"AU", b"UA", b"AA", b"UU"}
         for record in raw.split(b"\0"):
             if not record:
@@ -260,15 +300,24 @@ class Repository:
             changed.add(path)
             if status == b"??":
                 untracked.add(path)
+            elif status == b" A":
+                intent_to_add.add(path)
             elif status[1:2] == b"D" and status not in conflicts:
                 deleted.add(path)
-        return WorktreeSnapshot(changed, deleted, untracked)
+        return WorktreeSnapshot(changed, deleted, untracked, intent_to_add)
 
     def worktree_moves(
-        self, snapshot: WorktreeSnapshot, *, staged_deletions: set[str] | None = None
+        self,
+        snapshot: WorktreeSnapshot,
+        *,
+        staged_deletions: set[str] | None = None,
+        staged_additions: set[str] | None = None,
     ) -> tuple[PathChange, ...]:
-        """Match missing tracked files to untracked files using regular Git blobs."""
-        if not snapshot.untracked:
+        """Match missing tracked files to added worktree paths by exact content."""
+        destinations = snapshot.untracked.union(
+            snapshot.intent_to_add, staged_additions or ()
+        )
+        if not destinations:
             return ()
         blobs = self._staged_deleted_blobs(staged_deletions) if staged_deletions else {}
         raw = (
@@ -322,7 +371,7 @@ class Repository:
             for path, oid in blobs.items()
             if oid in sizes
         }
-        return find_worktree_moves(self.root, deleted_blobs, snapshot.untracked)
+        return find_worktree_moves(self.root, deleted_blobs, destinations)
 
     def _staged_deleted_blobs(self, paths: set[str]) -> dict[str, bytes]:
         """Read HEAD blobs for staged deletions whose old files are gone."""

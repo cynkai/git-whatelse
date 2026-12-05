@@ -104,7 +104,7 @@ def _blob_hashes(
 def find_worktree_moves(
     root: Path,
     deleted_blobs: Mapping[str, tuple[str, int]],
-    untracked: set[str],
+    added_paths: set[str],
 ) -> tuple[PathChange, ...]:
     """Return exact raw-byte moves with one source and destination per blob."""
     sources: dict[str, list[str]] = defaultdict(list)
@@ -114,7 +114,7 @@ def find_worktree_moves(
     unique_sources = {
         oid: paths[0] for oid, paths in sources.items() if len(paths) == 1
     }
-    if not unique_sources or not untracked:
+    if not unique_sources or not added_paths:
         return ()
     sizes: dict[int, set[int]] = defaultdict(set)
     for source in unique_sources.values():
@@ -125,7 +125,7 @@ def find_worktree_moves(
     except (OSError, RuntimeError):
         return ()
     destinations: dict[str, list[str]] = defaultdict(list)
-    for destination in sorted(untracked):
+    for destination in sorted(added_paths):
         parts = _relative_parts(destination)
         if parts is None:
             continue

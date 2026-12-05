@@ -54,6 +54,11 @@ def replay_with_renames(
     """Project each earlier training window onto that trial's parent paths."""
     raw = [_raw_commit(commit) for commit in history]
     prepared = list(prepare_history(history))
+    # Projection and ranking only consult paths from the loaded history.
+    # Keep both spellings of each rename and skip untouched tree paths.
+    relevant_tracked = tracked_at_tip.intersection(
+        path for commit in raw for path in commit.paths
+    )
 
     def project(
         start: int, stop: int, parent_paths: frozenset[str]
@@ -66,7 +71,7 @@ def replay_with_renames(
         raw,
         settings,
         count,
-        tracked_at_tip=tracked_at_tip,
+        tracked_at_tip=relevant_tracked,
         details=details,
         lookback=lookback,
         skip_trials=skip_trials,

@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from whatelse.analysis import BROADER_RANKINGS
 from whatelse.cli import main as cli_main
-from whatelse.repository import GitError, Repository
+from whatelse.repository import GitError, PartialClonePolicyError, Repository
 from whatelse.review import Review
 from whatelse.review_comparison import CandidateReview, ReviewComparison
 from whatelse.review_markdown import code, normalize_repository_url
@@ -263,25 +263,38 @@ def main() -> int:
         return 2
 
 
-def explain_shallow_checkout(base: str) -> None:
-    """Add a checkout fix only when missing shallow history is confirmed."""
+def explain_incomplete_checkout(base: str, *, use_config: bool) -> None:
+    """Add checkout guidance when the failed review lacks local Git data."""
     try:
         repo = Repository.discover()
         shallow = repo.shallow()
     except GitError:
         return
-    if not shallow:
-        return
-    try:
-        repo.merge_base(base)
-    except GitError:
-        print(
-            "git whatelse action: This checkout is shallow and Git could not resolve "
-            "a common ancestor with the base input. Set fetch-depth: 0 on "
-            "actions/checkout for this checkout, and verify base names an available "
-            "commit or ref.",
-            file=sys.stderr,
-        )
+    if shallow:
+        try:
+            repo.merge_base(base)
+        except GitError:
+            print(
+                "git whatelse action: This checkout is shallow and Git could not resolve "
+                "a common ancestor with the base input. Set fetch-depth: 0 on "
+                "actions/checkout for this checkout, and verify base names an available "
+                "commit or ref.",
+                file=sys.stderr,
+            )
+            return
+    if use_config:
+        try:
+            if repo.partial_clone():
+                repo.branch_policy(base)
+        except PartialClonePolicyError:
+            print(
+                "git whatelse action: Use a fresh actions/checkout without filter or "
+                "sparse-checkout to include the base policy, or set use-config: 'false' "
+                "to skip shared policy.",
+                file=sys.stderr,
+            )
+        except GitError:
+            return
 
 
 def review_action() -> int:
@@ -373,7 +386,7 @@ def review_action() -> int:
             command, markdown_writer=append_review, comparison_writer=append_comparison
         )
         if status == 2:
-            explain_shallow_checkout(base)
+            explain_incomplete_checkout(base, use_config=use_config != "false")
         return status
     except (OSError, ValueError, KeyError) as error:
         print(f"git whatelse action: {str(error)!a}", file=sys.stderr)

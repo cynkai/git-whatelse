@@ -11,7 +11,7 @@
 Download the single-file CLI and run the built-in example. You need Python 3.10+ and Git 2.31+. The demo creates its own temporary repository and cleans it up when it finishes.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.38.0/git-whatelse.pyz
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.39.0/git-whatelse.pyz
 python3 git-whatelse.pyz demo
 ```
 
@@ -30,14 +30,14 @@ On your own repository, the evidence IDs open with `git show <id>`. The CLI read
 Install the Git subcommand with [uv](https://docs.astral.sh/uv/) or `pipx`. Git finds the installed `git-whatelse` executable on your PATH.
 
 ```sh
-uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.38.0'
+uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.39.0'
 ```
 
 For installation without an index, download the wheel from the release and install it locally. The release also provides `SHA256SUMS` for checking the wheel and the standalone executable.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.38.0/git_whatelse-0.38.0-py3-none-any.whl
-uv tool install --offline ./git_whatelse-0.38.0-py3-none-any.whl
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.39.0/git_whatelse-0.39.0-py3-none-any.whl
+uv tool install --offline ./git_whatelse-0.39.0-py3-none-any.whl
 ```
 
 | From a working tree | What you get |
@@ -166,7 +166,7 @@ Use `--follow-renames` with staged, working-tree or branch review. It follows ex
 
 Branch review traces exact moves through first-parent commits back to the merge base within the `--history` limit. For a base outside that chain or beyond the limit, it uses the exact moves in the base-to-HEAD diff. Branch commits establish path lineage, while evidence still comes from the base and its ancestors. Copies and moves with simultaneous content edits can start a fresh history. Replay can evaluate this policy by adding `--follow-renames`. [Git rename detection](https://git-scm.com/docs/git-diff#Documentation/git-diff.txt---find-renamesltngt)
 
-With `--worktree --follow-renames`, a move can link a missing tracked file to a single untracked regular file with identical raw bytes. If `git add -u` has staged only the deletion, the command uses the source recorded in `HEAD`. The match requires one source and one destination for that content. Both paths remain in the change list, and evidence uses the destination as the trigger. The command leaves the index untouched. Clean filters and line-ending conversion stay outside the raw-byte comparison, so transformed files may require staging for Git to recognize the move.
+With `--worktree --follow-renames`, a move can link a missing tracked file to a single added regular file with identical raw bytes. The destination can be untracked, marked with `git add -N`, or staged on its own. If `git add -u` has staged only the deletion, the command uses the source recorded in `HEAD`. The match requires one source and one destination for that content. Both paths remain in the change list, and evidence uses the destination as the trigger. The command leaves the index untouched. Clean filters and line-ending conversion stay outside the raw-byte comparison, so transformed files may require staging for Git to recognize the move.
 
 On a disposable Click checkout, moving `testing.py` before staging still recovers `tests/test_testing.py` and `docs/testing.md`. Each changed alongside it in six of ten earlier edits. The JSON report links `src/click/testing_moved.py` to `src/click/testing.py` in `previous_paths`. [Pinned Click revision](https://github.com/pallets/click/commit/08b803cf32ceb2ae6a772c62d5da42757a897d44)
 
@@ -461,6 +461,8 @@ The GitHub Action writes the same Markdown report and clickable evidence commits
 
 If a shallow checkout lacks a usable base, the Action explains how to use `fetch-depth: 0` and check the base ref. [GitHub checkout history options](https://github.com/actions/checkout#fetch-all-history-for-all-tags-and-branches)
 
+If a filtered checkout lacks the base revision's `.whatelse.json` blob, use a fresh checkout without `filter` or `sparse-checkout`. Set `use-config: 'false'` to skip shared policy when that matches your workflow. [GitHub checkout inputs](https://github.com/actions/checkout#usage)
+
 ```yaml
 name: Companion files
 on: pull_request
@@ -475,7 +477,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: cynkai/git-whatelse@v0.38.0
+      - uses: cynkai/git-whatelse@v0.39.0
         id: whatelse
 ```
 
@@ -501,7 +503,7 @@ In the checkout step, set `ref: ${{ github.event.pull_request.head.sha || github
 If the checkout step sets `path: source`, set `working-directory: source` on Git Whatelse. Use the checkout root relative to the workflow workspace. Focus patterns, candidate policy paths and suggested paths are relative to the selected repository. [GitHub checkout path examples](https://github.com/actions/checkout#checkout-multiple-repos-side-by-side)
 
 ```yaml
-      - uses: cynkai/git-whatelse@v0.38.0
+      - uses: cynkai/git-whatelse@v0.39.0
         with:
           working-directory: source
 ```
@@ -513,7 +515,7 @@ For a checkout of another repository, also supply `base` from that checkout and 
 Save a proposed policy such as `{"include-suggestions":["tests/**"]}` in `.github/whatelse-tests.json` in the checkout and pass its path to the Action.
 
 ```yaml
-      - uses: cynkai/git-whatelse@v0.38.0
+      - uses: cynkai/git-whatelse@v0.39.0
         id: whatelse
         with:
           compare-policies: '[".github/whatelse-tests.json"]'
@@ -575,6 +577,8 @@ SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" uv build --wheel --out-dir dist
 ```
 
 Set the distribution version in `whatelse/__init__.py`. The CLI and wheel metadata read the same version. [Setuptools dynamic version metadata](https://setuptools.pypa.io/en/stable/userguide/pyproject_config.html#dynamic-metadata)
+
+The standalone builder preserves an existing executable if writing the new archive fails.
 
 Build from a clean checkout to reproduce a release. The test workflow runs on pull requests, pushes to `main`, and version tags. It checks that both builds contain exactly the tracked Python modules from the checkout. For version tags, it also checks that the tag matches the wheel version and uploads the tested wheel, standalone executable, and `SHA256SUMS` under `git-whatelse-release`. Download that artifact from the successful tag run before publishing. [GitHub CLI artifact download](https://cli.github.com/manual/gh_run_download)
 

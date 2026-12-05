@@ -671,6 +671,65 @@ class RepositoryTests(unittest.TestCase):
 
         self.assertEqual(result.previous_paths, {})
 
+    def test_worktree_review_keeps_move_when_staging_its_destination(self) -> None:
+        old, new, companion = "src/old", "src/new", "tests/companion"
+        self.commit(old, companion)
+        self.commit(old, companion)
+        self.commit("unrelated")
+        (self.root / old).rename(self.root / new)
+        settings = Settings(min_support=1, min_lift=1.0)
+        for options in (("--intent-to-add",), ()):
+            with self.subTest(options=options):
+                self.git("add", *options, "--", new)
+                expected_delta = () if options else (PathChange("A", new),)
+                self.assertEqual(self.repo.staged_changes(), expected_delta)
+                index = self.root / ".git" / "index"
+                index_bytes = index.read_bytes()
+
+                result = inspect_diff(
+                    self.repo,
+                    settings,
+                    10,
+                    None,
+                    worktree=True,
+                    follow_renames=True,
+                    focus_patterns=(new,),
+                )
+
+                self.assertEqual(result.previous_paths, {new: [old]})
+                self.assertEqual(
+                    [(item.path, item.trigger) for item in result.suggestions],
+                    [(companion, new)],
+                )
+                self.assertEqual(index.read_bytes(), index_bytes)
+
+    def test_worktree_move_counts_staged_and_untracked_destinations_together(
+        self,
+    ) -> None:
+        self.commit("old")
+        (self.root / "old").rename(self.root / "staged")
+        self.git("add", "--", "staged")
+        (self.root / "untracked").write_bytes((self.root / "staged").read_bytes())
+
+        result = inspect_diff(
+            self.repo, Settings(), 10, None, worktree=True, follow_renames=True
+        )
+
+        self.assertEqual(result.previous_paths, {})
+
+    def test_worktree_move_needs_exact_bytes_at_a_staged_destination(self) -> None:
+        self.commit("old")
+        destination = self.root / "new"
+        (self.root / "old").rename(destination)
+        self.git("add", "--", "new")
+        destination.write_bytes(destination.read_bytes().upper())
+
+        result = inspect_diff(
+            self.repo, Settings(), 10, None, worktree=True, follow_renames=True
+        )
+
+        self.assertEqual(result.previous_paths, {})
+
     def test_worktree_move_skips_staged_deletion_still_present_and_ignored(
         self,
     ) -> None:

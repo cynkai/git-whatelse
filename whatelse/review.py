@@ -106,8 +106,11 @@ def collect_review(
         bridge = repo.branch_rename_deltas(tip, limit) if base is not None else None
         if worktree_snapshot is not None:
             staged_deletions = {change.path for change in delta if change.kind == "D"}
+            staged_additions = {change.path for change in delta if change.kind == "A"}
             moves = repo.worktree_moves(
-                worktree_snapshot, staged_deletions=staged_deletions
+                worktree_snapshot,
+                staged_deletions=staged_deletions,
+                staged_additions=staged_additions,
             )
             if moves:
                 candidates.update(move.path for move in moves)

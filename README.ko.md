@@ -9,7 +9,7 @@
 Python 3.10 이상과 Git 2.31 이상이 필요합니다. 데모는 임시 저장소를 만들고 실행 후 정리합니다.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.38.0/git-whatelse.pyz
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.39.0/git-whatelse.pyz
 python3 git-whatelse.pyz demo
 ```
 
@@ -18,7 +18,7 @@ python3 git-whatelse.pyz demo
 ## 내 저장소에서 사용하기
 
 ```sh
-uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.38.0'
+uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.39.0'
 git whatelse                        # 스테이징한 변경 검토
 git whatelse --worktree             # 스테이징 전 변경과 새 파일까지 검토
 git whatelse --worktree --focus 'src/**'  # 소스 변경을 기준으로 추천
@@ -29,7 +29,7 @@ git whatelse --json                 # 파일별 점수와 근거 커밋 출력
 git whatelse replay --trials 30      # 과거 커밋에서 추천 적중률 확인
 ```
 
-릴리스의 wheel 파일을 내려받아 `uv tool install --offline ./git_whatelse-0.38.0-py3-none-any.whl`로 설치할 수 있습니다. 릴리스의 `SHA256SUMS`에는 wheel과 단일 실행 파일의 체크섬이 함께 제공됩니다. [릴리스 파일](https://github.com/cynkai/git-whatelse/releases/tag/v0.38.0)
+릴리스의 wheel 파일을 내려받아 `uv tool install --offline ./git_whatelse-0.39.0-py3-none-any.whl`로 설치할 수 있습니다. 릴리스의 `SHA256SUMS`에는 wheel과 단일 실행 파일의 체크섬이 함께 제공됩니다. [릴리스 파일](https://github.com/cynkai/git-whatelse/releases/tag/v0.39.0)
 
 기본값은 최근 커밋 최대 500개, 공동 변경 3회 이상, 동반 수정 비율 60% 이상, 평소 빈도 대비 1.2배 이상입니다. 후보 파일은 세 개까지 보여줍니다. 근거가 충분하지 않으면 빈 목록을 반환합니다. 실제 수정이 필요한지는 해당 커밋과 현재 변경을 보고 판단할 수 있습니다.
 
@@ -42,6 +42,8 @@ git whatelse replay --trials 30      # 과거 커밋에서 추천 적중률 확�
 `--broader-ranking similar-commits`를 함께 쓰면 추가 후보를 파일 한 쌍이 아니라 변경 전체와 비슷한 과거 커밋으로 고릅니다. 바뀐 경로를 더 많이 공유한 커밋은 크게, 경로가 많은 대형 커밋은 작게 반영합니다. 이 점수가 20% 비율 기준을 대신하고 추가 후보의 순서를 정하며, 기본 추천은 그대로입니다. 같은 420회 평가에서 적중은 186회에서 204회로 늘었고 표시 후보는 754개에서 758개였습니다. 팀 정책에서는 `"broader-ranking": "similar-commits"`, Action에서는 `broader-ranking: 'similar-commits'` 입력을 사용합니다. `git whatelse explain PATH --broader --broader-ranking similar-commits`로 후보의 점수를 볼 수 있습니다. [점수 계산과 저장소별 결과](docs/benchmark.md#rank-broader-suggestions-by-similar-commits)
 
 PR에서는 작업 요약에서 근거 커밋을 바로 열 수 있고, Action 입력으로 로컬과 같은 기준을 설정할 수 있습니다. [GitHub Actions 설정](README.md#use-in-a-pull-request)
+
+부분 체크아웃에 기준 커밋의 `.whatelse.json` 파일 내용이 없으면 `filter`와 `sparse-checkout` 없이 새로 체크아웃합니다. 공유 정책을 건너뛰려면 `use-config: 'false'`를 설정합니다. [GitHub checkout 입력](https://github.com/actions/checkout#usage)
 
 병합 큐를 사용하면 워크플로에 `merge_group` 이벤트를 추가하고 해당 그룹의 헤드 SHA를 체크아웃합니다. Action은 이벤트의 기준 SHA로 그룹 전체의 변경을 검토합니다. `base`를 직접 지정하면 해당 값을 사용합니다. [병합 큐 설정 예시](README.md#review-a-merge-queue)
 
@@ -170,7 +172,7 @@ Markdown 비교 보고서에서 `--detail-outcome changed`를 지정하면 공�
 
 ## 과거 이름 변경을 반영해 평가하기
 
-`git whatelse --worktree --follow-renames`는 일반 파일을 옮긴 직후에도 이전 이름의 공동 변경 근거를 새 경로로 이어갑니다. 원본과 새 파일의 바이트가 정확히 같고 원본과 대상이 각각 하나일 때 연결합니다. `git add -u`로 삭제만 스테이징했다면 `HEAD`에서 원본을 찾습니다. 변경 목록에는 두 경로가 모두 남고 추천 근거에는 새 경로가 표시됩니다. [작업 트리 이름 변경 재현](README.md#keep-evidence-after-a-move)
+`git whatelse --worktree --follow-renames`는 일반 파일을 옮긴 직후에도 이전 이름의 공동 변경 근거를 새 경로로 이어갑니다. 원본과 새 파일의 바이트가 정확히 같고 원본과 대상이 각각 하나일 때 연결합니다. 새 파일을 `git add -N`으로 추가 예정으로 표시하거나 그 파일만 스테이징해도 연결합니다. `git add -u`로 삭제만 스테이징했다면 `HEAD`에서 원본을 찾습니다. 변경 목록에는 두 경로가 모두 남고 추천 근거에는 새 경로가 표시됩니다. [작업 트리 이름 변경 재현](README.md#keep-evidence-after-a-move)
 
 `git whatelse replay --follow-renames --lookback 150 --details --json`은 각 평가의 학습 구간에서 내용이 동일한 파일 이동을 따라갑니다. 후보는 해당 커밋의 첫 부모에서 추적하던 경로이며, 평가 대상과 가리는 파일은 기존과 같습니다. 이름 변경 반영은 명령에서 직접 켤 수 있습니다. [Packaging 사례와 공개 벤치마크](docs/benchmark.md#evaluate-exact-renames)
 
