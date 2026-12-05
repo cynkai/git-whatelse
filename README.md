@@ -11,7 +11,7 @@
 Download the single-file CLI and run the built-in example. You need Python 3.10+ and Git 2.31+. The demo creates its own temporary repository and cleans it up when it finishes.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.43.0/git-whatelse.pyz
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.44.0/git-whatelse.pyz
 python3 git-whatelse.pyz demo
 ```
 
@@ -30,14 +30,14 @@ On your own repository, the evidence IDs open with `git show <id>`. The CLI read
 Install the Git subcommand with [uv](https://docs.astral.sh/uv/) or `pipx`. Git finds the installed `git-whatelse` executable on your PATH.
 
 ```sh
-uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.43.0'
+uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.44.0'
 ```
 
 For installation without an index, download the wheel from the release and install it locally. The release also provides `SHA256SUMS` for checking the wheel and the standalone executable.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.43.0/git_whatelse-0.43.0-py3-none-any.whl
-uv tool install --offline ./git_whatelse-0.43.0-py3-none-any.whl
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.44.0/git_whatelse-0.44.0-py3-none-any.whl
+uv tool install --offline ./git_whatelse-0.44.0-py3-none-any.whl
 ```
 
 | From a working tree | What you get |
@@ -200,6 +200,8 @@ git whatelse --worktree --history 420 --follow-renames
 Run `git whatelse explain PATH` after staging a change. Add `--worktree` or `--base REF` to inspect the same scope as a regular review. Use Git paths relative to the repository root, even from a subdirectory. A leading `./` is optional, wildcard characters are literal, and `--` lets you pass a path beginning with a dash.
 
 The result distinguishes a recommended file from one that falls below the thresholds, qualifies beyond the result limit, matches an exclusion, or is already part of the change. It also reports untracked paths, an empty change and zero joint changes in the eligible history. When there is scored evidence, the CLI gives the observed counts and commit IDs. For a threshold miss involving several changed paths, it shows the pair that missed the fewest primary thresholds, with the usual score ordering as a tie-break.
+
+For `no_cochanges`, `candidate_commits` in JSON and the terminal count show how often the candidate itself appeared in the eligible window. Zero identifies a file that was absent from the evidence used for this review.
 
 ```sh
 git whatelse explain tests/test_parser.py
@@ -438,7 +440,9 @@ git whatelse replay --revision REF --lookback 150 --trials 30 \
 
 `--min-trials` requires a minimum number of evaluated trials after skipping and filtering. Use it on its own or with the hit limits. `--min-net-hits` sets the minimum for gained hits minus lost hits and accepts negative values. `--max-lost-hits` limits how many baseline hits a candidate can lose, even when it gains hits in other trials. Use these options with `--compare` or `--compare-policy`.
 
-The command writes the regular report to standard output and checks the sample size before checking candidate hit limits. A missed limit or an empty sample exits with status 1 and explains the result on standard error. Successful comparisons exit with status 0. Invalid input or Git errors use status 2. [Click CI check example](docs/benchmark.md#check-candidate-performance-in-ci)
+When a limit is supplied, JSON includes `criteria` with the configured limits, `evaluated`, `passed`, and `failures` matching standard error. An empty or insufficient sample sets both booleans to false and skips candidate hit checks. Markdown includes the same verdict and limits. Reports without limits retain their existing format.
+
+The command writes the report to standard output and checks the sample size before checking candidate hit limits. A missed limit or an empty sample exits with status 1 and explains the result on standard error. Successful comparisons exit with status 0. Invalid input or Git errors use status 2. [Click CI check example](docs/benchmark.md#check-candidate-performance-in-ci)
 
 ## Check each commit
 
@@ -447,7 +451,7 @@ Add the hook to `.pre-commit-config.yaml` to print the review before every commi
 ```yaml
 repos:
   - repo: https://github.com/cynkai/git-whatelse
-    rev: v0.43.0
+    rev: v0.44.0
     hooks:
       - id: git-whatelse
 ```
@@ -485,7 +489,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: cynkai/git-whatelse@v0.43.0
+      - uses: cynkai/git-whatelse@v0.44.0
         id: whatelse
 ```
 
@@ -511,7 +515,7 @@ In the checkout step, set `ref: ${{ github.event.pull_request.head.sha || github
 If the checkout step sets `path: source`, set `working-directory: source` on Git Whatelse. Use the checkout root relative to the workflow workspace. Focus patterns, candidate policy paths and suggested paths are relative to the selected repository. [GitHub checkout path examples](https://github.com/actions/checkout#checkout-multiple-repos-side-by-side)
 
 ```yaml
-      - uses: cynkai/git-whatelse@v0.43.0
+      - uses: cynkai/git-whatelse@v0.44.0
         with:
           working-directory: source
 ```
@@ -523,7 +527,7 @@ For a checkout of another repository, also supply `base` from that checkout and 
 Save a proposed policy such as `{"include-suggestions":["tests/**"]}` in `.github/whatelse-tests.json` in the checkout and pass its path to the Action.
 
 ```yaml
-      - uses: cynkai/git-whatelse@v0.43.0
+      - uses: cynkai/git-whatelse@v0.44.0
         id: whatelse
         with:
           compare-policies: '[".github/whatelse-tests.json"]'
