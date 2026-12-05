@@ -149,8 +149,20 @@ class Repository:
         """Resolve a revision or tag to its full commit object ID."""
         if not revision or "\0" in revision:
             raise GitError("Expected a Git revision.")
-        args = ("rev-parse", "--verify", "--end-of-options", revision + "^{commit}")
-        return self._git(*args).stdout.decode("ascii").strip()
+        result = self._git(
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            "--end-of-options",
+            revision + "^{commit}",
+            allow_missing=True,
+        )
+        if result.returncode:
+            raise GitError(
+                f"Could not resolve {revision!r} to a commit. "
+                "Check the name, or fetch it if it exists only on a remote."
+            )
+        return result.stdout.decode("ascii").strip()
 
     def head(self) -> str | None:
         result = self._git(

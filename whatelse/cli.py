@@ -626,6 +626,17 @@ def show_config(policy: Policy, source: str | None, *, as_json: bool) -> None:
         print(json.dumps(settings, indent=2))
 
 
+def escape_unencodable_output() -> None:
+    """Escape characters the output encoding lacks instead of failing mid-report.
+
+    Text reports print path names as they are. A Windows pipe, for example,
+    may use a code page without the characters in a non-English file name.
+    """
+    reconfigure = getattr(sys.stdout, "reconfigure", None)
+    if reconfigure is not None:
+        reconfigure(errors="backslashreplace")
+
+
 def _write_markdown(
     markdown: str,
     baseline: Review,
@@ -643,6 +654,7 @@ def main(
     markdown_writer: Callable[[str, Review], None] | None = None,
     comparison_writer: Callable[[str, ReviewComparison], None] | None = None,
 ) -> int:
+    escape_unencodable_output()
     parser = make_parser()
     args = parser.parse_intermixed_args(argv)
     validate_flags(parser, args)

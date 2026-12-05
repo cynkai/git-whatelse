@@ -1992,6 +1992,70 @@ class CliTests(unittest.TestCase):
         self.assertIn("suite&#92;nwith&#92;x1bcontrol", markdown.stdout)
         self.assertNotIn("\x1b", markdown.stdout)
 
+    def test_text_reports_escape_names_the_output_encoding_cannot_show(self) -> None:
+        source, companion = "파서.py", "테스트.py"
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            git(root, "init", "-q", "--template=", "-b", "main")
+            git(root, "commit", "-qm", "Initial", "--allow-empty")
+            for path in (source, companion):
+                (root / path).write_bytes(b"initial")
+            git(root, "add", "--force", ".")
+            git(root, "commit", "-qm", "Add a source and its test")
+            (root / source).write_bytes(b"changed")
+            git(root, "add", "--", source)
+            env = demo_environment()
+            env.update(
+                GIT_CEILING_DIRECTORIES=str(root.parent.resolve()),
+                PYTHONIOENCODING="cp1252",
+            )
+            options = ("--min-support", "1", "--min-lift", "1")
+            review, explanation = [
+                subprocess.run(
+                    [sys.executable, str(LAUNCHER), *args, *options],
+                    cwd=root,
+                    env=env,
+                    capture_output=True,
+                    check=False,
+                )
+                for args in ((), ("explain", companion))
+            ]
+        def escaped(text: str) -> bytes:
+            return text.encode("cp1252", errors="backslashreplace")
+
+        for result in (review, explanation):
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertNotIn(b"Traceback", result.stderr)
+        self.assertEqual(escaped(companion), rb"\ud14c\uc2a4\ud2b8.py")
+        self.assertIn(b"  " + escaped(companion), review.stdout)
+        self.assertIn(
+            escaped(f"changed with {source} in 1/1 commits"), review.stdout
+        )
+        self.assertIn(
+            escaped(f"{companion} | the path is recommended at position 1"),
+            explanation.stdout,
+        )
+
+    def test_unresolved_references_name_the_reference(self) -> None:
+        with demo_repository() as root:
+            results = [
+                cli(root, *args)
+                for args in (
+                    ("--base", "origin/missing"),
+                    ("--base", "origin/missing", "--no-config"),
+                    ("explain", "tests/test_parser.py", "--base", "origin/missing"),
+                    ("config", "--base", "origin/missing"),
+                    ("replay", "--revision", "origin/missing"),
+                )
+            ]
+        for result in results:
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertIn(
+                "Could not resolve 'origin/missing' to a commit.", result.stderr
+            )
+            self.assertIn("fetch it if it exists only on a remote", result.stderr)
+            self.assertNotIn("Traceback", result.stderr)
+
     def test_worktree_finds_unstaged_parser_and_excludes_touched_test(self) -> None:
         with demo_repository() as root:
             git(root, "reset", "--quiet", "HEAD", "--", "src/parser.py")
