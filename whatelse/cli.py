@@ -118,6 +118,7 @@ def show_review(result: Review) -> None:
         )
     if not result.changed:
         print(
+            "No staged changes. Use --worktree to review local edits and new files. "
             "Stage files with git add, or compare a branch with --base REF."
             if result.scope == "staged"
             else (
