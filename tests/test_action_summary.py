@@ -34,6 +34,74 @@ SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "action_summary.py"
 
 
 class ActionSummaryTests(unittest.TestCase):
+    def test_explicit_head_reviews_another_commit_without_changing_checkout(
+        self,
+    ) -> None:
+        with demo_repository() as root, TemporaryDirectory() as temporary:
+            env = demo_environment()
+
+            def git(*args: str) -> str:
+                return subprocess.check_output(
+                    ["git", *args], cwd=root, env=env, text=True
+                ).strip()
+
+            base = git("rev-parse", "HEAD")
+            git("switch", "-qc", "topic")
+            git("commit", "-qm", "Edit parser")
+            reviewed = git("rev-parse", "HEAD")
+            git("tag", "-am", "Review snapshot", "review-snapshot")
+            git("switch", "-q", "main")
+            (root / "README.md").write_text("Pending work\n", encoding="utf-8")
+            git("add", "README.md")
+            index = root / ".git" / "index"
+            starting_index = index.read_bytes()
+            summary = Path(temporary) / "summary.md"
+            output = Path(temporary) / "output.txt"
+            env.update(
+                WHATELSE_BASE=base,
+                GITHUB_SERVER_URL="https://github.com",
+                GITHUB_REPOSITORY="example/project",
+                GITHUB_STEP_SUMMARY=str(summary),
+                GITHUB_OUTPUT=str(output),
+            )
+            for head, expected in (
+                ("review-snapshot", ["tests/test_parser.py"]),
+                (reviewed, ["tests/test_parser.py"]),
+                ("", []),
+                ("missing-head", None),
+                ("--help", None),
+            ):
+                with self.subTest(head=head):
+                    summary.write_text("existing summary\n", encoding="utf-8")
+                    output.write_text("existing=output\n", encoding="utf-8")
+                    result = subprocess.run(
+                        [sys.executable, "-I", "-X", "utf8", str(SCRIPT)],
+                        cwd=root,
+                        env={**env, "WHATELSE_HEAD": head},
+                        check=False,
+                        capture_output=True,
+                        text=True,
+                    )
+                    self.assertEqual(result.returncode, 2 if expected is None else 0)
+                    if expected is None:
+                        self.assertEqual(summary.read_text(), "existing summary\n")
+                        self.assertEqual(output.read_text(), "existing=output\n")
+                    else:
+                        records = dict(
+                            line.split("=", 1)
+                            for line in output.read_text().splitlines()
+                        )
+                        self.assertEqual(
+                            json.loads(records["suggested-paths"]), expected
+                        )
+                        self.assertEqual(
+                            records["suggestion-count"], str(len(expected))
+                        )
+                        self.assertEqual(reviewed in summary.read_text(), bool(head))
+                    self.assertEqual(git("rev-parse", "HEAD"), base)
+                    self.assertEqual(index.read_bytes(), starting_index)
+                    self.assertEqual((root / "README.md").read_text(), "Pending work\n")
+
     def test_shallow_checkout_failure_explains_full_history_fix(self) -> None:
         with demo_repository() as original, TemporaryDirectory() as temporary:
             env = demo_environment()
@@ -60,6 +128,9 @@ class ActionSummaryTests(unittest.TestCase):
             output = workspace / "output.txt"
             env.update(
                 WHATELSE_BASE=base,
+                WHATELSE_HEAD=subprocess.check_output(
+                    ["git", "rev-parse", "HEAD"], cwd=original, env=env, text=True
+                ).strip(),
                 GITHUB_SERVER_URL="https://github.com",
                 GITHUB_REPOSITORY="example/project",
                 GITHUB_STEP_SUMMARY=str(summary),
@@ -82,6 +153,13 @@ class ActionSummaryTests(unittest.TestCase):
                             cwd=shallow,
                             env=env,
                             check=True,
+                        )
+                        subprocess.run(
+                            ["git", "checkout", "--detach", base],
+                            cwd=shallow,
+                            env=env,
+                            check=True,
+                            capture_output=True,
                         )
                     summary.write_text("existing summary", encoding="utf-8")
                     output.write_text("existing output", encoding="utf-8")
@@ -827,7 +905,15 @@ class ActionSummaryTests(unittest.TestCase):
         suggestion = Suggestion(
             "tests/검사.py", "parser.py", 3, 4, 3, 10, 0.75, 2.5, ("a" * 40,)
         )
-        review = Review("branch", "b" * 40, 10, True, ["parser.py"], [suggestion])
+        review = Review(
+            "branch",
+            "b" * 40,
+            10,
+            True,
+            ["parser.py"],
+            [suggestion],
+            reviewed_head="c" * 40,
+        )
         candidate = CandidateReview(
             Path("policies") / "exclude.json",
             Policy(),
@@ -859,11 +945,13 @@ class ActionSummaryTests(unittest.TestCase):
             self.assertIn("1 MiB", preview)
             self.assertIn("Shallow clone.", preview)
             self.assertIn(review.history_tip, preview)
+            self.assertIn(review.reviewed_head, preview)
             self.assertIn(code(suggestion.path), preview)
             self.assertIn(code(candidate.comparison_policy.as_posix()), preview)
             self.assertIn("0 added, 1 removed, 0 reordered", preview)
             self.assertIn("1 MiB", stderr.getvalue())
             self.assertIn(review.history_tip, stderr.getvalue())
+            self.assertIn(review.reviewed_head, stderr.getvalue())
             self.assertEqual(output.read_bytes(), expected_outputs)
 
     def test_notice_only_summary_preserves_history_tip(self) -> None:
@@ -880,11 +968,14 @@ class ActionSummaryTests(unittest.TestCase):
             ("a" * 40,),
         )
         tip = "b" * 64
-        review = Review("branch", tip, 10, False, ["parser.py"], [suggestion])
+        head = "c" * 64
+        review = Review(
+            "branch", tip, 10, False, ["parser.py"], [suggestion], reviewed_head=head
+        )
         with TemporaryDirectory() as temporary:
             summary = Path(temporary) / "summary.md"
             output = Path(temporary) / "output.txt"
-            prefix = b"x" * (1024 * 1024 - 400)
+            prefix = b"x" * (1024 * 1024 - 512)
             summary.write_bytes(prefix)
             with (
                 patch.dict(
@@ -902,7 +993,18 @@ class ActionSummaryTests(unittest.TestCase):
             self.assertLessEqual(len(content), 1024 * 1024)
             notice = content[len(prefix) :].decode("utf-8")
             self.assertIn(tip, notice)
+            self.assertIn(head, notice)
             self.assertNotIn(suggestion.path, notice)
+
+            summary.write_bytes(b"x" * (1024 * 1024))
+            with (
+                patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": str(summary)}),
+                redirect_stderr(StringIO()) as stderr,
+            ):
+                append_review("x" * 1000, review)
+            self.assertEqual(summary.stat().st_size, 1024 * 1024)
+            self.assertIn(tip, stderr.getvalue())
+            self.assertIn(head, stderr.getvalue())
 
     def test_summary_accepts_exact_byte_limit_and_keeps_existing_content(self) -> None:
         review = Review("branch", "b" * 40, 10, True, [], [])

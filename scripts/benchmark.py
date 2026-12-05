@@ -8,13 +8,16 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
+from typing import Final
 
+from whatelse import __version__
 from whatelse.analysis import Settings, replay
 from whatelse.replay_comparison import compare_replays
 from whatelse.repository import GitError, Repository
 
 LOOKBACK = 150
 TRIALS = 60
+HISTORY: Final = 1200
 
 
 def main() -> None:
@@ -26,7 +29,10 @@ def main() -> None:
     )
     args = parser.parse_args()
     try:
-        history = Repository.discover(args.repo).history(args.revision, 1200)
+        repo = Repository.discover(args.repo)
+        tip = repo.resolve_revision(args.revision)
+        history = repo.history(tip, HISTORY)
+        shallow = repo.shallow()
     except GitError as exc:
         parser.error(str(exc))
     start = TRIALS if args.development else 0
@@ -58,6 +64,17 @@ def main() -> None:
         ("broader", variant.hits, variant.covered, variant.suggestions),
     )
 
+    sample = "development" if args.development else "evaluation"
+    print(f"git-whatelse {__version__} benchmark")
+    print(
+        f"History tip {tip} ({len(history)} historical commits; limit {HISTORY}; "
+        f"shallow {'yes' if shallow else 'no'})."
+    )
+    print(
+        f"Sample {sample}: {TRIALS} trials; {LOOKBACK} earlier first-parent commits "
+        f"per trial; eligible-trial offset {start}."
+    )
+    print()
     print("mode       top-3 hits  trials with results  suggestions")
     for name, hits, covered, suggestions in results:
         print(f"{name:10} {hits:>4}/{TRIALS} {covered:>12}/{TRIALS} {suggestions:>14}")

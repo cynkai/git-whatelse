@@ -153,10 +153,24 @@ class Repository:
 
     @classmethod
     def discover(
-        cls, cwd: Path | None = None, *, env: Mapping[str, str] | None = None
+        cls,
+        cwd: Path | None = None,
+        *,
+        env: Mapping[str, str] | None = None,
+        allow_bare: bool = False,
     ) -> Repository:
+        """Find a worktree or, for committed-object operations, a bare repository."""
         location = cls(cwd or Path.cwd(), env)
-        raw = location._git("rev-parse", "--show-toplevel").stdout
+        try:
+            raw = location._git("rev-parse", "--show-toplevel").stdout
+        except GitError:
+            if not allow_bare:
+                raise
+            bare, _, raw = location._git(
+                "rev-parse", "--is-bare-repository", "--absolute-git-dir"
+            ).stdout.partition(b"\n")
+            if bare != b"true":
+                raise
         root = Path(os.fsdecode(raw.removesuffix(b"\n")))
         environment = os.environ if env is None else env
         # Git resolves these overrides from the caller's directory. Later
@@ -291,6 +305,21 @@ class Repository:
     def staged_changes(self, *, base_oid: str | None = None) -> tuple[PathChange, ...]:
         """Read index changes, pairing byte-identical moves as renames."""
         return parse_changes(self._staged_diff(_RENAME_OPTIONS, base_oid))
+
+    def intent_to_add(self, *, base_oid: str) -> set[str]:
+        """Identify placeholder entries without reading worktree contents."""
+        options = (*_DIFF_OPTIONS[1:], "--name-status")
+        visible = set(
+            parse_changes(
+                self._staged_diff((*options, "--ita-visible-in-index"), base_oid)
+            )
+        )
+        invisible = set(
+            parse_changes(
+                self._staged_diff((*options, "--ita-invisible-in-index"), base_oid)
+            )
+        )
+        return {change.path for change in visible ^ invisible}
 
     def worktree(self) -> set[str]:
         """Collect staged, unstaged and untracked paths."""

@@ -381,6 +381,56 @@ class CliTests(unittest.TestCase):
         self.assertIn("80.01% confidence, 2.0001x lift", result.stdout)
         self.assertEqual(result.stdout.count("(80%), 2.0x baseline"), 2)
 
+    def test_committed_reports_match_in_a_bare_clone(self) -> None:
+        with demo_repository() as root, TemporaryDirectory() as temporary:
+            git(root, "switch", "-qc", "topic")
+            git(root, "commit", "-qm", "Parser edit")
+            target = git(root, "rev-parse", "HEAD")
+            git(root, "switch", "-q", "main")
+            (root / ".whatelse.json").write_text('{"top":1}', encoding="utf-8")
+            git(root, "add", ".whatelse.json")
+            git(root, "commit", "-qm", "Commit review policy")
+            bare = Path(temporary) / "history.git"
+            git(root, "clone", "--quiet", "--bare", str(root), str(bare))
+            candidate = Path(temporary) / "candidate.json"
+            candidate.write_text("{}", encoding="utf-8")
+            comparison = ("--base", "main", "--head", "topic", "--json")
+            for flags in (
+                comparison,
+                (*comparison, "--follow-renames"),
+                ("explain", "tests/test_parser.py", *comparison),
+                (*comparison, "--compare-policy", str(candidate)),
+                ("config", "--base", "main", "--json"),
+                (
+                    "replay",
+                    "--revision",
+                    "main",
+                    "--trials",
+                    "2",
+                    "--tracked-only",
+                    "--json",
+                ),
+            ):
+                with self.subTest(flags=flags):
+                    checked_out = cli(root, *flags)
+                    committed_only = cli(bare, *flags)
+                    self.assertEqual(checked_out.returncode, 0, checked_out.stderr)
+                    self.assertEqual(
+                        committed_only.returncode, 0, committed_only.stderr
+                    )
+                    self.assertEqual(committed_only.stdout, checked_out.stdout)
+            reviewed = json.loads(cli(bare, *comparison).stdout)
+            self.assertEqual(reviewed["reviewed_head"], target)
+            self.assertEqual(
+                [item["path"] for item in reviewed["suggestions"]],
+                ["tests/test_parser.py"],
+            )
+            for flags in ((), ("--worktree",), ("replay",)):
+                blocked = cli(bare, *flags)
+                self.assertEqual(blocked.returncode, 2)
+                self.assertEqual(blocked.stdout, "")
+            self.assertFalse((bare / "index").exists())
+
     def test_explain_markdown_shares_verdict_history_and_trigger_evidence(self) -> None:
         with demo_repository() as root:
             candidate = "tests/test_parser.py"
