@@ -402,13 +402,23 @@ def review_action() -> int:
             value = os.environ.get("WHATELSE_" + option.upper().replace("-", "_"), "")
             if value:
                 command.append(f"--{option}={value}")
+        require_full_history = os.environ.get("WHATELSE_REQUIRE_FULL_HISTORY", "")
+        if require_full_history not in ("", "true", "false"):
+            message = "The require-full-history input must be true or false."
+            raise ValueError(message)
+        if require_full_history == "true" and Repository.discover().shallow():
+            message = (
+                "This checkout is shallow. Set fetch-depth: 0 on actions/checkout "
+                "to use require-full-history."
+            )
+            raise ValueError(message)
         status = cli_main(
             command, markdown_writer=append_review, comparison_writer=append_comparison
         )
         if status == 2:
             explain_incomplete_checkout(base, use_config=use_config != "false")
         return status
-    except (OSError, ValueError, KeyError) as error:
+    except (OSError, ValueError, KeyError, GitError) as error:
         print(f"git whatelse action: {str(error)!a}", file=sys.stderr)
         return 2
 
