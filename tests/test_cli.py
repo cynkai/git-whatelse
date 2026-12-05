@@ -195,6 +195,24 @@ class CliTests(unittest.TestCase):
             self.assertIn(f"[{oid[:12]}]({url}/commit/{oid})", linked.stdout)
         self.assertNotIn("](", markdown.stdout)
 
+    def test_empty_staged_review_points_to_unstaged_worktree_changes(self) -> None:
+        with demo_repository() as root:
+            git(root, "restore", "--staged", "src/parser.py")
+
+            result = cli(root)
+            worktree = cli(root, "--worktree", "--json")
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("--worktree", result.stdout)
+            self.assertEqual(worktree.returncode, 0, worktree.stderr)
+            report = json.loads(worktree.stdout)
+            self.assertEqual(report["changed"], ["src/parser.py"])
+            self.assertEqual(
+                [item["path"] for item in report["suggestions"]],
+                ["tests/test_parser.py"],
+            )
+            self.assertEqual(git(root, "diff", "--cached", "--name-only"), "")
+
     def test_markdown_demo_and_empty_review(self) -> None:
         with TemporaryDirectory() as temporary, demo_repository() as root:
             demo = cli(Path(temporary), "demo", "--markdown")

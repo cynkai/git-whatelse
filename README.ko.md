@@ -1,15 +1,15 @@
 # git whatelse
 
-커밋하기 전에 **함께 확인할 파일**을 찾아주는 Git 명령입니다. 스테이징한 파일과 과거에 자주 함께 바뀌었던 파일을 추천하고, 판단 근거가 된 커밋을 보여줍니다. 로컬 Git 기록만 읽으므로 오프라인에서도 쓸 수 있습니다. [English](README.md)
+테스트, 문서, 변경 기록 중 **이번 수정과 함께 확인할 파일**을 추천합니다. 과거에 함께 수정된 횟수와 근거 커밋을 보여주며, 로컬에서 오프라인으로 실행하거나 PR에 연결할 수 있습니다.
 
-![예제 커밋 10개에서 파서는 5번 바뀌었고, 그중 4번은 테스트도 함께 바뀌었습니다.](docs/parser-history.png)
+[**브라우저에서 바로 체험**](https://cynkai.github.io/git-whatelse/) · [실제 Click 예제](#실제-click-커밋에서-써보기) · [내 저장소에서 사용](#내-저장소에서-사용하기) · [English](README.md)
 
 ## 바로 실행하기
 
-Python 3.10 이상과 Git 2.31 이상이 필요합니다. 데모는 임시 저장소를 만들고 실행 후 정리합니다.
+브라우저에서는 설치 없이 예제의 변경 파일과 추천 기준을 바꿔 결과를 확인할 수 있습니다. 터미널에서 같은 파서 예제를 실행하려면 Python 3.10 이상과 Git 2.31 이상이 필요합니다. 데모는 임시 저장소를 만들고 실행 후 정리합니다.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.58.0/git-whatelse.pyz
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.59.0/git-whatelse.pyz
 python3 git-whatelse.pyz demo
 ```
 
@@ -18,7 +18,7 @@ python3 git-whatelse.pyz demo
 ## 내 저장소에서 사용하기
 
 ```sh
-uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.58.0'
+uv tool install https://github.com/cynkai/git-whatelse/releases/download/v0.59.0/git_whatelse-0.59.0-py3-none-any.whl
 git whatelse                        # 스테이징한 변경 검토
 git whatelse --worktree             # 스테이징 전 변경과 새 파일까지 검토
 git whatelse --worktree --focus 'src/**'  # 소스 변경을 기준으로 추천
@@ -31,13 +31,21 @@ git whatelse replay --trials 30      # 과거 커밋에서 추천 적중률 확�
 git whatelse -h                      # 임계값과 이력 범위 옵션 확인
 ```
 
-릴리스의 wheel 파일을 내려받아 `uv tool install --offline ./git_whatelse-0.58.0-py3-none-any.whl`로 설치할 수 있습니다. 릴리스의 `SHA256SUMS`에는 wheel과 단일 실행 파일의 체크섬이 함께 제공됩니다. [릴리스 파일](https://github.com/cynkai/git-whatelse/releases/tag/v0.58.0)
+릴리스의 wheel 파일을 내려받아 `uv tool install --offline ./git_whatelse-0.59.0-py3-none-any.whl`로 설치할 수 있습니다. 릴리스의 `SHA256SUMS`에는 wheel과 단일 실행 파일의 체크섬이 함께 제공됩니다. [릴리스 파일](https://github.com/cynkai/git-whatelse/releases/tag/v0.59.0)
 
 기본값은 최근 커밋 최대 500개, 공동 변경 3회 이상, 동반 수정 비율 60% 이상, 평소 빈도 대비 1.2배 이상입니다. 후보 파일은 세 개까지 보여줍니다. 근거가 충분하지 않으면 빈 목록을 반환합니다. 실제 수정이 필요한지는 해당 커밋과 현재 변경을 보고 판단할 수 있습니다.
 
 리뷰, 데모, 정책 비교, `explain`의 JSON에는 실행 버전 `tool_version`, 조회할 커밋 수의 상한 `history_limit`, 파일 이동 추적 여부 `follow_renames`가 기록됩니다. `eligible_commits`는 조회한 이력에서 점수 계산에 사용한 커밋 수입니다.
 
 `.whatelse.json`과 후보 정책은 UTF-8 JSON을 사용합니다. 파일 맨 앞에 UTF-8 BOM이 있어도 읽을 수 있습니다.
+
+## 실제 Click 커밋에서 써보기
+
+Click의 한 커밋이 옵션 사용 중단 안내의 띄어쓰기를 수정했습니다. 변경된 파일은 `src/click/core.py` 한 개였고, Git Whatelse는 이전 소스 수정 30건 중 24건에서 함께 바뀐 `CHANGES.rst`를 추천합니다. 이 비율은 변경 기록이 평소 수정되는 빈도의 약 두 배입니다. [Click 커밋](https://github.com/pallets/click/commit/0039359443e73ab1034c63a1f6d58aba22c0ebc8) · [재현 명령](README.md#try-it-on-pallets-click)
+
+함께 확인할 파일을 찾는 데 도움이 됐다면 [GitHub에서 스타를 눌러](https://github.com/cynkai/git-whatelse) 나중에 다시 찾을 수 있습니다.
+
+## 추천 근거와 평가
 
 `replay`는 각 커밋에서 파일 하나를 가린 뒤 그보다 오래된 기록만으로 파일을 찾습니다. Pallets Click의 고정된 시점에서 30회 평가했을 때, 함께 바뀐 이력을 사용한 추천은 4회, 많이 바뀐 파일 순으로 고른 기준은 7회 적중했습니다. 같은 명령으로 자신의 저장소에서도 두 방식을 비교할 수 있습니다. `--details --json`을 함께 쓰면 커밋별로 가린 파일과 두 방식의 후보를 확인할 수 있습니다. [재현 명령과 GitHub Actions 설정](README.md#does-it-work-in-your-repository)
 
@@ -81,7 +89,7 @@ Action에 `compare-policies: '[".github/whatelse-tests.json"]'`를 지정하면 
 
 ## 커밋할 때마다 확인하기
 
-[pre-commit](https://pre-commit.com/)을 쓰면 커밋할 때마다 검토 결과를 출력할 수 있습니다. `.pre-commit-config.yaml`의 `repos`에 `repo: https://github.com/cynkai/git-whatelse`, `rev: v0.58.0`과 훅 `id: git-whatelse`를 추가합니다. 추천이 있어도 커밋을 막지 않고, 정책 파일이 잘못됐거나 Git 오류가 나면 커밋을 멈춥니다. pre-commit 없이 쓰려면 `#!/bin/sh`와 `exec git whatelse` 두 줄을 `.git/hooks/pre-commit`에 저장하고 실행 권한을 줍니다. `git commit -a`나 `git commit PATH`로 커밋해도 실제로 커밋할 경로만 검토합니다. [설정 예시](README.md#check-each-commit)
+[pre-commit](https://pre-commit.com/)을 쓰면 커밋할 때마다 검토 결과를 출력할 수 있습니다. `.pre-commit-config.yaml`의 `repos`에 `repo: https://github.com/cynkai/git-whatelse`, `rev: v0.59.0`과 훅 `id: git-whatelse`를 추가합니다. 추천이 있어도 커밋을 막지 않고, 정책 파일이 잘못됐거나 Git 오류가 나면 커밋을 멈춥니다. pre-commit 없이 쓰려면 `#!/bin/sh`와 `exec git whatelse` 두 줄을 `.git/hooks/pre-commit`에 저장하고 실행 권한을 줍니다. `git commit -a`나 `git commit PATH`로 커밋해도 실제로 커밋할 경로만 검토합니다. [설정 예시](README.md#check-each-commit)
 
 ## 팀 추천 기준 공유하기
 
