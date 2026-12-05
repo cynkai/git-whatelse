@@ -658,7 +658,7 @@ class ExplanationTests(unittest.TestCase):
         )
         self.assertEqual(
             explain(history, changed, candidates, settings, "other", triggers=triggers),
-            Explanation("no_cochanges"),
+            Explanation("no_cochanges", candidate_commits=3),
         )
         failed = explain(
             history,
@@ -709,8 +709,10 @@ class ExplanationTests(unittest.TestCase):
         history = history_of("a b noise", "a", "b")
 
         result = explain(history, {"a"}, {"a", "b"}, Settings(max_files=2), "b")
+        unseen = explain(history[:2], {"a"}, {"a", "b"}, Settings(max_files=2), "b")
 
-        self.assertEqual(result, Explanation("no_cochanges"))
+        self.assertEqual(result, Explanation("no_cochanges", candidate_commits=1))
+        self.assertEqual(unseen, Explanation("no_cochanges", candidate_commits=0))
 
     def test_below_threshold_explains_the_best_failed_pair(self) -> None:
         history = history_of(

@@ -239,6 +239,7 @@ class CliTests(unittest.TestCase):
         self.assertEqual(
             available["suggestion"], json.loads(review.stdout)["suggestions"][0]
         )
+        self.assertNotIn("candidate_commits", available)
         self.assertEqual(unavailable["status"], "below_threshold")
         self.assertEqual(unavailable["path"], "tests/test_parser.py")
         self.assertEqual(unavailable["failed_thresholds"], ["min-confidence"])
@@ -247,6 +248,26 @@ class CliTests(unittest.TestCase):
         )
         self.assertEqual(unavailable["settings"]["min_confidence"], 0.9)
         self.assertNotIn("qualified_rank", unavailable)
+
+    def test_explain_distinguishes_an_unseen_candidate_from_a_separate_edit(
+        self,
+    ) -> None:
+        with demo_repository() as root:
+            for path, count in (("tests/test_parser.py", 0), ("README.md", 1)):
+                with self.subTest(path=path):
+                    flags = ("explain", path, "--history", "1", "--no-config")
+                    result = cli(root, *flags, "--json")
+                    text = cli(root, *flags)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(text.returncode, 0, text.stderr)
+                    report = json.loads(result.stdout)
+                    self.assertEqual(report["status"], "no_cochanges")
+                    self.assertEqual(report["eligible_commits"], 1)
+                    self.assertEqual(report["candidate_commits"], count)
+                    self.assertIn(
+                        f"Candidate appears in {count}/1 eligible historical commits.",
+                        text.stdout,
+                    )
 
     def test_explain_shows_the_rank_of_a_candidate_beyond_the_result_limit(
         self,
