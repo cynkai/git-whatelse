@@ -4,6 +4,7 @@ from unittest.mock import patch
 
 from whatelse.analysis import Commit, ReplayTopPoint, replay
 from whatelse.demo import _git, demo_environment, demo_repository
+from whatelse.lineage import project_prepared_history
 from whatelse.policy import Policy
 from whatelse.rename_replay import replay_with_renames
 from whatelse.replay_comparison import ReplayComparisonError, compare_replays
@@ -201,6 +202,48 @@ class ReplayRunTests(unittest.TestCase):
                     compare_replays(results[0], variant)
             self.assertGreater(results[0].covered, 0)
             self.assertEqual(results[-1].covered, 0)
+
+    def test_equivalent_policies_reuse_scoring_and_rename_projections(self) -> None:
+        with demo_repository() as root:
+            repo = Repository.discover(root, env=demo_environment())
+            baseline = Policy(min_support=1, min_confidence=0, min_lift=0.01)
+            strict = replace(baseline, min_support=100)
+            renamed = ReplayProfile(False, True, True)
+            literal = replace(renamed, follow_renames=False)
+            profiles = (renamed, renamed, literal, renamed, renamed)
+            # This broader setting is overridden by the shared rename profile.
+            variants = (strict, baseline, replace(baseline, broader=True), strict)
+            with (
+                patch(
+                    "whatelse.replay_run.replay_with_renames", wraps=replay_with_renames
+                ) as rename_runs,
+                patch("whatelse.replay_run.replay", wraps=replay) as literal_runs,
+                patch(
+                    "whatelse.rename_replay.project_prepared_history",
+                    wraps=project_prepared_history,
+                ) as projections,
+            ):
+                results, _ = run_replays(
+                    repo,
+                    repo.head(),
+                    baseline,
+                    profiles,
+                    trials=3,
+                    lookback=3,
+                    skip_trials=0,
+                    details=True,
+                    diagnose=True,
+                    variant_policies=variants,
+                )
+
+        first, strict_first, _, repeat, strict_repeat = results
+        self.assertEqual((rename_runs.call_count, literal_runs.call_count), (2, 1))
+        self.assertEqual(projections.call_count, 6)
+        self.assertEqual(repeat, first)
+        self.assertEqual(strict_repeat, strict_first)
+        self.assertGreater(first.covered, 0)
+        self.assertEqual(strict_first.covered, 0)
+        self.assertIsNot(first.diagnostics, repeat.diagnostics)
 
     def test_policy_variants_require_profiles_and_equal_sample_settings(self) -> None:
         with demo_repository() as root:
