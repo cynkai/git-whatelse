@@ -1475,13 +1475,21 @@ class CliTests(unittest.TestCase):
             first = cli(root, *args, "--trials", "2")
             skipped = cli(root, *args, "--skip-trials", "1", "--trials", "1")
             bypass = cli(root, *args, "--trials", "1", "--no-config")
+            markdown_args = (*args[:-1], "--markdown", "--trials", "1")
+            markdown = cli(root, *markdown_args)
+            markdown_bypass = cli(root, *markdown_args, "--no-config")
             self.assertEqual(git(root, "rev-parse", "HEAD"), live_head)
             self.assertEqual(
                 policy.read_text(encoding="utf-8"), "malformed current settings"
             )
 
-        for result in (first, skipped, bypass):
+        for result in (first, skipped, bypass, markdown, markdown_bypass):
             self.assertEqual(result.returncode, 0, result.stderr)
+        for result in (markdown, markdown_bypass):
+            self.assertIn(
+                "- Requested revision <code>replay&#45;anchor</code>.", result.stdout
+            )
+            self.assertIn(f"- History tip <code>{anchor}</code>.", result.stdout)
         report = json.loads(first.stdout)
         self.assertEqual(report["history_tip"], anchor)
         self.assertEqual(report["policy_source"], f"{anchor}:.whatelse.json")

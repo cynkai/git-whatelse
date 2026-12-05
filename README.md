@@ -417,7 +417,7 @@ git whatelse replay --compare broader --history 1200 --lookback 150 --trials 20 
   --repository-url https://github.com/OWNER/REPO > whatelse-replay.md
 ```
 
-The report records the history revision, trial sample, ranking settings and recovery metrics. Use `--compare-policy` for proposed policies, or omit the comparison to share a single run.
+The report records the requested revision name, when supplied, alongside the resolved history commit. It also records the trial sample, any eligible-trial offset from `--skip-trials`, ranking settings and recovery metrics. Use `--compare-policy` for proposed policies, or omit the comparison to share a single run.
 
 With multiple `--compare-policy` files, the **Policy overview** puts them next to the baseline in command-line order. Compare recovered files, gains and losses, and the number of suggestions each policy would display. [Click policy overview](docs/benchmark.md#scan-several-candidate-policies)
 

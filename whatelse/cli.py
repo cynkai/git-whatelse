@@ -802,7 +802,7 @@ def _run(
                     policy,
                     source,
                     ReplayOptions(
-                        revision=loaded.base,
+                        revision=args.revision,
                         trials=args.trials or 30,
                         lookback=args.lookback,
                         skip_trials=args.skip_trials or 0,
@@ -825,6 +825,7 @@ def _run(
                         min_net_hits=args.min_net_hits,
                         max_lost_hits=args.max_lost_hits,
                     ),
+                    pinned_tip=loaded.base if not args.no_config else None,
                 )
             if args.mode == "explain":
                 snapshot = collect_review(
