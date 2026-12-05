@@ -910,8 +910,8 @@ def _run(
             if not args.json and not args.markdown:
                 print("Demo: src/parser.py is staged in a temporary repository.\n")
         else:
-            repo = Repository.discover()
             reference = args.revision if args.mode == "replay" else args.base
+            repo = Repository.discover(allow_bare=reference is not None)
             loaded = load_policy(repo, reference, enabled=not args.no_config)
             policy = replace(loaded.policy, **overrides)
             source = loaded.source

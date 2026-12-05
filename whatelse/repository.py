@@ -153,10 +153,24 @@ class Repository:
 
     @classmethod
     def discover(
-        cls, cwd: Path | None = None, *, env: Mapping[str, str] | None = None
+        cls,
+        cwd: Path | None = None,
+        *,
+        env: Mapping[str, str] | None = None,
+        allow_bare: bool = False,
     ) -> Repository:
+        """Find a worktree or, for committed-object operations, a bare repository."""
         location = cls(cwd or Path.cwd(), env)
-        raw = location._git("rev-parse", "--show-toplevel").stdout
+        try:
+            raw = location._git("rev-parse", "--show-toplevel").stdout
+        except GitError:
+            if not allow_bare:
+                raise
+            bare, _, raw = location._git(
+                "rev-parse", "--is-bare-repository", "--absolute-git-dir"
+            ).stdout.partition(b"\n")
+            if bare != b"true":
+                raise
         root = Path(os.fsdecode(raw.removesuffix(b"\n")))
         environment = os.environ if env is None else env
         # Git resolves these overrides from the caller's directory. Later
