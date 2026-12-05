@@ -32,12 +32,40 @@ def _options() -> ReplayOptions:
     )
 
 
-def _render(repo: Repository, options: ReplayOptions) -> tuple[int, str, str]:
+def _render(
+    repo: Repository, options: ReplayOptions, policy: Policy | None = None
+) -> tuple[int, str, str]:
     stdout = io.StringIO()
     stderr = io.StringIO()
     with redirect_stdout(stdout), redirect_stderr(stderr):
-        status = print_replay(repo, Policy(), None, options)
-    return status, stdout.getvalue(), stderr.getvalue()
+        status = print_replay(repo, policy or Policy(), None, options)
+    report = stdout.getvalue()
+    if options.as_json:
+        parsed = json.loads(report)
+        guarded = any(
+            limit is not None
+            for limit in (
+                options.min_trials,
+                options.min_net_hits,
+                options.max_lost_hits,
+            )
+        )
+        if guarded:
+            criteria = parsed.pop("criteria")
+            assert criteria["passed"] == (status == 0)
+            assert criteria["failures"] == stderr.getvalue().splitlines()
+            assert criteria["evaluated"] == (
+                "could not be evaluated" not in stderr.getvalue()
+            )
+            assert criteria["min_trials"] == options.min_trials
+            assert criteria["min_net_hits"] == options.min_net_hits
+            assert criteria["max_lost_hits"] == options.max_lost_hits
+        else:
+            assert "criteria" not in parsed
+        report = json.dumps(parsed, indent=2) + "\n"
+    elif options.as_markdown:
+        report = report.split("\n#### Acceptance criteria\n")[0].rstrip() + "\n"
+    return status, report, stderr.getvalue()
 
 
 class ReplayCriteriaTests(unittest.TestCase):
@@ -75,6 +103,7 @@ class ReplayCriteriaTests(unittest.TestCase):
                         self.assertEqual(
                             (parsed["trials"], parsed["requested_trials"]), (4, 30)
                         )
+                        self.assertEqual(parsed["history_limit"], Policy().history)
 
     def test_minimum_trials_checks_the_selected_sample_after_offset(self) -> None:
         with demo_repository() as root:
@@ -156,6 +185,99 @@ class ReplayCriteriaTests(unittest.TestCase):
                             "git whatelse: replay criteria could not be evaluated (selected 1 trial, below minimum 2).\n",
                         ),
                     )
+
+
+class ReplaySampleReportingTests(unittest.TestCase):
+    def test_json_records_effective_ranking_settings_for_single_and_axis_replay(
+        self,
+    ) -> None:
+        with demo_repository() as root:
+            repo = Repository.discover(root, env=demo_environment())
+            policy = Policy(
+                top=2,
+                min_support=2,
+                min_confidence=0.4,
+                min_lift=1.1,
+                max_files=8,
+                broader=True,
+                include_suggestions=("src/**",),
+                exclude_suggestions=("src/generated/**",),
+                broader_ranking="pair-confidence",
+            )
+            expected = {
+                "top": 2,
+                "min_support": 2,
+                "min_confidence": 0.4,
+                "min_lift": 1.1,
+                "max_files": 8,
+                "broader": True,
+                "include_suggestions": ["src/**"],
+                "exclude_suggestions": ["src/generated/**"],
+                "broader_ranking": "pair-confidence",
+            }
+            for axis in (
+                None,
+                "broader",
+                "tracked-only",
+                "follow-renames",
+                "focus-triggers",
+            ):
+                with self.subTest(axis=axis):
+                    options = replace(
+                        _options(), compare=axis, as_json=True, focus_patterns=("**",)
+                    )
+                    status, report, diagnostic = _render(repo, options, policy)
+                    self.assertEqual((status, diagnostic), (0, ""))
+                    payload = json.loads(report)
+                    if axis is None:
+                        self.assertEqual(payload["settings"], expected)
+                    else:
+                        baseline = {**expected, "broader": axis != "broader"}
+                        self.assertEqual(payload["baseline_settings"], baseline)
+                        self.assertEqual(payload["variant_settings"], expected)
+
+    def test_single_replay_reports_short_sample_without_extra_flags(self) -> None:
+        with demo_repository() as root:
+            repo = Repository.discover(root, env=demo_environment())
+            options = replace(_options(), compare=None)
+            status, report, diagnostic = _render(repo, options)
+            self.assertEqual((status, diagnostic), (0, ""))
+            self.assertIn(
+                "Ran 4 of 30 requested trials from 10 history commits.", report
+            )
+
+    def test_single_json_reports_sample_context_and_variable_training_windows(
+        self,
+    ) -> None:
+        with demo_repository() as root:
+            repo = Repository.discover(root, env=demo_environment())
+            options = replace(_options(), compare=None, trials=2, as_json=True)
+            for details in (False, True):
+                with self.subTest(details=details):
+                    status, report, diagnostic = _render(
+                        repo, replace(options, details=details)
+                    )
+                    self.assertEqual((status, diagnostic), (0, ""))
+                    payload = json.loads(report)
+                    context = {
+                        "trials": 2,
+                        "requested_trials": 2,
+                        "history_limit": Policy().history,
+                        "history_commits": 10,
+                        "lookback": None,
+                        "skip_trials": 0,
+                    }
+                    self.assertEqual(
+                        {field: payload[field] for field in context}, context
+                    )
+                    if details:
+                        windows = [
+                            (row["training_commits"], row["eligible_training_commits"])
+                            for row in payload["details"]
+                        ]
+                        self.assertEqual(windows, [(7, 7), (5, 5)])
+                    else:
+                        self.assertNotIn("details", payload)
 
 
 if __name__ == "__main__":

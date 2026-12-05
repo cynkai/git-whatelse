@@ -11,7 +11,7 @@
 Download the single-file CLI and run the built-in example. You need Python 3.10+ and Git 2.31+. The demo creates its own temporary repository and cleans it up when it finishes.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.39.0/git-whatelse.pyz
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.48.0/git-whatelse.pyz
 python3 git-whatelse.pyz demo
 ```
 
@@ -30,14 +30,14 @@ On your own repository, the evidence IDs open with `git show <id>`. The CLI read
 Install the Git subcommand with [uv](https://docs.astral.sh/uv/) or `pipx`. Git finds the installed `git-whatelse` executable on your PATH.
 
 ```sh
-uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.39.0'
+uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.48.0'
 ```
 
 For installation without an index, download the wheel from the release and install it locally. The release also provides `SHA256SUMS` for checking the wheel and the standalone executable.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.39.0/git_whatelse-0.39.0-py3-none-any.whl
-uv tool install --offline ./git_whatelse-0.39.0-py3-none-any.whl
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.48.0/git_whatelse-0.48.0-py3-none-any.whl
+uv tool install --offline ./git_whatelse-0.48.0-py3-none-any.whl
 ```
 
 | From a working tree | What you get |
@@ -67,9 +67,11 @@ uv tool install --offline ./git_whatelse-0.39.0-py3-none-any.whl
 | `git whatelse replay --compare-policy candidate.json` | Compare one or more proposed ranking policies against the current settings |
 | `git whatelse replay --compare broader --markdown` | Share a replay or paired comparison as Markdown |
 | `git whatelse config` | Show the effective settings and where they came from |
-| `git whatelse --help` | Thresholds and history-window options |
+| `git whatelse -h` | Thresholds and history-window options |
 
-You can also run `python3 /path/to/git-whatelse.pyz` with any of the same arguments. Suggestions are advisory. A successful review exits with status 0, including when it finds suggestions. Invalid input or a Git error exits with status 2.
+You can also run `python3 /path/to/git-whatelse.pyz` with any of the same arguments. Suggestions are advisory. A successful review exits with status 0, including when it finds suggestions. If the reader closes the output pipe before the report is written, the command exits with status 1. Invalid input or a Git error exits with status 2.
+
+The JSON report for a regular review or demo includes the effective `settings`, `history_limit`, and `follow_renames` values. These reflect the policy and any command-line overrides used for that run.
 
 ## Share settings with your team
 
@@ -168,6 +170,8 @@ Branch review traces exact moves through first-parent commits back to the merge 
 
 With `--worktree --follow-renames`, a move can link a missing tracked file to a single added regular file with identical raw bytes. The destination can be untracked, marked with `git add -N`, or staged on its own. If `git add -u` has staged only the deletion, the command uses the source recorded in `HEAD`. The match requires one source and one destination for that content. Both paths remain in the change list, and evidence uses the destination as the trigger. The command leaves the index untouched. Clean filters and line-ending conversion stay outside the raw-byte comparison, so transformed files may require staging for Git to recognize the move.
 
+If the destination's deletion is staged and a different file moves into that path, the new destination uses the incoming file's co-change history.
+
 On a disposable Click checkout, moving `testing.py` before staging still recovers `tests/test_testing.py` and `docs/testing.md`. Each changed alongside it in six of ten earlier edits. The JSON report links `src/click/testing_moved.py` to `src/click/testing.py` in `previous_paths`. [Pinned Click revision](https://github.com/pallets/click/commit/08b803cf32ceb2ae6a772c62d5da42757a897d44)
 
 ```sh
@@ -197,17 +201,21 @@ Run `git whatelse explain PATH` after staging a change. Add `--worktree` or `--b
 
 The result distinguishes a recommended file from one that falls below the thresholds, qualifies beyond the result limit, matches an exclusion, or is already part of the change. It also reports untracked paths, an empty change and zero joint changes in the eligible history. When there is scored evidence, the CLI gives the observed counts and commit IDs. For a threshold miss involving several changed paths, it shows the pair that missed the fewest primary thresholds, with the usual score ordering as a tie-break.
 
+For `no_cochanges`, `candidate_commits` in JSON and the terminal count show how often the candidate itself appeared in the eligible window. Zero identifies a file that was absent from the evidence used for this review.
+
+With `--broader`, the explanation of a rejected pair lists the broader thresholds it missed. JSON exposes them in `failed_broader_thresholds`, using either the pair-confidence or similar-commit score threshold for the active ranking.
+
 ```sh
 git whatelse explain tests/test_parser.py
 git whatelse explain --base origin/main tests/test_parser.py --json
 git whatelse explain tests/test_parser.py --worktree --all-triggers
 ```
 
-Add `--all-triggers` to inspect one row per changed path in the selected review scope. Each row shows whether the pair passed the primary thresholds, qualified through `--broader`, fell below the thresholds, or had no joint changes. The row includes counts and evidence commits when available. It also lists failed primary thresholds for broader or below-threshold pairs. Combine it with `--focus` to inspect only selected changed paths.
+Add `--all-triggers` to inspect one row per changed path in the selected review scope. Each row shows whether the pair passed the primary thresholds, qualified through `--broader`, fell below the thresholds, or had no joint changes. The row includes counts and evidence commits when available. It lists failed primary thresholds for broader or below-threshold pairs. With `--broader` enabled, a below-threshold row also lists any broader thresholds it missed, even if another changed path earns the recommendation. In JSON, affected `trigger_details` rows include `failed_broader_thresholds`. Combine `--all-triggers` with `--focus` to inspect only selected changed paths.
 
-With `--json`, the optional `trigger_details` array is in path order. The main verdict and recommendation rank still describe the whole scoped shortlist. A path outside the candidate pool, already changed, or excluded from suggestions has an empty array.
+With `--json`, the optional `trigger_details` array is in path order. A path outside the candidate pool, already changed, or excluded from suggestions has an empty array. The `rank` field gives the position in the displayed shortlist. For `outside_top`, `qualified_rank` gives the position before the result limit, with primary candidates ahead of broader candidates.
 
-At a pinned Pallets Click revision, an edit to `src/click/testing.py` leaves `tests/test_testing.py` outside the recommendations. Explanation shows 16 joint changes out of 29, or 55.2% confidence, below the default 60% minimum. With `--min-confidence 0.55`, the same candidate is recommended. A different case occurs with `knip.config.js` in the [Prettier example](#exclude-paths-from-suggestions). With the default settings it qualifies and falls outside the top three. Setting `--top 4` includes it. [Pinned Click revision](https://github.com/pallets/click/commit/08b803cf32ceb2ae6a772c62d5da42757a897d44)
+At a pinned Pallets Click revision, an edit to `src/click/testing.py` leaves `tests/test_testing.py` outside the recommendations. Explanation shows 16 joint changes out of 29, or 55.2% confidence, below the default 60% minimum. With `--min-confidence 0.55`, the same candidate is recommended. In the Prettier example, `knip.config.js` qualifies at position four with the default settings. Setting `--top 4` includes it. [Pinned Click revision](https://github.com/pallets/click/commit/08b803cf32ceb2ae6a772c62d5da42757a897d44) · [Prettier example](#exclude-paths-from-suggestions)
 
 Reproduce the Click case in a disposable checkout.
 
@@ -236,7 +244,7 @@ git whatelse explain tests/test_testing.py --worktree --no-config \
 | `src/click/testing.py` | 6/10 | Qualifies through broader suggestions |
 | `src/click/utils.py` | 2/11 | Qualifies through broader suggestions |
 
-The explanation reports a similar-commit score of 0.408 for `tests/test_testing.py`. That passes the 0.075 floor, so pairs with at least two joint edits and enough lift qualify through broader suggestions. With `--broader-ranking pair-confidence`, the `src/click/utils.py` pair falls below the thresholds at 18% confidence.
+The explanation reports a similar-commit score of about 0.408 for `tests/test_testing.py`. That passes the 0.075 floor, so pairs with at least two joint edits and enough lift qualify through broader suggestions. With `--broader-ranking pair-confidence`, the `src/click/utils.py` pair falls below the thresholds at 18% confidence.
 
 ## Does it work in your repository?
 
@@ -257,7 +265,9 @@ Use `--revision REF` to pin a replay to a commit, tag or branch without checking
 
 Use `--lookback N` to give every trial exactly N immediately preceding first-parent commits. The history budget (`--history`) covers both the requested trials and their training records. A commit without a full window is skipped. Empty or bulk commits use a slot in the window and follow the normal rules for scoring eligibility. `--skip-trials N` moves past the newest N eligible trials, which lets you use older trials while saving recent ones for validation.
 
-With a fixed window, detailed JSON reports `training_commits` and `eligible_training_commits` for each trial. The report also records how many trials were requested and how many history commits were read, so an incomplete sample is visible. Replay without `--lookback` uses one shared history window with a strictly earlier cutoff for each trial.
+Replay without `--lookback` uses one shared history window with a strictly earlier cutoff for each trial. JSON reports `trials` and `requested_trials` as well as the configured `history_limit` and the actual `history_commits` read. It also includes `lookback` and `skip_trials`, even at their defaults. Add `--details` to see `training_commits` and `eligible_training_commits` for each trial. Terminal output flags a sample that falls short of the requested trial count.
+
+Saved replay JSON includes the effective ranking `settings`, including command-line overrides. Comparisons expose `baseline_settings` and `variant_settings` for each side. For `--compare broader`, these record `broader` as false and true respectively.
 
 Add `--tracked-only` to use a candidate pool closer to a live review. Both co-change and frequency ranking can then suggest only paths tracked in the held-out commit's first parent. Replay still uses the same hidden path, historical counts and sample of commits. If the hidden path was absent from the parent, the trial remains a miss and is counted in `untracked_hidden`. With `--details --json`, each trial also reports `hidden_tracked`.
 
@@ -330,7 +340,7 @@ JSON includes totals in `diagnostics` and, with `--details`, each trial's `hidde
 
 With `--diagnose --details --json`, a trial that reaches pair scoring also includes `hidden_evidence` if a joint edit exists. Its `rank` is the file's one-based position among qualified candidates before the top-K limit, with primary candidates followed by broader candidates. If no pair qualifies under the enabled ranking rules, the rank is `null` and the report shows the closest pair, chosen by the fewest failed primary thresholds and then the usual primary order.
 
-The evidence includes the trigger path, joint-edit counts, confidence, lift and up to three earlier commit IDs. `failed_primary_thresholds` lists the primary criteria the pair missed, including for candidates that qualified through broader ranking. Comparisons show evidence under `baseline_hidden_evidence` and `variant_hidden_evidence`. [Click examples](docs/benchmark.md#explain-the-two-gained-hits)
+The evidence includes the trigger path, joint-edit counts, confidence, lift and up to three earlier commit IDs. `failed_primary_thresholds` lists the primary criteria the pair missed, including for candidates that qualified through broader ranking. When broader ranking is enabled and the closest pair still fails, `failed_broader_thresholds` identifies its failed broader criteria. With similar-commit broader ranking, the evidence also shows the path's `similarity` score and `broader_min_similarity`. Text explanations and Markdown reports preserve the score's precision so values near the minimum remain distinguishable. Comparisons show evidence under `baseline_hidden_evidence` and `variant_hidden_evidence`. [Click examples](docs/benchmark.md#explain-the-two-gained-hits)
 
 ## Compare recommendation limits
 
@@ -390,7 +400,7 @@ git whatelse --base origin/main --compare-policy tests-only.json
 
 The baseline uses the effective review policy, including any command-line overrides. Each candidate JSON overrides its own settings, using the same fields as [replay policy comparisons](#compare-proposed-policy-files). All policies use the same changed paths, earlier history, focus and rename mode.
 
-Omit `--base` to compare staged changes, or use `--worktree` for all local changes. Repeat `--compare-policy` to compare several proposals. The report shows added and removed suggestions and position changes for paths that still appear. JSON includes the baseline and each candidate's full ordered suggestions and evidence. Use `--markdown --repository-url https://github.com/OWNER/REPO` to share the comparison with linked evidence. [Click reproduction](docs/benchmark.md#compare-policies-on-a-real-branch)
+Omit `--base` to compare staged changes, or use `--worktree` for all local changes. Repeat `--compare-policy` to compare several proposals. The report shows additions, removals and rank changes. It also flags a change in the file that triggered a recommendation, even when the recommendation stays at the same rank. JSON includes the baseline and each candidate's full ordered suggestions and evidence. Affected candidates include `trigger_changes` entries with the recommended `path` and the `before` and `after` trigger paths. Use `--markdown --repository-url https://github.com/OWNER/REPO` to share the comparison with linked evidence. [Click reproduction](docs/benchmark.md#compare-policies-on-a-real-branch)
 
 ## Share a review as Markdown
 
@@ -409,7 +419,7 @@ git whatelse replay --compare broader --history 1200 --lookback 150 --trials 20 
   --repository-url https://github.com/OWNER/REPO > whatelse-replay.md
 ```
 
-The report records the history revision, trial sample, ranking settings and recovery metrics. Use `--compare-policy` for proposed policies, or omit the comparison to share a single run.
+The report records the requested revision name, when supplied, alongside the resolved history commit. It also records the trial sample, any eligible-trial offset from `--skip-trials`, ranking settings and recovery metrics. Use `--compare-policy` for proposed policies, or omit the comparison to share a single run.
 
 With multiple `--compare-policy` files, the **Policy overview** puts them next to the baseline in command-line order. Compare recovered files, gains and losses, and the number of suggestions each policy would display. [Click policy overview](docs/benchmark.md#scan-several-candidate-policies)
 
@@ -417,7 +427,7 @@ With multiple `--compare-policy` files, the **Policy overview** puts them next t
 
 Add `--group-trials N` to a replay comparison with `--markdown` or `--json` to compare consecutive groups of up to N evaluated trials, newest first. Both policies use the same trials in each group. The report shows recoveries, gains and losses, and displayed co-change suggestions. Trial numbering starts after the `--skip-trials` offset. JSON includes `group_trials` and a `trial_groups` array for each comparison. [Click group comparison](docs/benchmark.md#compare-recent-and-older-trials)
 
-Add `--details` to include a collapsible **Trial details** section with each hidden path, the predictions and the training counts. In a comparison, each candidate has its own section showing where co-change recommendations gained or lost hits. Add `--diagnose` to see the status and available evidence for each hidden path. The repository URL links the history revision, trial commits and any evidence commits shown in the report. [Click comparison example](docs/benchmark.md#evaluate-a-subset-of-hidden-files)
+Add `--details` to include a collapsible **Trial details** section with each hidden path, the predictions and the training counts. In a comparison, each candidate has its own section showing where co-change recommendations gained or lost hits. Add `--diagnose` to see the status and available evidence for each hidden path. Pair evidence includes joint counts, measured confidence and lift, so the scores can be compared with the configured thresholds. The repository URL links the history revision, trial commits and any evidence commits shown in the report. [Click comparison example](docs/benchmark.md#evaluate-a-subset-of-hidden-files)
 
 In a Markdown comparison, use `--detail-outcome changed` to show only trials where the candidate gains or loses a co-change hit. Choose `gained` or `lost` to focus on one outcome. This option includes trial details and shows how many trials matched for each candidate. Summary counts and recovery rates still cover the full sample.
 
@@ -434,7 +444,9 @@ git whatelse replay --revision REF --lookback 150 --trials 30 \
 
 `--min-trials` requires a minimum number of evaluated trials after skipping and filtering. Use it on its own or with the hit limits. `--min-net-hits` sets the minimum for gained hits minus lost hits and accepts negative values. `--max-lost-hits` limits how many baseline hits a candidate can lose, even when it gains hits in other trials. Use these options with `--compare` or `--compare-policy`.
 
-The command writes the regular report to standard output and checks the sample size before checking candidate hit limits. A missed limit or an empty sample exits with status 1 and explains the result on standard error. Successful comparisons exit with status 0. Invalid input or Git errors use status 2. [Click CI check example](docs/benchmark.md#check-candidate-performance-in-ci)
+When a limit is supplied, JSON includes `criteria` with the configured limits, `evaluated`, `passed`, and `failures` matching standard error. An empty or insufficient sample sets both booleans to false and skips candidate hit checks. Markdown includes the same verdict and limits. Reports without limits retain their existing format.
+
+The command writes the report to standard output and checks the sample size before checking candidate hit limits. A missed limit or an empty sample exits with status 1 and explains the result on standard error. Successful comparisons exit with status 0. Invalid input or Git errors use status 2. [Click CI check example](docs/benchmark.md#check-candidate-performance-in-ci)
 
 ## Check each commit
 
@@ -443,7 +455,7 @@ Add the hook to `.pre-commit-config.yaml` to print the review before every commi
 ```yaml
 repos:
   - repo: https://github.com/cynkai/git-whatelse
-    rev: v0.39.0
+    rev: v0.48.0
     hooks:
       - id: git-whatelse
 ```
@@ -463,6 +475,8 @@ The GitHub Action writes the same Markdown report and clickable evidence commits
 
 If a shallow checkout lacks a usable base, the Action explains how to use `fetch-depth: 0` and check the base ref. [GitHub checkout history options](https://github.com/actions/checkout#fetch-all-history-for-all-tags-and-branches)
 
+When later workflow steps rely on the recommendation count or paths, set `require-full-history: 'true'` on Git Whatelse and `fetch-depth: 0` on `actions/checkout`. A shallow checkout can resolve the base while missing relevant co-change history. With this option, the Action fails before writing the summary or step outputs for any shallow checkout.
+
 If a filtered checkout lacks the base revision's `.whatelse.json` blob, use a fresh checkout without `filter` or `sparse-checkout`. Set `use-config: 'false'` to skip shared policy when that matches your workflow. [GitHub checkout inputs](https://github.com/actions/checkout#usage)
 
 ```yaml
@@ -479,7 +493,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: cynkai/git-whatelse@v0.39.0
+      - uses: cynkai/git-whatelse@v0.48.0
         id: whatelse
 ```
 
@@ -505,7 +519,7 @@ In the checkout step, set `ref: ${{ github.event.pull_request.head.sha || github
 If the checkout step sets `path: source`, set `working-directory: source` on Git Whatelse. Use the checkout root relative to the workflow workspace. Focus patterns, candidate policy paths and suggested paths are relative to the selected repository. [GitHub checkout path examples](https://github.com/actions/checkout#checkout-multiple-repos-side-by-side)
 
 ```yaml
-      - uses: cynkai/git-whatelse@v0.39.0
+      - uses: cynkai/git-whatelse@v0.48.0
         with:
           working-directory: source
 ```
@@ -517,7 +531,7 @@ For a checkout of another repository, also supply `base` from that checkout and 
 Save a proposed policy such as `{"include-suggestions":["tests/**"]}` in `.github/whatelse-tests.json` in the checkout and pass its path to the Action.
 
 ```yaml
-      - uses: cynkai/git-whatelse@v0.39.0
+      - uses: cynkai/git-whatelse@v0.48.0
         id: whatelse
         with:
           compare-policies: '[".github/whatelse-tests.json"]'
@@ -537,6 +551,10 @@ The Action exposes review results as step outputs.
 
 If the full Markdown report would exceed GitHub's 1 MiB step summary limit, the Action shows a preview of the top-ranked paths and candidate changes. Step outputs still contain all ranked paths and candidate differences. Lower `top` or split `compare-policies` across steps to see the full evidence. [GitHub step summary limits](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands#step-isolation-and-limits)
 
+For a shallow checkout, the preview retains the limited-history warning. If the summary has no room for the preview, the warning appears in the step log.
+
+If one Action invocation's output values alone exceed GitHub's 1 MiB job output budget measured in UTF-16, the Action fails before appending either report. Lower `top`, compare fewer policies, or split the policy comparisons across jobs. [GitHub composite Action output limits](https://docs.github.com/en/actions/reference/workflows-and-actions/metadata-syntax#outputs-for-composite-actions)
+
 When the baseline has no suggestions, `suggestion-count` is `0` and `suggested-paths` is `[]`. Use the count in an `if` condition and pass the paths as data through an environment variable. The following step reads the array only when the baseline returned suggestions. [GitHub Actions step outputs](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands#setting-an-output-parameter)
 
 ```yaml
@@ -554,6 +572,8 @@ When the baseline has no suggestions, `suggestion-count` is `0` and `suggested-p
 ```
 
 To run a step when a proposed policy changes the shortlist, use the `changed` field. It is true when any candidate adds, removes or reorders a suggestion. The `candidates` array follows the input order. Each entry includes `comparison_policy`, `suggested_paths`, `added`, `removed` and `rank_changes`. Rank changes include `path`, `before` and `after` with positions starting at one. With no candidate policies, the output is `{"changed":false,"candidates":[]}`. [GitHub Actions JSON expressions](https://docs.github.com/en/actions/reference/workflows-and-actions/expressions#fromjson)
+
+When a retained suggestion gets its evidence from a different changed path, that candidate also includes `trigger_changes`: entries with the suggestion `path` and the trigger paths `before` and `after`. This field is omitted when no trigger changes occur. A trigger change alone leaves `changed` false because the ranked shortlist is unchanged. Oversized report previews include the number of changed triggers for each displayed candidate.
 
 ```yaml
       - name: Read policy changes
@@ -582,6 +602,6 @@ Set the distribution version in `whatelse/__init__.py`. The CLI and wheel metada
 
 The standalone builder preserves an existing executable if writing the new archive fails.
 
-Build from a clean checkout to reproduce a release. The test workflow runs on pull requests, pushes to `main`, and version tags. It checks that both builds contain exactly the tracked Python modules from the checkout. For version tags, it also checks that the tag matches the wheel version and uploads the tested wheel, standalone executable, and `SHA256SUMS` under `git-whatelse-release`. Download that artifact from the successful tag run before publishing. [GitHub CLI artifact download](https://cli.github.com/manual/gh_run_download)
+Build from a clean checkout to reproduce a release. The test workflow runs on pull requests, pushes to `main`, and version tags. It checks that both builds contain exactly the tracked Python modules from the checkout. On version tags, Linux uploads the tested wheel, standalone executable, and `SHA256SUMS` as `git-whatelse-release`. macOS and Windows download that same bundle, verify its checksums and version, and test the offline wheel install and standalone command. Download the artifact from the successful tag run before publishing. [GitHub CLI artifact download](https://cli.github.com/manual/gh_run_download)
 
 The test suite uses real disposable Git repositories and the Python standard library. Contributions are welcome, especially small histories that reproduce a surprising recommendation. [Open an issue](https://github.com/cynkai/git-whatelse/issues) · [MIT license](LICENSE)

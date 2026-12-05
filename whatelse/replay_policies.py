@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
-from dataclasses import asdict, dataclass
+from collections.abc import MutableMapping
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Literal
 
 from .analysis import (
+    BROADER_MIN_SIMILARITY,
     BROADER_RANKING_LABELS,
     DEFAULT_BROADER_RANKING,
     BroaderRanking,
@@ -56,6 +58,74 @@ class PolicyComparisons:
     history_commits: int
     shallow: bool
     policy_source: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class ReplayCriteria:
+    min_net_hits: int | None
+    max_lost_hits: int | None
+    min_trials: int | None
+    evaluated: bool
+    passed: bool
+    failures: tuple[str, ...]
+
+
+def evaluate_criteria(
+    result: PolicyComparisons, options: ReplayOptions
+) -> ReplayCriteria | None:
+    """Evaluate shared sample sufficiency before any candidate hit limits."""
+    if all(
+        limit is None
+        for limit in (options.min_net_hits, options.max_lost_hits, options.min_trials)
+    ):
+        return None
+    trials = result.comparisons[0].trials
+    failures: list[str] = []
+    evaluated = True
+    if not trials:
+        evaluated = False
+        failures.append(
+            "git whatelse: replay criteria could not be evaluated (no trials selected)."
+        )
+    elif options.min_trials is not None and trials < options.min_trials:
+        evaluated = False
+        noun = "trial" if trials == 1 else "trials"
+        failures.append(
+            "git whatelse: replay criteria could not be evaluated "
+            f"(selected {trials} {noun}, below minimum {options.min_trials})."
+        )
+    else:
+        labels = (
+            tuple(ascii(str(path)) for path in options.compare_policies)
+            if options.compare_policies
+            else (f"--compare {options.compare}",)
+        )
+        for comparison, label in zip(result.comparisons, labels, strict=True):
+            reasons: list[str] = []
+            net_hits = comparison.gained - comparison.lost
+            if options.min_net_hits is not None and net_hits < options.min_net_hits:
+                reasons.append(
+                    f"net hits {net_hits} below minimum {options.min_net_hits}"
+                )
+            if (
+                options.max_lost_hits is not None
+                and comparison.lost > options.max_lost_hits
+            ):
+                reasons.append(
+                    f"lost hits {comparison.lost} above maximum {options.max_lost_hits}"
+                )
+            if reasons:
+                failures.append(
+                    f"git whatelse: replay criteria failed for {label} ({', '.join(reasons)})."
+                )
+    return ReplayCriteria(
+        min_net_hits=options.min_net_hits,
+        max_lost_hits=options.max_lost_hits,
+        min_trials=options.min_trials,
+        evaluated=evaluated,
+        passed=not failures,
+        failures=tuple(failures),
+    )
 
 
 REPLAY_STATUS_LABELS: dict[ReplayStatus, str] = {
@@ -120,6 +190,16 @@ def show_top_curve(
         )
 
 
+def include_similarity_threshold(evidence: MutableMapping[str, object]) -> None:
+    """Prepare optional broader-ranking diagnostics for the evidence report."""
+    if not evidence.get("failed_broader_thresholds"):
+        evidence.pop("failed_broader_thresholds", None)
+    if evidence["similarity"] is None:
+        del evidence["similarity"]
+    else:
+        evidence["broader_min_similarity"] = BROADER_MIN_SIMILARITY
+
+
 def _comparison_json(comparison: ReplayComparison) -> dict[str, object]:
     report = asdict(comparison)
     if comparison.trial_groups is None:
@@ -134,14 +214,14 @@ def _comparison_json(comparison: ReplayComparison) -> dict[str, object]:
         del report["details"]
     else:
         for row in report["details"]:
-            for key in (
-                "baseline_hidden_status",
-                "variant_hidden_status",
-                "baseline_hidden_evidence",
-                "variant_hidden_evidence",
-            ):
+            for key in ("baseline_hidden_status", "variant_hidden_status"):
                 if row[key] is None:
                     del row[key]
+            for key in ("baseline_hidden_evidence", "variant_hidden_evidence"):
+                if row[key] is None:
+                    del row[key]
+                else:
+                    include_similarity_threshold(row[key])
     return report
 
 
@@ -175,7 +255,10 @@ def print_comparisons(result: PolicyComparisons, options: ReplayOptions) -> None
     comparison = result.comparisons[0]
     if options.as_json:
         report: dict[str, object]
-        settings = [asdict(item.settings()) for item in result.policies]
+        settings = [
+            asdict(replace(item.settings(), broader=profile.broader))
+            for item, profile in zip(result.policies, result.profiles, strict=True)
+        ]
         if not any(item.include_suggestions for item in result.policies):
             for item in settings:
                 del item["include_suggestions"]
@@ -187,6 +270,7 @@ def print_comparisons(result: PolicyComparisons, options: ReplayOptions) -> None
         context = {
             "history_tip": result.history_tip,
             "shallow": result.shallow,
+            "history_limit": policy.history,
             "history_commits": result.history_commits,
             "lookback": options.lookback,
             "skip_trials": options.skip_trials,
@@ -225,7 +309,6 @@ def print_comparisons(result: PolicyComparisons, options: ReplayOptions) -> None
                 baseline=asdict(comparison.baseline),
                 trials=comparison.trials,
                 **context,
-                history_limit=policy.history,
                 candidates=candidates,
             )
             if comparison.baseline_diagnostics is not None:
@@ -247,6 +330,8 @@ def print_comparisons(result: PolicyComparisons, options: ReplayOptions) -> None
                 variant_profile=_profile_json(
                     result.profiles[1], compare_focus=compare_focus
                 ),
+                baseline_settings=settings[0],
+                variant_settings=settings[1],
                 **context,
             )
             if result.policy_source:
@@ -255,9 +340,6 @@ def print_comparisons(result: PolicyComparisons, options: ReplayOptions) -> None
                 report.update(
                     compare="policy",
                     comparison_policy=str(options.compare_policies[0]),
-                    history_limit=policy.history,
-                    baseline_settings=settings[0],
-                    variant_settings=settings[1],
                 )
             else:
                 report["top"] = policy.top
@@ -273,6 +355,9 @@ def print_comparisons(result: PolicyComparisons, options: ReplayOptions) -> None
             report["focus_triggers"] = True
         if options.hidden_path_patterns:
             report["hidden_path_patterns"] = list(options.hidden_path_patterns)
+        criteria = evaluate_criteria(result, options)
+        if criteria is not None:
+            report["criteria"] = asdict(criteria)
         print(json.dumps(report, indent=2))
     else:
         show_trial_filters(options)

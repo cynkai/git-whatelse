@@ -14,7 +14,9 @@ from .replay_markdown import render_replay_markdown
 from .replay_policies import (
     PolicyComparisons,
     ReplayOptions,
+    evaluate_criteria,
     fraction,
+    include_similarity_threshold,
     print_comparisons,
     show_diagnostics,
     show_top_curve,
@@ -37,54 +39,14 @@ def show_replay(result: Replay, top: int) -> None:
 
 
 def _criteria_exit_code(result: PolicyComparisons, options: ReplayOptions) -> int:
-    """Evaluate optional inclusive criteria after the complete paired report."""
-    if (
-        options.min_net_hits is None
-        and options.max_lost_hits is None
-        and options.min_trials is None
-    ):
+    """Use the same criteria evaluation as the archived report."""
+    criteria = evaluate_criteria(result, options)
+    if criteria is None:
         return 0
     sys.stdout.flush()
-    trials = result.comparisons[0].trials
-    if not trials:
-        print(
-            "git whatelse: replay criteria could not be evaluated (no trials selected).",
-            file=sys.stderr,
-        )
-        return 1
-    if options.min_trials is not None and trials < options.min_trials:
-        noun = "trial" if trials == 1 else "trials"
-        print(
-            "git whatelse: replay criteria could not be evaluated "
-            f"(selected {trials} {noun}, below minimum {options.min_trials}).",
-            file=sys.stderr,
-        )
-        return 1
-    labels = (
-        tuple(ascii(str(path)) for path in options.compare_policies)
-        if options.compare_policies
-        else (f"--compare {options.compare}",)
-    )
-    failed = False
-    for comparison, label in zip(result.comparisons, labels, strict=True):
-        reasons: list[str] = []
-        net_hits = comparison.gained - comparison.lost
-        if options.min_net_hits is not None and net_hits < options.min_net_hits:
-            reasons.append(f"net hits {net_hits} below minimum {options.min_net_hits}")
-        if (
-            options.max_lost_hits is not None
-            and comparison.lost > options.max_lost_hits
-        ):
-            reasons.append(
-                f"lost hits {comparison.lost} above maximum {options.max_lost_hits}"
-            )
-        if reasons:
-            failed = True
-            print(
-                f"git whatelse: replay criteria failed for {label} ({', '.join(reasons)}).",
-                file=sys.stderr,
-            )
-    return int(failed)
+    for failure in criteria.failures:
+        print(failure, file=sys.stderr)
+    return int(not criteria.passed)
 
 
 def print_replay(
@@ -92,12 +54,15 @@ def print_replay(
     policy: Policy,
     source: str | None,
     options: ReplayOptions,
+    *,
+    pinned_tip: str | None = None,
 ) -> int:
-    tip = (
-        repo.head()
-        if options.revision is None
-        else repo.resolve_revision(options.revision)
-    )
+    if pinned_tip is not None:
+        tip = pinned_tip
+    elif options.revision is None:
+        tip = repo.head()
+    else:
+        tip = repo.resolve_revision(options.revision)
     active = ReplayProfile(
         policy.broader,
         options.tracked_only,
@@ -172,26 +137,20 @@ def print_replay(
             )
         )
         return 0
-    show_training = bool(
-        options.lookback is not None
-        or options.follow_renames
-        or options.focus_patterns
-        or options.hidden_path_patterns
-    )
-    show_sample = show_training or options.skip_trials > 0
     if options.as_json:
         report = asdict(score)
         if score.diagnostics is None:
             del report["diagnostics"]
         if not score.top_curve:
             del report["top_curve"]
-        if show_sample:
-            report.update(
-                lookback=options.lookback,
-                skip_trials=options.skip_trials,
-                requested_trials=options.trials,
-                history_commits=history_commits,
-            )
+        report.update(
+            settings=asdict(policy.settings()),
+            requested_trials=options.trials,
+            history_limit=policy.history,
+            history_commits=history_commits,
+            lookback=options.lookback,
+            skip_trials=options.skip_trials,
+        )
         if options.focus_patterns:
             report["focus_patterns"] = list(options.focus_patterns)
         if options.focus_triggers:
@@ -206,9 +165,8 @@ def print_replay(
                     del trial["hidden_status"]
                 if trial["hidden_evidence"] is None:
                     del trial["hidden_evidence"]
-                if not show_training:
-                    del trial["training_commits"]
-                    del trial["eligible_training_commits"]
+                else:
+                    include_similarity_threshold(trial["hidden_evidence"])
                 if not policy.exclude_suggestions:
                     del trial["hidden_excluded"]
                 if not policy.include_suggestions:
@@ -259,7 +217,7 @@ def print_replay(
             )
         if options.skip_trials:
             print(f"Eligible-trial offset is {options.skip_trials}.")
-        if score.trials < options.trials and show_sample:
+        if score.trials < options.trials:
             print(
                 f"Ran {score.trials} of {options.trials} requested trials from {history_commits} history commits."
             )

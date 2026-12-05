@@ -126,6 +126,21 @@ class RepositoryTests(unittest.TestCase):
         self.assertEqual((self.root / ".git/index").read_bytes(), index)
         self.assertEqual(policy.read_bytes(), b'{"top": 4}')
 
+        for name in (
+            "GIT_GLOB_PATHSPECS",
+            "GIT_ICASE_PATHSPECS",
+            "GIT_NOGLOB_PATHSPECS",
+            "GIT_LITERAL_PATHSPECS",
+        ):
+            with self.subTest(pathspec_setting=name):
+                environment = {**os.environ, name: "1"}
+                configured = Repository.discover(self.root / "subdir", env=environment)
+                self.assertEqual(
+                    configured.branch_policy("main"), (target, b'{"top": 3}')
+                )
+                self.assertEqual(environment[name], "1")
+        self.assertEqual((self.root / ".git/index").read_bytes(), index)
+
     def test_policy_missing_empty_and_deleted_are_distinct(self) -> None:
         absent = self.commit("root")
         self.assertIsNone(self.repo.local_policy())
@@ -240,6 +255,106 @@ class RepositoryTests(unittest.TestCase):
         self.assertEqual(repo.head_paths(), {"renamed", "shared", "topic-only"})
         self.assertEqual(repo.staged(), {"shared", "pending", "topic-only"})
         self.assertEqual(repo.tracked(), {"renamed", "pending"})
+
+    def test_followed_reviews_read_changed_paths_and_moves_in_one_diff(self) -> None:
+        (self.root / "before").write_bytes(b"contents of the moved file\n")
+        base = self.commit("deleted", "modified")
+        self.git("mv", "before", "after")
+        self.git("rm", "-q", "deleted")
+        (self.root / "added").write_bytes(b"new contents\n")
+        (self.root / "modified").write_bytes(b"updated contents\n")
+        self.git("add", "--", "added", "modified")
+
+        for scope, revision in (("staged", None), ("branch", base)):
+            with self.subTest(scope=scope):
+                if revision is not None:
+                    self.commit()
+                with patch.object(
+                    Repository, "_git", autospec=True, side_effect=Repository._git
+                ) as traced_git:
+                    result = inspect_diff(
+                        self.repo, Settings(), 10, revision, follow_renames=True
+                    )
+                net_diffs = [
+                    call.args[1:]
+                    for call in traced_git.call_args_list
+                    if call.args[1] == "diff"
+                ]
+
+                self.assertEqual(result.scope, scope)
+                self.assertEqual(
+                    result.changed, ["added", "after", "before", "deleted", "modified"]
+                )
+                self.assertEqual(result.previous_paths, {"after": ["before"]})
+                self.assertEqual(len(net_diffs), 1, net_diffs)
+                self.assertIn("--find-renames=100%", net_diffs[0])
+
+    def test_branch_review_keeps_the_original_head_during_ref_changes(self) -> None:
+        self.commit("README")
+        for _ in range(3):
+            self.commit("trigger", "companion")
+            self.commit("noise")
+        self.git("switch", "-qc", "topic")
+        self.git("mv", "trigger", "renamed")
+        self.commit()
+        self.git("switch", "-qc", "alternate", "main^")
+        self.git("rm", "-q", "companion")
+        self.commit("noise")
+        self.git("switch", "-q", "topic")
+        run_git = Repository._git
+
+        for follow_renames in (False, True):
+            with self.subTest(follow_renames=follow_renames):
+                expected = inspect_diff(
+                    self.repo, Settings(), 20, "main", follow_renames=follow_renames
+                )
+                self.assertEqual(expected.changed, ["renamed", "trigger"])
+                self.assertEqual(
+                    [(item.path, item.trigger) for item in expected.suggestions],
+                    [("companion", "renamed" if follow_renames else "trigger")],
+                )
+
+                for switch_after in (
+                    ("rev-parse", "--verify", "--quiet", "HEAD^{commit}"),
+                    ("merge-base",),
+                    ("diff",),
+                ):
+                    with self.subTest(switch_after=switch_after):
+
+                        def switch_head(
+                            repo: Repository,
+                            *args: str,
+                            allow_missing: bool = False,
+                            input_data: bytes | None = None,
+                            literal_paths: bool = False,
+                            switch_point: tuple[str, ...] = switch_after,
+                        ) -> subprocess.CompletedProcess[bytes]:
+                            result = run_git(
+                                repo,
+                                *args,
+                                allow_missing=allow_missing,
+                                input_data=input_data,
+                                literal_paths=literal_paths,
+                            )
+                            if args[: len(switch_point)] == switch_point:
+                                self.git("symbolic-ref", "HEAD", "refs/heads/alternate")
+                            return result
+
+                        try:
+                            with patch.object(Repository, "_git", switch_head):
+                                actual = inspect_diff(
+                                    self.repo,
+                                    Settings(),
+                                    20,
+                                    "main",
+                                    follow_renames=follow_renames,
+                                )
+                            self.assertEqual(
+                                self.git("branch", "--show-current"), "alternate"
+                            )
+                            self.assertEqual(actual, expected)
+                        finally:
+                            self.git("symbolic-ref", "HEAD", "refs/heads/topic")
 
     @unittest.skipIf(os.name == "nt", "NTFS forbids newline and tab in file names")
     def test_path_framing_survives_git_settings_empty_commits_and_newlines(
@@ -360,9 +475,15 @@ class RepositoryTests(unittest.TestCase):
         (self.root / "edited").write_bytes(b"staged edit")
         self.git("add", "edited")
 
-        with patch.dict(os.environ, {"GIT_DIR": "../.git", "GIT_WORK_TREE": ".."}):
-            repo = Repository.discover(nested)
-            self.assertEqual(repo.staged(), {"edited"})
+        overrides = (
+            {"GIT_DIR": "../.git", "GIT_WORK_TREE": ".."},
+            {"GIT_COMMON_DIR": "../.git"},
+            {"GIT_OBJECT_DIRECTORY": "../.git/objects"},
+        )
+        for values in overrides:
+            with self.subTest(values=values), patch.dict(os.environ, values):
+                repo = Repository.discover(nested)
+                self.assertEqual(repo.staged(), {"edited"})
 
     def test_relative_work_tree_keeps_the_linked_worktree(self) -> None:
         self.commit("edited", "untouched")
@@ -623,6 +744,52 @@ class RepositoryTests(unittest.TestCase):
             with patch.object(Repository, "_git", side_effect=AssertionError("read")):
                 self.assertEqual(self.repo.worktree_moves(snapshot), ())
 
+    def test_small_worktree_move_limits_index_metadata(self) -> None:
+        old = "-old" if os.name == "nt" else ":(glob)*[old]"
+        self.commit(old, *(f"quiet/file-{i:02d}" for i in range(40)))
+        (self.root / old).rename(self.root / "new")
+        snapshot = self.repo.worktree_snapshot()
+        index_rows: list[bytes] = []
+        run_git = Repository._git
+
+        def measure_git(
+            repo: Repository,
+            *args: str,
+            allow_missing: bool = False,
+            input_data: bytes | None = None,
+        ) -> subprocess.CompletedProcess[bytes]:
+            result = run_git(
+                repo, *args, allow_missing=allow_missing, input_data=input_data
+            )
+            if "ls-files" in args:
+                index_rows.append(result.stdout)
+            return result
+
+        with patch.object(Repository, "_git", measure_git):
+            moves = self.repo.worktree_moves(snapshot)
+
+        self.assertEqual(moves, (PathChange("R", "new", old),))
+        self.assertLess(sum(map(len, index_rows)), 512)
+
+    def test_worktree_move_uses_alternate_index_when_a_file_becomes_a_directory(
+        self,
+    ) -> None:
+        self.commit("old")
+        old = self.root / "old"
+        alternate = self.root / ".git" / "alternate-index"
+        with patch.dict(os.environ, {"GIT_INDEX_FILE": str(alternate)}):
+            self.git("read-tree", "HEAD")
+            old.write_bytes(b"only in the alternate index")
+            self.git("add", "--", "old")
+            content = old.read_bytes()
+            old.unlink()
+            old.mkdir()
+            (old / "new").write_bytes(content)
+
+            moves = self.repo.worktree_moves(self.repo.worktree_snapshot())
+
+        self.assertEqual(moves, (PathChange("R", "old/new", "old"),))
+
     def test_worktree_review_keeps_move_when_only_deletion_is_staged(self) -> None:
         old, new, companion = "src/old", "src/new", "tests/companion"
         self.commit(old, companion)
@@ -659,6 +826,43 @@ class RepositoryTests(unittest.TestCase):
 
         self.assertEqual(after, before)
         self.assertEqual(index.read_bytes(), index_bytes)
+
+    def test_worktree_move_replacement_uses_only_incoming_file_history(self) -> None:
+        source, destination = "source", "destination"
+        current_check, retired_check = "current-check", "retired-check"
+        self.commit(source, destination, current_check, retired_check)
+        for _ in range(2):
+            self.commit(source, current_check)
+            self.commit(destination, retired_check)
+        self.commit("unrelated")
+        self.git("rm", "--", destination)
+        (self.root / source).rename(self.root / destination)
+        settings = Settings(min_support=2, min_confidence=0.5)
+
+        for source_staged in (False, True):
+            with self.subTest(source_staged=source_staged):
+                if source_staged:
+                    self.git("add", "-u", "--", source)
+
+                result = inspect_diff(
+                    self.repo,
+                    settings,
+                    10,
+                    None,
+                    worktree=True,
+                    follow_renames=True,
+                    focus_patterns=(destination,),
+                )
+
+                self.assertEqual(result.changed, [destination, source])
+                self.assertEqual(result.previous_paths, {destination: [source]})
+                self.assertEqual(
+                    [
+                        (item.path, item.trigger, item.confidence)
+                        for item in result.suggestions
+                    ],
+                    [(current_check, destination, 1.0)],
+                )
 
     def test_worktree_move_counts_staged_and_unstaged_sources_together(self) -> None:
         self.commit("staged", "unstaged")

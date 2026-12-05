@@ -1,13 +1,14 @@
 """Opt-in replay rows keep their order and safely display stored diagnostics."""
 
+import math
 import unittest
-from dataclasses import replace
+from dataclasses import asdict, replace
 
 from whatelse.analysis import Replay, ReplayEvidence, ReplayTrial, Suggestion
 from whatelse.policy import Policy
 from whatelse.replay_markdown import render_replay_markdown
 from whatelse.replay_markdown_details import details_table, diagnosis_cell, paths_cell
-from whatelse.replay_policies import ReplayOptions
+from whatelse.replay_policies import ReplayOptions, include_similarity_threshold
 from whatelse.review_markdown import MarkdownError, code
 
 
@@ -63,6 +64,65 @@ def render(score: Replay, selected: ReplayOptions) -> str:
 
 
 class ReplayMarkdownDetailsTests(unittest.TestCase):
+    def test_failed_broader_gates_survive_json_and_markdown_rendering(self) -> None:
+        # Given a hidden file whose closest pair fails the broader cutoff.
+        failed = replace(
+            evidence(), rank=None, failed_broader_thresholds=("min-confidence",)
+        )
+        payload = asdict(failed)
+
+        # When its stored evidence is rendered for both report formats.
+        include_similarity_threshold(payload)
+        markdown = diagnosis_cell("below_threshold", failed, None)
+
+        # Then the failed gate survives independently of the primary gates.
+        self.assertEqual(payload["failed_broader_thresholds"], ("min-confidence",))
+        self.assertIn("Failed broader thresholds " + code("min-confidence"), markdown)
+
+    def test_absent_broader_failures_keep_existing_json_shape(self) -> None:
+        # Given a trial without failed broader criteria.
+        payload = asdict(evidence())
+
+        # When serialized for the public replay report.
+        include_similarity_threshold(payload)
+
+        # Then optional diagnostics do not add an empty field.
+        self.assertNotIn("failed_broader_thresholds", payload)
+
+    def test_similarity_display_distinguishes_both_sides_of_the_threshold(self) -> None:
+        threshold = 0.075
+        for score in (
+            math.nextafter(threshold, 0),
+            threshold,
+            math.nextafter(threshold, 1),
+        ):
+            with self.subTest(score=score):
+                output = diagnosis_cell(
+                    "below_threshold" if score < threshold else "recommended",
+                    replace(evidence(), similarity=score),
+                    None,
+                )
+                shown = output.split("Similar-commit score ", 1)[1].split(" ", 1)[0]
+                self.assertEqual(float(shown), score)
+
+    def test_pair_scores_preserve_the_precision_used_by_thresholds(self) -> None:
+        stored = evidence()
+        for toward in (0.0, math.inf):
+            confidence = math.nextafter(0.6, toward)
+            lift = math.nextafter(1.2, toward)
+            with self.subTest(confidence=confidence, lift=lift):
+                result = replace(
+                    stored,
+                    suggestion=replace(
+                        stored.suggestion, confidence=confidence, lift=lift
+                    ),
+                )
+                markdown = diagnosis_cell("below_threshold", result, None)
+                self.assertIn(
+                    f"<br>Confidence {confidence} · lift {lift}× baseline<br>",
+                    markdown,
+                )
+
     def test_trial_rows_preserve_order_paths_training_and_safe_links(self) -> None:
         hidden = "bad|[link](javascript:x)<details>\nnext"
         first = ReplayTrial(

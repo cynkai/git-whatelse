@@ -38,6 +38,10 @@ def render_review_comparison_json(
         }
         if item.review.previous_paths is not None:
             candidate["previous_paths"] = item.review.previous_paths
+        if item.trigger_changes:
+            candidate["trigger_changes"] = [
+                asdict(change) for change in item.trigger_changes
+            ]
         candidates.append(candidate)
     report = {
         "scope": review.scope,
@@ -89,6 +93,14 @@ def _delta_lines(candidate: CandidateReview, quote: Callable[[str], str]) -> lis
             + ", ".join(
                 f"{quote(change.path)} {change.before} -> {change.after}"
                 for change in candidate.rank_changes
+            )
+        )
+    if candidate.trigger_changes:
+        lines.append(
+            "Trigger changes "
+            + ", ".join(
+                f"{quote(change.path)} {quote(change.before)} -> {quote(change.after)}"
+                for change in candidate.trigger_changes
             )
         )
     return lines or ["No path or rank changes."]

@@ -45,9 +45,27 @@ def validate_patterns(patterns: Iterable[str]) -> tuple[str, ...]:
 
 
 def _matches(pattern: str, path: tuple[str, ...]) -> bool:
-    """Track reachable path prefixes without recursive wildcard expansion."""
+    """Match fixed ends directly, using prefix reachability for multiple **."""
+    segments = pattern.split("/")
+    recursive = segments.count("**")
+    if recursive == 0:
+        return len(segments) == len(path) and all(
+            fnmatchcase(component, segment)
+            for component, segment in zip(path, segments, strict=True)
+        )
+    if recursive == 1:
+        if len(path) < len(segments) - 1:
+            return False
+        wildcard = segments.index("**")
+        for index in range(wildcard):
+            if not fnmatchcase(path[index], segments[index]):
+                return False
+        for offset in range(1, len(segments) - wildcard):
+            if not fnmatchcase(path[-offset], segments[-offset]):
+                return False
+        return True
     prefixes = [True] + [False] * len(path)
-    for segment in pattern.split("/"):
+    for segment in segments:
         if segment == "**":
             for index in range(1, len(prefixes)):
                 prefixes[index] = prefixes[index] or prefixes[index - 1]

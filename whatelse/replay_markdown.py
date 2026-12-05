@@ -47,9 +47,7 @@ def replay_context_lines(
         else f"- Training window {options.lookback} earlier first-parent commits per trial."
     )
     if options.skip_trials:
-        lines.append(
-            f"- Skipped {options.skip_trials} eligible trials before sampling."
-        )
+        lines.append(f"- Eligible-trial offset is {options.skip_trials}.")
     for label, patterns in (
         ("Visible-path filters", options.focus_patterns),
         ("Hidden-path filters", options.hidden_path_patterns),

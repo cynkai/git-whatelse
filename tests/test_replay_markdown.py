@@ -57,7 +57,7 @@ class ReplayMarkdownTests(unittest.TestCase):
         self.assertIn(
             "Training window 12 earlier first-parent commits per trial.", output
         )
-        self.assertIn("Skipped 2 eligible trials before sampling.", output)
+        self.assertIn("Eligible-trial offset is 2.", output)
         self.assertIn("Recommendation limit 7", output)
         self.assertIn("minimum confidence 0.123456789", output)
         self.assertIn("minimum lift 1.23456789", output)
@@ -143,7 +143,7 @@ class ReplayMarkdownTests(unittest.TestCase):
                 top_curve=(ReplayTopPoint(1, 0, 0, 0, 0, 0, 0),),
             ),
             Policy(),
-            replay_options(),
+            replace(replay_options(), skip_trials=1000),
             history_tip=None,
             history_commits=0,
             shallow=False,
@@ -152,7 +152,8 @@ class ReplayMarkdownTests(unittest.TestCase):
         self.assertIn("0 of 30 requested trials", empty)
         self.assertIn("0/0 (n/a)", empty)
         self.assertIn("History tip unavailable.", empty)
-        self.assertNotIn("Skipped 0", empty)
+        self.assertIn("Eligible-trial offset is 1000.", empty)
+        self.assertNotIn("Skipped 1000", empty)
 
     def test_invalid_repository_url_or_tip_is_rejected(self) -> None:
         for url, tip in (

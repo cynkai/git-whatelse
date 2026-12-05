@@ -64,6 +64,17 @@ def _paths(raw: bytes) -> set[str]:
     return {os.fsdecode(path) for path in raw.split(b"\0") if path}
 
 
+def _branch_head(head_oid: str | None) -> str:
+    """Accept a pinned full object ID or let Git resolve the default HEAD."""
+    if head_oid is None:
+        return "HEAD"
+    if len(head_oid) not in (40, 64) or any(
+        char not in "0123456789abcdef" for char in head_oid
+    ):
+        raise GitError("Expected a full commit object ID for branch HEAD.")
+    return head_oid
+
+
 _DIFF_OPTIONS = (
     "--name-only",
     "-z",
@@ -96,7 +107,11 @@ class Repository:
     env: Mapping[str, str] | None = field(default=None, repr=False, compare=False)
 
     def _git(
-        self, *args: str, allow_missing: bool = False, input_data: bytes | None = None
+        self,
+        *args: str,
+        allow_missing: bool = False,
+        input_data: bytes | None = None,
+        literal_paths: bool = False,
     ) -> subprocess.CompletedProcess[bytes]:
         command = [
             "git",
@@ -113,6 +128,13 @@ class Repository:
         environment.update(
             GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="", GIT_TERMINAL_PROMPT="0"
         )
+        if literal_paths:
+            environment.update(
+                GIT_LITERAL_PATHSPECS="1",
+                GIT_GLOB_PATHSPECS="0",
+                GIT_NOGLOB_PATHSPECS="0",
+                GIT_ICASE_PATHSPECS="0",
+            )
         try:
             result = subprocess.run(
                 command,
@@ -143,7 +165,12 @@ class Repository:
         # commands run at the discovered root so all paths are repository-relative.
         overrides = {
             name: str((location.root / value).absolute())
-            for name in ("GIT_DIR", "GIT_WORK_TREE")
+            for name in (
+                "GIT_DIR",
+                "GIT_WORK_TREE",
+                "GIT_COMMON_DIR",
+                "GIT_OBJECT_DIRECTORY",
+            )
             if (value := environment.get(name)) and not Path(value).is_absolute()
         }
         if overrides:
@@ -183,7 +210,13 @@ class Repository:
         """Read policy from the target ref itself, independent of the checkout."""
         revision = self.resolve_revision(ref)
         raw = self._git(
-            "ls-tree", "-z", "--full-tree", revision, "--", POLICY_PATH
+            "ls-tree",
+            "-z",
+            "--full-tree",
+            revision,
+            "--",
+            POLICY_PATH,
+            literal_paths=True,
         ).stdout
         if not raw:
             return revision, None
@@ -320,11 +353,27 @@ class Repository:
         if not destinations:
             return ()
         blobs = self._staged_deleted_blobs(staged_deletions) if staged_deletions else {}
-        raw = (
-            self._git("ls-files", "--stage", "--full-name", "-z", "--").stdout
-            if snapshot.unstaged_deleted
-            else b""
-        )
+        deleted = snapshot.unstaged_deleted
+        raw = b""
+        if deleted:
+            query = ("ls-files", "--stage", "--full-name", "-z", "--")
+            environment = os.environ if self.env is None else self.env
+            # Restrict small lookups without adding an oversized argument list
+            # or conflicting with a caller's global Git pathspec settings.
+            if (
+                len(deleted) <= 32
+                and sum(len(os.fsencode(path)) + 1 for path in deleted) <= 4096
+                and not any(
+                    environment.get(name)
+                    for name in (
+                        "GIT_GLOB_PATHSPECS",
+                        "GIT_NOGLOB_PATHSPECS",
+                        "GIT_ICASE_PATHSPECS",
+                    )
+                )
+            ):
+                query = ("--literal-pathspecs", *query, *sorted(deleted))
+            raw = self._git(*query).stdout
         for record in raw.split(b"\0"):
             if not record:
                 continue
@@ -334,7 +383,7 @@ class Repository:
                 raise GitError("Malformed Git index entry.")
             path = os.fsdecode(name)
             if (
-                path not in snapshot.unstaged_deleted
+                path not in deleted
                 or fields[0] not in (b"100644", b"100755")
                 or fields[2] != b"0"
             ):
@@ -411,25 +460,33 @@ class Repository:
             self._git("ls-files", "--cached", "--full-name", "-z", "--").stdout
         )
 
-    def head_paths(self) -> set[str]:
-        return self.tree_paths("HEAD")
+    def head_paths(self, *, head_oid: str | None = None) -> set[str]:
+        if head_oid is None:
+            return self.tree_paths("HEAD")
+        return self._tree_paths_at_oid(_branch_head(head_oid))
 
     def tree_paths(self, revision: str) -> set[str]:
         """List tracked paths in a pinned commit without reading the worktree."""
+        return self._tree_paths_at_oid(self.resolve_revision(revision))
+
+    def _tree_paths_at_oid(self, oid: str) -> set[str]:
         args = (
             "ls-tree",
             "--full-tree",
             "--name-only",
             "-r",
             "-z",
-            self.resolve_revision(revision),
+            oid,
             "--",
         )
         return _paths(self._git(*args).stdout)
 
-    def merge_base(self, ref: str) -> str:
+    def merge_base(self, ref: str, *, head_oid: str | None = None) -> str:
         result = self._git(
-            "merge-base", self.resolve_revision(ref), "HEAD", allow_missing=True
+            "merge-base",
+            self.resolve_revision(ref),
+            _branch_head(head_oid),
+            allow_missing=True,
         )
         if result.returncode:
             raise GitError(
@@ -437,17 +494,31 @@ class Repository:
             )
         return result.stdout.decode("ascii").strip()
 
-    def branch_changes(self, base_oid: str) -> set[str]:
-        args = ("diff", *_DIFF_OPTIONS, self.resolve_revision(base_oid), "HEAD", "--")
+    def branch_changes(self, base_oid: str, *, head_oid: str | None = None) -> set[str]:
+        args = (
+            "diff",
+            *_DIFF_OPTIONS,
+            self.resolve_revision(base_oid),
+            _branch_head(head_oid),
+            "--",
+        )
         return _paths(self._git(*args).stdout)
 
-    def branch_path_changes(self, base_oid: str) -> tuple[PathChange, ...]:
+    def branch_path_changes(
+        self, base_oid: str, *, head_oid: str | None = None
+    ) -> tuple[PathChange, ...]:
         """Read committed changes from the base, including exact rename pairs."""
-        args = ("diff", *_RENAME_OPTIONS, self.resolve_revision(base_oid), "HEAD", "--")
+        args = (
+            "diff",
+            *_RENAME_OPTIONS,
+            self.resolve_revision(base_oid),
+            _branch_head(head_oid),
+            "--",
+        )
         return parse_changes(self._git(*args).stdout)
 
     def branch_rename_deltas(
-        self, base_oid: str, limit: int
+        self, base_oid: str, limit: int, *, head_oid: str | None = None
     ) -> list[tuple[PathChange, ...]]:
         """Read individual branch transitions when the first-parent chain fits.
 
@@ -455,11 +526,10 @@ class Repository:
         the history window cannot reach it.
         """
         base = self.resolve_revision(base_oid)
-        if base == self.head():
+        head = _branch_head(head_oid)
+        if base == (self.head() if head_oid is None else head_oid):
             return []
-        records = self._history_records(
-            "HEAD", limit, _RENAME_OPTIONS, exclude_base=base
-        )
+        records = self._history_records(head, limit, _RENAME_OPTIONS, exclude_base=base)
         if records:
             boundary = self._git(
                 "rev-parse",
@@ -473,7 +543,7 @@ class Repository:
                 and boundary.stdout.decode("ascii").strip() == base
             ):
                 return [parse_changes(names) for _, names in records]
-        return [self.branch_path_changes(base)]
+        return [self.branch_path_changes(base, head_oid=head_oid)]
 
     def history(self, revision: str, limit: int) -> list[Commit]:
         """Read newest first, measuring each change against its first parent."""

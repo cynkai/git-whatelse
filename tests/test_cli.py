@@ -1,3 +1,4 @@
+import errno
 import hashlib
 import json
 import os
@@ -5,10 +6,13 @@ import subprocess
 import sys
 import unittest
 from collections import Counter
+from contextlib import redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from whatelse import __version__
+from whatelse.cli import main
 from whatelse.demo import demo_environment, demo_repository
 
 LAUNCHER = Path(__file__).resolve().parents[1] / "git-whatelse"
@@ -44,6 +48,68 @@ def git(root: Path, *args: str) -> str:
 
 
 class CliTests(unittest.TestCase):
+    def test_help_groups_options_outside_a_repository(self) -> None:
+        with TemporaryDirectory() as temporary:
+            result = cli(Path(temporary), "--help")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, "")
+        sections = {}
+        heading = ""
+        for line in result.stdout.splitlines():
+            if line and not line.startswith(" ") and line.endswith(":"):
+                heading = line[:-1]
+                sections[heading] = []
+            elif line.startswith("  --"):
+                sections[heading].append(line.split()[0])
+        expected = {
+            "Review scope": "--base",
+            "Path filters": "--focus",
+            "Ranking": "--min-support",
+            "Replay": "--lookback",
+            "Comparison": "--compare-policy",
+            "Output": "--json",
+        }
+        for group, option in expected.items():
+            with self.subTest(group=group):
+                self.assertIn(option, sections.get(group, []))
+
+    def test_closed_output_pipe_returns_one_without_a_traceback(self) -> None:
+        commands = (
+            ((), ("--help",)),
+            ((), ("demo",)),
+            ((), ("demo", "--json")),
+            (("-u",), ("demo", "--markdown")),
+        )
+        for python_flags, args in commands:
+            with self.subTest(args=args):
+                reader, writer = os.pipe()
+                os.close(reader)
+                try:
+                    result = subprocess.run(
+                        [sys.executable, "-I", *python_flags, str(LAUNCHER), *args],
+                        env=demo_environment(),
+                        stdout=writer,
+                        stderr=subprocess.PIPE,
+                        check=False,
+                    )
+                finally:
+                    os.close(writer)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertEqual(result.stderr, b"")
+
+    def test_invalid_argument_io_error_with_file_output_propagates(self) -> None:
+        invalid = OSError(errno.EINVAL, "invalid write")
+        with TemporaryDirectory() as temporary:
+            report = Path(temporary) / "report.txt"
+            with (
+                report.open("w", encoding="utf-8") as output,
+                redirect_stdout(output),
+                patch("whatelse.cli._run", side_effect=invalid),
+                self.assertRaises(OSError) as error,
+            ):
+                main()
+        self.assertIs(error.exception, invalid)
+
     def test_utf8_bom_policy_files_work_in_review_config_and_pinned_replay(
         self,
     ) -> None:
@@ -92,6 +158,9 @@ class CliTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         report = json.loads(result.stdout)
         self.assertEqual(report["changed"], ["src/parser.py"])
+        self.assertEqual(report["history_limit"], 500)
+        self.assertFalse(report["follow_renames"])
+        self.assertEqual(report["settings"]["top"], 3)
         self.assertEqual(report["eligible_commits"], 10)
         self.assertEqual(
             [s["path"] for s in report["suggestions"]], ["tests/test_parser.py"]
@@ -195,6 +264,7 @@ class CliTests(unittest.TestCase):
         self.assertEqual(
             available["suggestion"], json.loads(review.stdout)["suggestions"][0]
         )
+        self.assertNotIn("candidate_commits", available)
         self.assertEqual(unavailable["status"], "below_threshold")
         self.assertEqual(unavailable["path"], "tests/test_parser.py")
         self.assertEqual(unavailable["failed_thresholds"], ["min-confidence"])
@@ -202,6 +272,63 @@ class CliTests(unittest.TestCase):
             unavailable["suggestion"]["evidence"], available["suggestion"]["evidence"]
         )
         self.assertEqual(unavailable["settings"]["min_confidence"], 0.9)
+        self.assertNotIn("qualified_rank", unavailable)
+
+    def test_explain_distinguishes_an_unseen_candidate_from_a_separate_edit(
+        self,
+    ) -> None:
+        with demo_repository() as root:
+            for path, count in (("tests/test_parser.py", 0), ("README.md", 1)):
+                with self.subTest(path=path):
+                    flags = ("explain", path, "--history", "1", "--no-config")
+                    result = cli(root, *flags, "--json")
+                    text = cli(root, *flags)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(text.returncode, 0, text.stderr)
+                    report = json.loads(result.stdout)
+                    self.assertEqual(report["status"], "no_cochanges")
+                    self.assertEqual(report["eligible_commits"], 1)
+                    self.assertEqual(report["candidate_commits"], count)
+                    self.assertIn(
+                        f"Candidate appears in {count}/1 eligible historical commits.",
+                        text.stdout,
+                    )
+
+    def test_explain_shows_the_rank_of_a_candidate_beyond_the_result_limit(
+        self,
+    ) -> None:
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            git(root, "init", "-q", "--template=")
+            for revision in ("initial", "first joint edit", "second joint edit"):
+                for path in ("source.txt", "first.txt", "second.txt"):
+                    (root / path).write_text(revision, encoding="utf-8")
+                git(root, "add", "--", ".")
+                git(root, "commit", "-qm", revision)
+            (root / "source.txt").write_text("staged edit", encoding="utf-8")
+            git(root, "add", "--", "source.txt")
+            flags = ("--min-support", "2", "--min-lift", "1")
+            review = cli(root, *flags, "--top", "2", "--json")
+            excluded = cli(
+                root, "explain", "second.txt", *flags, "--top", "1", "--json"
+            )
+            included = cli(
+                root, "explain", "second.txt", *flags, "--top", "2", "--json"
+            )
+            terminal = cli(root, "explain", "second.txt", *flags, "--top", "1")
+
+        for result in (review, excluded, included, terminal):
+            self.assertEqual(result.returncode, 0, result.stderr)
+        suggestions = json.loads(review.stdout)["suggestions"]
+        outside = json.loads(excluded.stdout)
+        inside = json.loads(included.stdout)
+        self.assertEqual(outside["status"], "outside_top")
+        self.assertIsNone(outside["rank"])
+        self.assertEqual(outside["qualified_rank"], 2)
+        self.assertEqual(outside["suggestion"], suggestions[1])
+        self.assertEqual(inside["rank"], 2)
+        self.assertNotIn("qualified_rank", inside)
+        self.assertIn("ranks 2 among qualified candidates", terminal.stdout)
 
     def test_explain_excluded_current_name_retains_rename_provenance(self) -> None:
         with demo_repository() as root:
@@ -290,6 +417,48 @@ class CliTests(unittest.TestCase):
         self.assertEqual(rows["notes.md"]["status"], "no_cochanges")
         self.assertEqual(rows["notes.md"]["trigger_commits"], 5)
         self.assertEqual(rows["src/parser.py"]["status"], "primary")
+
+    def test_explain_all_triggers_reports_broader_gates_for_a_nonwinning_pair(
+        self,
+    ) -> None:
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            git(root, "init", "--template=", "--initial-branch=main")
+            for paths in (
+                ("README",),
+                *(("strong", "companion"),) * 3,
+                ("weak", "companion"),
+                *(("noise",),) * 4,
+            ):
+                for path in paths:
+                    with (root / path).open("ab") as stream:
+                        stream.write(b"edit\n")
+                git(root, "add", "--", *paths)
+                git(root, "commit", "-qm", "Record edits")
+            for path in ("strong", "weak"):
+                (root / path).write_bytes(b"staged change\n")
+            git(root, "add", "--", "strong", "weak")
+            options = ("explain", "companion", "--no-config", "--all-triggers")
+            broader = cli(root, *options, "--broader", "--json")
+            strict = cli(root, *options, "--json")
+            text = cli(root, *options, "--broader")
+
+        for result in (broader, strict, text):
+            self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(broader.stdout)
+        self.assertEqual(report["status"], "recommended")
+        self.assertEqual(report["suggestion"]["trigger"], "strong")
+        self.assertNotIn("failed_broader_thresholds", report)
+        strong, weak = report["trigger_details"]
+        self.assertNotIn("failed_broader_thresholds", strong)
+        self.assertEqual(weak["trigger"], "weak")
+        self.assertEqual(weak["status"], "below_threshold")
+        self.assertEqual(weak["failed_broader_thresholds"], ["min-support"])
+        self.assertNotIn(
+            "failed_broader_thresholds", json.loads(strict.stdout)["trigger_details"][1]
+        )
+        weak_text = text.stdout.split("weak [below threshold]", 1)[1]
+        self.assertIn("Broader thresholds missed  min-support", weak_text)
 
     def test_explain_literal_path_and_inactive_scope(self) -> None:
         with demo_repository() as root:
@@ -761,7 +930,7 @@ class CliTests(unittest.TestCase):
             scope_trial["variant_hidden_evidence"], focused_trial["hidden_evidence"]
         )
         self.assertEqual(focus_gate.returncode, 1, focus_gate.stderr)
-        self.assertEqual(focus_gate.stdout, focus_pair.stdout)
+        self.assert_replay_metrics_equal(focus_gate, focus_pair)
 
     def test_replay_compare_focus_triggers_requires_only_the_focus_patterns(
         self,
@@ -847,6 +1016,30 @@ class CliTests(unittest.TestCase):
         del report["details"]
         self.assertEqual(json.loads(summary.stdout), report)
 
+    def assert_replay_metrics_equal(
+        self,
+        guarded: subprocess.CompletedProcess[str],
+        ordinary: subprocess.CompletedProcess[str],
+    ) -> None:
+        if guarded.stdout.startswith("{"):
+            payload = json.loads(guarded.stdout)
+            criteria = payload.pop("criteria")
+            self.assertEqual(criteria["passed"], guarded.returncode == 0)
+            self.assertEqual(criteria["failures"], guarded.stderr.splitlines())
+            self.assertEqual(
+                criteria["evaluated"], "could not be evaluated" not in guarded.stderr
+            )
+            self.assertEqual(payload, json.loads(ordinary.stdout))
+        elif guarded.stdout.startswith("###"):
+            report, criteria = guarded.stdout.split("\n#### Acceptance criteria\n", 1)
+            self.assertEqual(report.rstrip(), ordinary.stdout.rstrip())
+            expected = "Passed" if guarded.returncode == 0 else "Failed"
+            if "could not be evaluated" in guarded.stderr:
+                expected = "Not evaluated (insufficient sample)"
+            self.assertIn(expected, criteria)
+        else:
+            self.assertEqual(guarded.stdout, ordinary.stdout)
+
     def test_replay_criteria_preserve_builtin_reports_in_each_format(self) -> None:
         with demo_repository() as root:
             args = ("replay", "--trials", "4", "--compare", "broader")
@@ -867,8 +1060,8 @@ class CliTests(unittest.TestCase):
                     self.assertEqual(passing.returncode, 0, passing.stderr)
                     self.assertEqual(passing.stderr, "")
                     self.assertEqual(failing.returncode, 1, failing.stderr)
-                    self.assertEqual(passing.stdout, ordinary.stdout)
-                    self.assertEqual(failing.stdout, ordinary.stdout)
+                    self.assert_replay_metrics_equal(passing, ordinary)
+                    self.assert_replay_metrics_equal(failing, ordinary)
                     self.assertIn(
                         "git whatelse: replay criteria failed for", failing.stderr
                     )
@@ -928,7 +1121,7 @@ class CliTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stderr, "")
         for result in (passing, combined, lost_only, net_only):
-            self.assertEqual(result.stdout, ordinary.stdout)
+            self.assert_replay_metrics_equal(result, ordinary)
         for result in (combined, lost_only, net_only):
             self.assertEqual(result.returncode, 1, result.stderr)
         self.assertEqual(
@@ -961,7 +1154,7 @@ class CliTests(unittest.TestCase):
                     )
                     self.assertEqual(ordinary.returncode, 0, ordinary.stderr)
                     self.assertEqual(guarded.returncode, 1, guarded.stderr)
-                    self.assertEqual(guarded.stdout, ordinary.stdout)
+                    self.assert_replay_metrics_equal(guarded, ordinary)
                     self.assertIn("no trials selected", guarded.stderr)
                     if output == ("--json",):
                         self.assertEqual(json.loads(guarded.stdout)["trials"], 0)
@@ -985,9 +1178,9 @@ class CliTests(unittest.TestCase):
         self.assertEqual(ordinary.returncode, 0, ordinary.stderr)
         self.assertEqual(json.loads(ordinary.stdout)["trials"], 1)
         self.assertEqual(passing.returncode, 0, passing.stderr)
-        self.assertEqual(passing.stdout, ordinary.stdout)
+        self.assert_replay_metrics_equal(passing, ordinary)
         self.assertEqual(insufficient.returncode, 1, insufficient.stderr)
-        self.assertEqual(insufficient.stdout, ordinary.stdout)
+        self.assert_replay_metrics_equal(insufficient, ordinary)
         self.assertIn("selected 1 trial, below minimum 2", insufficient.stderr)
         self.assertNotIn("below minimum 99", insufficient.stderr)
 
@@ -1282,13 +1475,21 @@ class CliTests(unittest.TestCase):
             first = cli(root, *args, "--trials", "2")
             skipped = cli(root, *args, "--skip-trials", "1", "--trials", "1")
             bypass = cli(root, *args, "--trials", "1", "--no-config")
+            markdown_args = (*args[:-1], "--markdown", "--trials", "1")
+            markdown = cli(root, *markdown_args)
+            markdown_bypass = cli(root, *markdown_args, "--no-config")
             self.assertEqual(git(root, "rev-parse", "HEAD"), live_head)
             self.assertEqual(
                 policy.read_text(encoding="utf-8"), "malformed current settings"
             )
 
-        for result in (first, skipped, bypass):
+        for result in (first, skipped, bypass, markdown, markdown_bypass):
             self.assertEqual(result.returncode, 0, result.stderr)
+        for result in (markdown, markdown_bypass):
+            self.assertIn(
+                "- Requested revision <code>replay&#45;anchor</code>.", result.stdout
+            )
+            self.assertIn(f"- History tip <code>{anchor}</code>.", result.stdout)
         report = json.loads(first.stdout)
         self.assertEqual(report["history_tip"], anchor)
         self.assertEqual(report["policy_source"], f"{anchor}:.whatelse.json")
@@ -1504,7 +1705,8 @@ class CliTests(unittest.TestCase):
     ) -> None:
         with demo_repository() as root:
             (root / ".whatelse.json").write_text(
-                '{"min-support": 5, "broader": true, "top": 2}', encoding="utf-8"
+                '{"history": 12, "min-support": 5, "broader": true, "top": 2}',
+                encoding="utf-8",
             )
             ceiling = {"GIT_CEILING_DIRECTORIES": str(root.parent.resolve())}
             inherited = cli(root / "src", "--json", extra_env=ceiling)
@@ -1516,8 +1718,13 @@ class CliTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
         report = json.loads(inherited.stdout)
         self.assertEqual(report["policy_source"], ".whatelse.json")
+        self.assertEqual(report["history_limit"], 12)
+        self.assertEqual(report["settings"]["min_support"], 5)
         self.assertTrue(report["suggestions"][0]["broader"])
-        self.assertFalse(json.loads(overridden.stdout)["suggestions"][0]["broader"])
+        override = json.loads(overridden.stdout)
+        self.assertEqual(override["settings"]["min_support"], 3)
+        self.assertFalse(override["settings"]["broader"])
+        self.assertFalse(override["suggestions"][0]["broader"])
         replay_report = json.loads(replayed.stdout)
         self.assertEqual(replay_report["top"], 2)
         self.assertTrue(replay_report["broader"])
@@ -1557,6 +1764,8 @@ class CliTests(unittest.TestCase):
         report = json.loads(inherited.stdout)
         self.assertEqual(report["history_tip"], base)
         self.assertEqual(report["policy_source"], f"{target}:.whatelse.json")
+        self.assertTrue(report["follow_renames"])
+        self.assertFalse(json.loads(bypassed.stdout)["follow_renames"])
         suggestion = report["suggestions"][0]
         self.assertEqual(suggestion["path"], "tests/test_parser.py")
         self.assertTrue(suggestion["broader"])
@@ -1818,6 +2027,58 @@ class CliTests(unittest.TestCase):
             score["frequency_hits"],
         )
 
+    def test_explain_reports_the_broader_gate_missed_by_the_shown_pair(self) -> None:
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            git(root, "init", "-q", "-b", "main", "--template=")
+            for paths in (
+                ("README",),
+                *(("source", "candidate"),) * 2,
+                *(("source",),) * 9,
+                *(("noise",),) * 3,
+            ):
+                for name in paths:
+                    with (root / name).open("a", encoding="utf-8") as stream:
+                        stream.write("edit\n")
+                git(root, "add", "--", ".")
+                git(root, "commit", "-qm", "Record edits")
+            (root / "source").write_text("staged change\n", encoding="utf-8")
+            git(root, "add", "--", "source")
+            args = ("explain", "candidate", "--no-config")
+            pair = cli(
+                root,
+                *args,
+                "--broader",
+                "--broader-ranking",
+                "pair-confidence",
+                "--json",
+            )
+            text = cli(root, *args, "--broader", "--broader-ranking", "pair-confidence")
+            similar = cli(
+                root,
+                *args,
+                "--broader",
+                "--broader-ranking",
+                "similar-commits",
+                "--json",
+            )
+            primary = cli(root, *args, "--no-broader", "--json")
+
+        for result in (pair, text, similar, primary):
+            self.assertEqual(result.returncode, 0, result.stderr)
+        rejected = json.loads(pair.stdout)
+        self.assertEqual(rejected["status"], "below_threshold")
+        self.assertEqual(
+            rejected["failed_thresholds"], ["min-support", "min-confidence"]
+        )
+        self.assertEqual(rejected["failed_broader_thresholds"], ["min-confidence"])
+        self.assertIn("min-confidence (20% confidence)", text.stdout)
+        accepted = json.loads(similar.stdout)
+        self.assertEqual(accepted["status"], "recommended")
+        self.assertTrue(accepted["suggestion"]["broader"])
+        self.assertNotIn("failed_broader_thresholds", accepted)
+        self.assertNotIn("failed_broader_thresholds", json.loads(primary.stdout))
+
     def test_broader_ranking_orders_and_reports_review_explain_and_replay(
         self,
     ) -> None:
@@ -1920,7 +2181,7 @@ class CliTests(unittest.TestCase):
         self.assertEqual(explanation["broader_min_similarity"], 0.075)
         self.assertGreaterEqual(explanation["similarity"], 0.075)
         self.assertIn(
-            f"Similar-commit score {explanation['similarity']:.3f}. "
+            f"Similar-commit score {explanation['similarity']}. "
             "Broader suggestions need at least 0.075.",
             explained_text.stdout,
         )
@@ -1948,6 +2209,94 @@ class CliTests(unittest.TestCase):
             "Broader suggestions on (ranked by pair confidence)",
             compared_markdown.stdout,
         )
+
+    def test_replay_diagnosis_explains_the_similarity_gate(self) -> None:
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            git(root, "init", "-q", "-b", "main", "--template=")
+
+            def commit(*paths: str) -> None:
+                for name in paths:
+                    with (root / name).open("a", encoding="utf-8") as stream:
+                        stream.write("edit\n")
+                git(root, "add", "-A")
+                git(root, "commit", "-qm", "Record edits")
+
+            commit("README")
+            for paths in (
+                *(("a", "b", "shared"),) * 2,
+                *(("a", "noisy", "p1", "p2", "p3", "p4", "p5", "p6"),) * 2,
+                *(("a",),) * 10,
+                *(("b",),) * 9,
+                *(("noise",),) * 2,
+            ):
+                commit(*paths)
+            parent = git(root, "rev-parse", "HEAD")
+
+            # Each trial hides the same intended path against the same training rows.
+            for hidden, status, weight, rank in (
+                ("shared", "recommended", 8 / 3, 1),
+                ("noisy", "below_threshold", 1 / 4, None),
+            ):
+                with self.subTest(hidden=hidden):
+                    git(root, "switch", "--quiet", "--detach", parent)
+                    commit("a", "b", hidden)
+                    for attempt in range(32):
+                        oid = git(root, "rev-parse", "HEAD")
+                        digest = hashlib.sha256(oid.encode("ascii")).digest()
+                        if int.from_bytes(digest, "big") % 3 == 2:
+                            break
+                        git(
+                            root, "commit", "--amend", "-qm", f"Held-out edit {attempt}"
+                        )
+                    else:
+                        self.fail("Could not select the held-out file")
+                    common = (
+                        "replay",
+                        "--no-config",
+                        "--history",
+                        "26",
+                        "--lookback",
+                        "25",
+                        "--trials",
+                        "1",
+                        "--diagnose",
+                        "--details",
+                    )
+                    similar = ("--broader-ranking", "similar-commits")
+                    pair_rule = ("--broader-ranking", "pair-confidence")
+                    single = cli(root, *common, "--broader", *similar, "--json")
+                    pair = cli(
+                        root, *common, "--compare", "broader", *similar, "--json"
+                    )
+                    markdown = cli(
+                        root, *common, "--compare", "broader", *similar, "--markdown"
+                    )
+                    pair_confidence = cli(
+                        root, *common, "--broader", *pair_rule, "--json"
+                    )
+                    for report in (single, pair, markdown, pair_confidence):
+                        self.assertEqual(report.returncode, 0, report.stderr)
+                    (single_trial,) = json.loads(single.stdout)["details"]
+                    (paired_trial,) = json.loads(pair.stdout)["details"]
+                    (ordinary_trial,) = json.loads(pair_confidence.stdout)["details"]
+                    self.assertEqual(single_trial["hidden"], hidden)
+                    self.assertEqual(single_trial["hidden_status"], status)
+                    evidence = single_trial["hidden_evidence"]
+                    # Total weight is 8/3 + 1/4 + 19. Both candidates occur twice.
+                    expected = (weight + 2 / 25) / (8 / 3 + 1 / 4 + 19 + 1)
+                    self.assertAlmostEqual(evidence["similarity"], expected)
+                    self.assertEqual(evidence["broader_min_similarity"], 0.075)
+                    self.assertEqual(evidence["rank"], rank)
+                    self.assertEqual(paired_trial["variant_hidden_evidence"], evidence)
+                    self.assertNotIn(
+                        "similarity", paired_trial["baseline_hidden_evidence"]
+                    )
+                    self.assertNotIn("similarity", ordinary_trial["hidden_evidence"])
+                    self.assertIn(
+                        f"Similar-commit score {evidence['similarity']} (broader minimum 0.075)",
+                        markdown.stdout,
+                    )
 
     def test_broader_ranking_policy_reaches_config_and_flags_override_it(
         self,

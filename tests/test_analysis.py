@@ -349,6 +349,7 @@ class RankingTests(unittest.TestCase):
         self.assertEqual(rejected.status, "below_threshold")
         self.assertLess(rejected.similarity, BROADER_MIN_SIMILARITY)
         self.assertEqual(rejected.failed_thresholds, ("min-confidence",))
+        self.assertEqual(rejected.failed_broader_thresholds, ("min-similarity",))
         pair_explanation = explain(history, changed, candidates, pair, "both")
         self.assertIsNone(pair_explanation.similarity)
 
@@ -523,6 +524,10 @@ class ExplanationTests(unittest.TestCase):
         )
         self.assertIsNone(detailed.trigger_details[0].suggestion)
         self.assertIsNone(detailed.trigger_details[-1].suggestion)
+        self.assertEqual(
+            [row.failed_broader_thresholds for row in detailed.trigger_details],
+            [(), (), ("min-support",), (), ()],
+        )
         for row in detailed.trigger_details[1:4]:
             individual = explain(
                 history,
@@ -550,6 +555,9 @@ class ExplanationTests(unittest.TestCase):
         self.assertEqual(
             strict.trigger_details[1].failed_thresholds,
             ("min-support", "min-confidence"),
+        )
+        self.assertTrue(
+            all(not row.failed_broader_thresholds for row in strict.trigger_details)
         )
         # Turning broader suggestions off leaves the primary winner unchanged.
         # Only the broader similar-commit score disappears.
@@ -698,6 +706,7 @@ class ExplanationTests(unittest.TestCase):
             Explanation(
                 "outside_top",
                 focused[1],
+                qualified_rank=2,
                 similarity=similarity_score(
                     history, settings, changed, "weak", triggers
                 ),
@@ -705,7 +714,7 @@ class ExplanationTests(unittest.TestCase):
         )
         self.assertEqual(
             explain(history, changed, candidates, settings, "other", triggers=triggers),
-            Explanation("no_cochanges"),
+            Explanation("no_cochanges", candidate_commits=3),
         )
         failed = explain(
             history,
@@ -756,8 +765,22 @@ class ExplanationTests(unittest.TestCase):
         history = history_of("a b noise", "a", "b")
 
         result = explain(history, {"a"}, {"a", "b"}, Settings(max_files=2), "b")
+        unseen = explain(history[:2], {"a"}, {"a", "b"}, Settings(max_files=2), "b")
 
-        self.assertEqual(result, Explanation("no_cochanges"))
+        self.assertEqual(result, Explanation("no_cochanges", candidate_commits=1))
+        self.assertEqual(unseen, Explanation("no_cochanges", candidate_commits=0))
+
+    def test_broader_explanation_reports_shared_lift_and_two_commit_minimum(
+        self,
+    ) -> None:
+        history = history_of("source candidate", "source", "candidate", "candidate")
+
+        result = explain(
+            history, {"source"}, {"candidate"}, Settings(broader=True), "candidate"
+        )
+
+        self.assertEqual(result.status, "below_threshold")
+        self.assertEqual(result.failed_broader_thresholds, ("min-support", "min-lift"))
 
     def test_below_threshold_explains_the_best_failed_pair(self) -> None:
         history = history_of(
@@ -810,7 +833,7 @@ class ExplanationTests(unittest.TestCase):
         )
         self.assertEqual(
             explain(history, changed, candidates, replace(settings, top=1), "c"),
-            Explanation("outside_top", second),
+            Explanation("outside_top", second, qualified_rank=2),
         )
 
     def test_explanation_applies_broader_mode_and_keeps_primary_results_first(
@@ -843,7 +866,9 @@ class ExplanationTests(unittest.TestCase):
             explain(
                 history, changed, candidates, replace(settings, top=1), "supplemental"
             ),
-            Explanation("outside_top", supplemental, similarity=score),
+            Explanation(
+                "outside_top", supplemental, qualified_rank=2, similarity=score
+            ),
         )
         rejected = explain(history, changed, candidates, Settings(), "supplemental")
         self.assertEqual(rejected.status, "below_threshold")

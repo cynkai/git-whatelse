@@ -142,7 +142,7 @@ git -C click whatelse replay --no-config --broader \
   --history 1200 --lookback 150 --trials 60 --details --json
 ```
 
-The command uses the default ranking as its baseline, so the gained hits in these tables appear as lost hits in its output. Add `--skip-trials 60` for the development sample, or `--tracked-only` or `--follow-renames` for the other candidate pools. Add `--diagnose` to see each hidden file's rank and evidence under both rankings. For a change in your working tree, `git whatelse explain PATH --broader` prints the candidate's score.
+The command uses the default ranking as its baseline, so the gained hits in these tables appear as lost hits in its output. Add `--skip-trials 60` for the development sample, or `--tracked-only` or `--follow-renames` for the other candidate pools. Add `--diagnose` to see each hidden file's rank and evidence under both rankings, including the similarity score and its floor on the similar-commit side. For a change in your working tree, `git whatelse explain PATH --broader` prints the candidate's score.
 
 ## Compare recommendation limits
 

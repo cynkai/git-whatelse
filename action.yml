@@ -11,6 +11,10 @@ inputs:
     description: Base commit or local ref to compare with HEAD. Defaults to the pull request or merge group base.
     required: false
     default: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+  require-full-history:
+    description: Fail before publishing results if the selected Git checkout is shallow
+    required: false
+    default: 'false'
   broader:
     description: Fill remaining slots with broader evidence-qualified suggestions
     required: false
@@ -74,6 +78,7 @@ runs:
         WHATELSE_REPOSITORY_URL: ${{ inputs.repository-url }}
         WHATELSE_WORKING_DIRECTORY: ${{ inputs.working-directory }}
         WHATELSE_BASE: ${{ inputs.base }}
+        WHATELSE_REQUIRE_FULL_HISTORY: ${{ inputs.require-full-history }}
         WHATELSE_BROADER: ${{ inputs.broader }}
         WHATELSE_BROADER_RANKING: ${{ inputs.broader-ranking }}
         WHATELSE_FOLLOW_RENAMES: ${{ inputs.follow-renames }}

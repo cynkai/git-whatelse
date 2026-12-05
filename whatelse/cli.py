@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import argparse
+import errno
 import json
 import math
+import os
+import stat
 import sys
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, fields, replace
@@ -12,7 +15,9 @@ from pathlib import Path
 
 from . import __version__
 from .analysis import (
+    BROADER_MIN_CONFIDENCE,
     BROADER_MIN_SIMILARITY,
+    BROADER_MIN_SUPPORT,
     BROADER_RANKING_LABELS,
     BROADER_RANKINGS,
     DEFAULT_BROADER_RANKING,
@@ -137,6 +142,11 @@ def show_trigger_details(details: tuple[TriggerExplanation, ...]) -> None:
             print(
                 "    Primary thresholds missed  " + ", ".join(detail.failed_thresholds)
             )
+        if detail.failed_broader_thresholds:
+            print(
+                "    Broader thresholds missed  "
+                + ", ".join(detail.failed_broader_thresholds)
+            )
 
 
 def print_explanation(
@@ -171,6 +181,15 @@ def print_explanation(
             del report_settings["include_suggestions"]
         if settings.broader_ranking == DEFAULT_BROADER_RANKING:
             del report_settings["broader_ranking"]
+        report_outcome = asdict(result)
+        if not all_triggers:
+            del report_outcome["trigger_details"]
+        else:
+            trigger_rows = report_outcome["trigger_details"] or []
+            for row in trigger_rows:
+                if not row["failed_broader_thresholds"]:
+                    del row["failed_broader_thresholds"]
+            report_outcome["trigger_details"] = trigger_rows
         report = {
             "path": path,
             "scope": snapshot.scope,
@@ -179,12 +198,14 @@ def print_explanation(
             "eligible_commits": eligible,
             "changed": sorted(snapshot.changed),
             "settings": report_settings,
-            **asdict(result),
+            **report_outcome,
         }
-        if not all_triggers:
-            del report["trigger_details"]
-        elif result.trigger_details is None:
-            report["trigger_details"] = []
+        if result.qualified_rank is None:
+            del report["qualified_rank"]
+        if result.candidate_commits is None:
+            del report["candidate_commits"]
+        if not result.failed_broader_thresholds:
+            del report["failed_broader_thresholds"]
         if result.similarity is None:
             del report["similarity"]
         else:
@@ -216,7 +237,10 @@ def print_explanation(
             if focus_patterns
             else "no changed path meets all enabled thresholds for this candidate"
         ),
-        "outside_top": f"the path qualifies and falls outside the top {settings.top}",
+        "outside_top": (
+            f"the path ranks {result.qualified_rank} among qualified candidates "
+            f"and falls outside the top {settings.top}"
+        ),
         "recommended": f"the path is recommended at position {result.rank}",
     }
     print(f"{visible(path)} | {messages[result.status]}.")
@@ -232,6 +256,11 @@ def print_explanation(
             f"joint edits ({pair.confidence:.1%}), {pair.lift:.2f}x baseline."
         )
         print("  Evidence  " + "  ".join(oid[:12] for oid in pair.evidence))
+    elif result.candidate_commits is not None:
+        print(
+            f"  Candidate appears in {result.candidate_commits}/{eligible} "
+            "eligible historical commits."
+        )
     if result.failed_thresholds:
         print(
             "  Shown pair missed primary settings: "
@@ -241,9 +270,20 @@ def print_explanation(
             f"  Primary minimums: {settings.min_support} joint edits, "
             f"{settings.min_confidence:.1%} confidence, {settings.min_lift:.2f}x lift."
         )
+    if result.failed_broader_thresholds:
+        limits = {
+            "min-support": f"{BROADER_MIN_SUPPORT} joint edits",
+            "min-confidence": f"{BROADER_MIN_CONFIDENCE:.0%} confidence",
+            "min-similarity": f"{BROADER_MIN_SIMILARITY} similarity",
+            "min-lift": f"{settings.min_lift}x lift",
+        }
+        missed = ", ".join(
+            f"{name} ({limits[name]})" for name in result.failed_broader_thresholds
+        )
+        print(f"  Shown pair missed broader settings  {missed}")
     if result.similarity is not None:
         print(
-            f"  Similar-commit score {result.similarity:.3f}. "
+            f"  Similar-commit score {result.similarity}. "
             f"Broader suggestions need at least {BROADER_MIN_SIMILARITY}."
         )
     if result.matched_patterns:
@@ -288,7 +328,13 @@ def make_parser() -> argparse.ArgumentParser:
         metavar="PATH",
         help="literal repository-relative path for explain",
     )
-    scope = parser.add_mutually_exclusive_group()
+    review_scope = parser.add_argument_group("Review scope")
+    path_filters = parser.add_argument_group("Path filters")
+    ranking = parser.add_argument_group("Ranking")
+    replay = parser.add_argument_group("Replay")
+    comparison = parser.add_argument_group("Comparison")
+    reports = parser.add_argument_group("Output")
+    scope = review_scope.add_mutually_exclusive_group()
     scope.add_argument(
         "--base",
         metavar="REF",
@@ -299,12 +345,12 @@ def make_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="review staged, unstaged and untracked non-ignored files",
     )
-    parser.add_argument(
+    ranking.add_argument(
         "--follow-renames",
         action=argparse.BooleanOptionalAction,
         help="use earlier paths across exact Git renames in review or replay",
     )
-    output = parser.add_mutually_exclusive_group()
+    output = reports.add_mutually_exclusive_group()
     output.add_argument(
         "--json", action="store_true", help="emit a machine-readable report"
     )
@@ -313,28 +359,28 @@ def make_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="emit a Markdown review or replay summary",
     )
-    parser.add_argument(
+    reports.add_argument(
         "--repository-url",
         metavar="URL",
         help="HTTPS repository web URL used for commit links in Markdown",
     )
-    parser.add_argument(
+    ranking.add_argument(
         "--broader",
         action=argparse.BooleanOptionalAction,
         help="fill open slots with weaker but historically supported suggestions",
     )
-    parser.add_argument(
+    ranking.add_argument(
         "--broader-ranking",
         choices=BROADER_RANKINGS,
         help="select and order broader suggestions by similar earlier commits "
         "(similar-commits, default) or by their strongest pair (pair-confidence)",
     )
-    parser.add_argument(
+    ranking.add_argument(
         "--no-config",
         action="store_true",
         help="ignore .whatelse.json and use built-in defaults plus explicit flags",
     )
-    exclude = parser.add_mutually_exclusive_group()
+    exclude = path_filters.add_mutually_exclusive_group()
     exclude.add_argument(
         "--exclude-suggestion",
         dest="exclude_suggestions",
@@ -349,7 +395,7 @@ def make_parser() -> argparse.ArgumentParser:
         const=(),
         help="run without the policy's suggestion exclusions",
     )
-    include = parser.add_mutually_exclusive_group()
+    include = path_filters.add_mutually_exclusive_group()
     include.add_argument(
         "--include-suggestion",
         dest="include_suggestions",
@@ -364,88 +410,88 @@ def make_parser() -> argparse.ArgumentParser:
         const=(),
         help="run without the policy's suggestion allowlist",
     )
-    parser.add_argument(
+    ranking.add_argument(
         "--history",
         type=int,
         metavar="N",
         help="inspect up to N first-parent commits (default 500)",
     )
-    parser.add_argument(
+    ranking.add_argument(
         "--top",
         type=int,
         metavar="K",
         help="maximum number of suggestions (default 3)",
     )
-    parser.add_argument(
+    ranking.add_argument(
         "--min-support", type=int, help="minimum joint commits (default 3)"
     )
-    parser.add_argument(
+    ranking.add_argument(
         "--min-confidence",
         type=float,
         help="minimum fraction of trigger changes accompanied by a file (default 0.6)",
     )
-    parser.add_argument(
+    ranking.add_argument(
         "--min-lift",
         type=float,
         help="minimum multiple of a file's baseline frequency (default 1.2)",
     )
-    parser.add_argument(
+    ranking.add_argument(
         "--max-files",
         type=int,
         help="ignore historical commits touching more paths (default 25)",
     )
-    parser.add_argument(
+    replay.add_argument(
         "--trials",
         type=int,
         default=None,
         help="multi-file commits to evaluate in replay mode (default 30)",
     )
-    parser.add_argument(
+    replay.add_argument(
         "--revision",
         metavar="REF",
         help="pin replay history and repository policy to a commit, tag or branch",
     )
-    parser.add_argument(
+    replay.add_argument(
         "--lookback",
         type=int,
         metavar="N",
         help="replay using exactly N earlier first-parent commits per trial",
     )
-    parser.add_argument(
+    replay.add_argument(
         "--skip-trials",
         type=int,
         metavar="N",
         help="skip the newest N eligible trials before running replay",
     )
-    parser.add_argument(
+    comparison.add_argument(
         "--group-trials",
         type=int,
         metavar="N",
         help="summarize consecutive groups of N eligible trials in replay comparisons",
     )
-    parser.add_argument(
+    path_filters.add_argument(
         "--focus",
         action="append",
         metavar="PATTERN",
         help="focus review triggers or select replay trials by visible path. Repeat for more patterns.",
     )
-    parser.add_argument(
+    replay.add_argument(
         "--focus-triggers",
         action="store_true",
         help="use only visible paths matching --focus to score replay co-changes",
     )
-    parser.add_argument(
+    replay.add_argument(
         "--hidden-path",
         action="append",
         metavar="PATTERN",
         help="select replay trials by their hidden path. Repeat for more patterns.",
     )
-    parser.add_argument(
+    replay.add_argument(
         "--tracked-only",
         action="store_true",
         help="only suggest paths tracked in the first parent of each replayed commit",
     )
-    compare = parser.add_mutually_exclusive_group()
+    compare = comparison.add_mutually_exclusive_group()
     compare.add_argument(
         "--compare",
         choices=("broader", "tracked-only", "follow-renames", "focus-triggers"),
@@ -458,47 +504,47 @@ def make_parser() -> argparse.ArgumentParser:
         metavar="PATH",
         help="compare a JSON ranking policy in review or replay. Repeat for more policies.",
     )
-    parser.add_argument(
+    comparison.add_argument(
         "--min-trials",
         type=int,
         metavar="N",
         help="require at least N evaluated trials for replay comparison criteria",
     )
-    parser.add_argument(
+    comparison.add_argument(
         "--min-net-hits",
         type=int,
         metavar="N",
         help="require at least N net co-change hits gained for each replay candidate",
     )
-    parser.add_argument(
+    comparison.add_argument(
         "--max-lost-hits",
         type=int,
         metavar="N",
         help="allow at most N co-change hits lost for each replay candidate",
     )
-    parser.add_argument(
+    reports.add_argument(
         "--details",
         action="store_true",
         help="include hidden paths and per-commit predictions in replay reports",
     )
-    parser.add_argument(
+    reports.add_argument(
         "--detail-outcome",
         choices=("changed", "gained", "lost", "reranked"),
         help="filter Markdown comparison details by co-change hits or shortlist position",
     )
-    parser.add_argument(
+    reports.add_argument(
         "--diagnose",
         action="store_true",
         help="report why replay recovered or missed each hidden file",
     )
-    parser.add_argument(
+    replay.add_argument(
         "--top-curve",
         action="append",
         type=int,
         metavar="K",
         help="measure replay recovery and list length at this limit. Repeat for more limits.",
     )
-    parser.add_argument(
+    reports.add_argument(
         "--all-triggers",
         action="store_true",
         help="show evidence for every scoped changed path in explain mode",
@@ -681,6 +727,45 @@ def main(
     markdown_writer: Callable[[str, Review], None] | None = None,
     comparison_writer: Callable[[str, ReviewComparison], None] | None = None,
 ) -> int:
+    """Run the command and handle an early close of the console output pipe."""
+    if markdown_writer is not None or comparison_writer is not None:
+        return _run(
+            argv, markdown_writer=markdown_writer, comparison_writer=comparison_writer
+        )
+    try:
+        try:
+            return _run(argv)
+        finally:
+            # Include buffered output and argparse's early --help exit.
+            sys.stdout.flush()
+    except OSError as error:
+        if not _closed_output_pipe(error):
+            raise
+        # Prevent the interpreter from retrying the broken pipe at shutdown.
+        with open(os.devnull, "wb") as sink:
+            os.dup2(sink.fileno(), sys.stdout.fileno())
+        return 1
+
+
+def _closed_output_pipe(error: OSError) -> bool:
+    if isinstance(error, BrokenPipeError):
+        return True
+    # Windows can report a closing pipe as EINVAL. Restrict that case to
+    # unnamed I/O errors when stdout is a pipe (CPython issue #79935).
+    if os.name != "nt" or error.errno != errno.EINVAL or error.filename is not None:
+        return False
+    try:
+        return stat.S_ISFIFO(os.fstat(sys.stdout.fileno()).st_mode)
+    except OSError:
+        return False
+
+
+def _run(
+    argv: Sequence[str] | None,
+    *,
+    markdown_writer: Callable[[str, Review], None] | None = None,
+    comparison_writer: Callable[[str, ReviewComparison], None] | None = None,
+) -> int:
     escape_unencodable_output()
     parser = make_parser()
     args = parser.parse_intermixed_args(argv)
@@ -719,7 +804,7 @@ def main(
                     policy,
                     source,
                     ReplayOptions(
-                        revision=loaded.base,
+                        revision=args.revision,
                         trials=args.trials or 30,
                         lookback=args.lookback,
                         skip_trials=args.skip_trials or 0,
@@ -742,6 +827,7 @@ def main(
                         min_net_hits=args.min_net_hits,
                         max_lost_hits=args.max_lost_hits,
                     ),
+                    pinned_tip=loaded.base if not args.no_config else None,
                 )
             if args.mode == "explain":
                 snapshot = collect_review(
@@ -817,6 +903,11 @@ def main(
         return 2
     if args.json:
         report = asdict(result)
+        report.update(
+            settings=asdict(policy.settings()),
+            history_limit=policy.history,
+            follow_renames=policy.follow_renames,
+        )
         if result.previous_paths is None:
             del report["previous_paths"]
         if result.focus_paths is None:

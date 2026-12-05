@@ -22,7 +22,19 @@ from whatelse.review_comparison import CandidateReview, ReviewComparison
 from whatelse.review_markdown import code, normalize_repository_url
 
 MAX_STEP_SUMMARY_BYTES: Final = 1024 * 1024
+MAX_ACTION_OUTPUT_BYTES: Final = 1024 * 1024
 SUMMARY_PREVIEW_LIMIT: Final = 5
+
+
+class ActionOutputLimitError(ValueError):
+    """The review's Action outputs alone exceed GitHub's per-job budget."""
+
+    def __init__(self, size: int) -> None:
+        super().__init__(
+            f"This Action alone would emit {size:,} UTF-16 output bytes, exceeding "
+            "GitHub's 1 MiB job output limit. Lower top, compare fewer policies, "
+            "or split policy comparisons across jobs."
+        )
 
 
 def repository_url(server: str, repository: str) -> str:
@@ -70,30 +82,61 @@ def _append_outputs(
                 "added": item.added,
                 "removed": item.removed,
                 "rank_changes": [asdict(change) for change in item.rank_changes],
+                **(
+                    {
+                        "trigger_changes": [
+                            asdict(change) for change in item.trigger_changes
+                        ]
+                    }
+                    if item.trigger_changes
+                    else {}
+                ),
             }
             for item in candidates
         ],
     }
-    records = (
-        f"suggestion-count={len(paths)}\n"
-        f"suggested-paths={json.dumps(paths, ensure_ascii=True, separators=(',', ':'))}\n"
-        f"policy-comparison={json.dumps(payload, ensure_ascii=True, separators=(',', ':'))}\n"
-    )
+    outputs = {
+        "suggestion-count": str(len(paths)),
+        "suggested-paths": json.dumps(paths, ensure_ascii=True, separators=(",", ":")),
+        "policy-comparison": json.dumps(
+            payload, ensure_ascii=True, separators=(",", ":")
+        ),
+    }
+    output_path = os.environ.get("GITHUB_OUTPUT")
+    if output_path is not None:
+        size = sum(len(value.encode("utf-16-le")) for value in outputs.values())
+        if size > MAX_ACTION_OUTPUT_BYTES:
+            raise ActionOutputLimitError(size)
     with ExitStack() as stack:
         summary = stack.enter_context(
-            Path(os.environ["GITHUB_STEP_SUMMARY"]).open("ab")
+            Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a+b")
         )
-        output_path = os.environ.get("GITHUB_OUTPUT")
         output = (
-            stack.enter_context(Path(output_path).open("a", encoding="utf-8"))
+            stack.enter_context(Path(output_path).open("a+b"))
             if output_path is not None
             else None
+        )
+        output_bytes = (
+            _line_separator(output)
+            + "".join(
+                f"{name}={value}{os.linesep}" for name, value in outputs.items()
+            ).encode("utf-8")
+            if output is not None
+            else b""
         )
         _append_step_summary(
             summary, markdown, review, candidates, has_outputs=output is not None
         )
         if output is not None:
-            output.write(records)
+            output.write(output_bytes)
+
+
+def _line_separator(stream: BinaryIO) -> bytes:
+    """Complete an existing last line without adding a blank line."""
+    if stream.seek(0, os.SEEK_END) == 0:
+        return b""
+    stream.seek(-1, os.SEEK_END)
+    return b"" if stream.read(1) == b"\n" else b"\n"
 
 
 def _append_step_summary(
@@ -107,7 +150,7 @@ def _append_step_summary(
     """Keep the review readable when the runner would reject a large summary."""
     existing_bytes = os.fstat(summary.fileno()).st_size
     available = MAX_STEP_SUMMARY_BYTES - existing_bytes
-    content = markdown.encode("utf-8")
+    content = _line_separator(summary) + markdown.encode("utf-8")
     if len(content) <= available:
         summary.write(content)
         return
@@ -116,6 +159,8 @@ def _append_step_summary(
         "The full report exceeds GitHub's 1 MiB step summary limit. "
         "Lower `top` or split `compare-policies` across steps to see the full evidence."
     )
+    if review.shallow:
+        notice += " Shallow clone. The available history limits the evidence."
     print(f"git whatelse action: {notice}", file=sys.stderr)
     heading = "\n\n### Git Whatelse\n\n" if existing_bytes else "### Git Whatelse\n\n"
     notice_markdown = heading + notice + "\n"
@@ -145,6 +190,11 @@ def _append_step_summary(
         lines.extend(
             f"- {code(item.comparison_policy.as_posix())} · {len(item.added)} added, "
             f"{len(item.removed)} removed, {len(item.rank_changes)} reordered"
+            + (
+                f", changed triggers: {len(item.trigger_changes)}"
+                if item.trigger_changes
+                else ""
+            )
             for item in candidates[:SUMMARY_PREVIEW_LIMIT]
         )
     preview = ("\n".join(lines) + "\n").encode("utf-8")
@@ -154,20 +204,25 @@ def _append_step_summary(
         summary.write(notice_bytes)
 
 
-def comparison_paths(value: str) -> list[str]:
-    """Validate candidate labels without reading policy data outside the checkout."""
+def input_strings(value: str, name: str, *, items: str = "strings") -> list[str]:
+    """Decode an optional string-array input at the Action boundary."""
     if not value:
         return []
+    message = f"The {name} input must be a JSON array of {items}."
     try:
-        names = json.loads(value)
+        patterns = json.loads(value)
     except (ValueError, RecursionError) as error:
-        raise ValueError(
-            "The compare-policies input must be a JSON array of file names."
-        ) from error
-    if not isinstance(names, list) or not all(isinstance(name, str) for name in names):
-        raise ValueError(
-            "The compare-policies input must be a JSON array of file names."
-        )
+        raise ValueError(message) from error
+    if not isinstance(patterns, list) or not all(
+        isinstance(pattern, str) for pattern in patterns
+    ):
+        raise ValueError(message)
+    return patterns
+
+
+def comparison_paths(value: str) -> list[str]:
+    """Validate candidate labels without reading policy data outside the checkout."""
+    names = input_strings(value, "compare-policies", items="file names")
     root = Path.cwd().resolve()
     paths: list[str] = []
     for name in names:
@@ -348,14 +403,7 @@ def review_action() -> int:
             value = os.environ.get(f"WHATELSE_{action.upper()}_SUGGESTIONS", "")
             if not value:
                 continue
-            patterns = json.loads(value)
-            if not isinstance(patterns, list) or not all(
-                isinstance(pattern, str) for pattern in patterns
-            ):
-                message = (
-                    f"The {action}-suggestions input must be a JSON array of strings."
-                )
-                raise ValueError(message)
+            patterns = input_strings(value, f"{action}-suggestions")
             if patterns:
                 command.extend(
                     f"--{action}-suggestion={pattern}" for pattern in patterns
@@ -364,12 +412,7 @@ def review_action() -> int:
                 command.append(f"--clear-{clear}")
         focus = os.environ.get("WHATELSE_FOCUS", "")
         if focus:
-            patterns = json.loads(focus)
-            if not isinstance(patterns, list) or not all(
-                isinstance(pattern, str) for pattern in patterns
-            ):
-                message = "The focus input must be a JSON array of strings."
-                raise ValueError(message)
+            patterns = input_strings(focus, "focus")
             command.extend(f"--focus={pattern}" for pattern in patterns)
         for option in (
             "history",
@@ -382,13 +425,23 @@ def review_action() -> int:
             value = os.environ.get("WHATELSE_" + option.upper().replace("-", "_"), "")
             if value:
                 command.append(f"--{option}={value}")
+        require_full_history = os.environ.get("WHATELSE_REQUIRE_FULL_HISTORY", "")
+        if require_full_history not in ("", "true", "false"):
+            message = "The require-full-history input must be true or false."
+            raise ValueError(message)
+        if require_full_history == "true" and Repository.discover().shallow():
+            message = (
+                "This checkout is shallow. Set fetch-depth: 0 on actions/checkout "
+                "to use require-full-history."
+            )
+            raise ValueError(message)
         status = cli_main(
             command, markdown_writer=append_review, comparison_writer=append_comparison
         )
         if status == 2:
             explain_incomplete_checkout(base, use_config=use_config != "false")
         return status
-    except (OSError, ValueError, KeyError) as error:
+    except (OSError, ValueError, KeyError, GitError) as error:
         print(f"git whatelse action: {str(error)!a}", file=sys.stderr)
         return 2
 

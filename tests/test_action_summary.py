@@ -21,7 +21,12 @@ from whatelse.analysis import Suggestion
 from whatelse.demo import demo_environment, demo_repository
 from whatelse.policy import Policy
 from whatelse.review import Review
-from whatelse.review_comparison import CandidateReview, RankChange, ReviewComparison
+from whatelse.review_comparison import (
+    CandidateReview,
+    RankChange,
+    ReviewComparison,
+    TriggerChange,
+)
 from whatelse.review_markdown import code, render_review_markdown
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "action_summary.py"
@@ -111,6 +116,85 @@ class ActionSummaryTests(unittest.TestCase):
             self.assertNotIn("fetch-depth", repaired.stderr)
             self.assertIn("4/5 commits (80%)", summary.read_text(encoding="utf-8"))
             self.assertIn("suggestion-count=1", output.read_text())
+
+    def test_require_full_history_rejects_shallow_checkout_with_a_known_base(
+        self,
+    ) -> None:
+        with demo_repository() as original, TemporaryDirectory() as temporary:
+            env = demo_environment()
+            base = subprocess.check_output(
+                ["git", "rev-parse", "HEAD"], cwd=original, env=env, text=True
+            ).strip()
+            subprocess.run(
+                ["git", "commit", "-qm", "Parser edit"],
+                cwd=original,
+                env=env,
+                check=True,
+            )
+            workspace = Path(temporary)
+            shallow = workspace / "shallow"
+            subprocess.run(
+                ["git", "clone", "--depth=2", original.as_uri(), str(shallow)],
+                env=env,
+                check=True,
+                capture_output=True,
+            )
+            merge_base = subprocess.check_output(
+                ["git", "merge-base", "HEAD", base], cwd=shallow, env=env, text=True
+            ).strip()
+            self.assertEqual(merge_base, base)
+            summary = workspace / "summary.md"
+            output = workspace / "output.txt"
+            env.update(
+                WHATELSE_BASE=base,
+                GITHUB_SERVER_URL="https://github.com",
+                GITHUB_REPOSITORY="example/project",
+                GITHUB_STEP_SUMMARY=str(summary),
+                GITHUB_OUTPUT=str(output),
+            )
+            for checkout, require_full, count, error in (
+                (shallow, "", 0, ""),
+                (shallow, "false", 0, ""),
+                (shallow, "true", 0, "Set fetch-depth: 0 on actions/checkout"),
+                (original, "true", 1, ""),
+                (
+                    original,
+                    "yes",
+                    0,
+                    "The require-full-history input must be true or false.",
+                ),
+            ):
+                with self.subTest(checkout=checkout.name, require_full=require_full):
+                    summary.write_text("existing summary\n", encoding="utf-8")
+                    output.write_text("existing-output=unchanged\n", encoding="utf-8")
+                    result = subprocess.run(
+                        [sys.executable, "-I", "-X", "utf8", str(SCRIPT)],
+                        cwd=checkout,
+                        env={**env, "WHATELSE_REQUIRE_FULL_HISTORY": require_full},
+                        check=False,
+                        capture_output=True,
+                        text=True,
+                    )
+                    if error:
+                        self.assertEqual(result.returncode, 2, result.stderr)
+                        self.assertIn(error, result.stderr)
+                        self.assertEqual(
+                            summary.read_text(encoding="utf-8"), "existing summary\n"
+                        )
+                        self.assertEqual(
+                            output.read_text(encoding="utf-8"),
+                            "existing-output=unchanged\n",
+                        )
+                    else:
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertIn(
+                            f"suggestion-count={count}",
+                            output.read_text(encoding="utf-8").splitlines(),
+                        )
+                        self.assertEqual(
+                            "Shallow clone." in summary.read_text(encoding="utf-8"),
+                            checkout == shallow,
+                        )
 
     def test_checkout_hint_is_absent_for_unrelated_input_errors(self) -> None:
         with demo_repository() as original, TemporaryDirectory() as temporary:
@@ -586,11 +670,88 @@ class ActionSummaryTests(unittest.TestCase):
                         {"changed": len(candidates) == 2, "candidates": expected},
                     )
 
+    def test_trigger_only_comparison_outputs_preserve_shortlist_changed_flag(
+        self,
+    ) -> None:
+        suggestion = Suggestion(
+            "tests/검사.py", "first\nsource.py", 3, 4, 3, 10, 0.75, 2.5, ("a" * 40,)
+        )
+        baseline = Review(
+            "branch",
+            "b" * 40,
+            10,
+            False,
+            [suggestion.trigger, "second.py"],
+            [suggestion],
+        )
+        candidate = CandidateReview(
+            Path("policy.json"),
+            Policy(),
+            replace(baseline, suggestions=[replace(suggestion, trigger="second.py")]),
+            (),
+            (),
+            (),
+            (TriggerChange(suggestion.path, suggestion.trigger, "second.py"),),
+        )
+        comparison = ReviewComparison(Policy(), baseline, (candidate,))
+        for oversized in (False, True):
+            with self.subTest(oversized=oversized), TemporaryDirectory() as temporary:
+                summary = Path(temporary) / "summary.md"
+                output = Path(temporary) / "output.txt"
+                with (
+                    patch.dict(
+                        os.environ,
+                        {
+                            "GITHUB_STEP_SUMMARY": str(summary),
+                            "GITHUB_OUTPUT": str(output),
+                        },
+                    ),
+                    redirect_stderr(StringIO()),
+                ):
+                    append_comparison(
+                        "x" * (1024 * 1024 + 1) if oversized else "Full report\n",
+                        comparison,
+                    )
+
+                records = output.read_text(encoding="ascii").splitlines()
+                self.assertEqual(len(records), 3)
+                self.assertEqual(records[0], "suggestion-count=1")
+                self.assertEqual(
+                    json.loads(records[1].removeprefix("suggested-paths=")),
+                    [suggestion.path],
+                )
+                payload = json.loads(records[2].removeprefix("policy-comparison="))
+                self.assertFalse(payload["changed"])
+                self.assertEqual(
+                    payload["candidates"],
+                    [
+                        {
+                            "comparison_policy": "policy.json",
+                            "suggested_paths": [suggestion.path],
+                            "added": [],
+                            "removed": [],
+                            "rank_changes": [],
+                            "trigger_changes": [
+                                {
+                                    "path": suggestion.path,
+                                    "before": suggestion.trigger,
+                                    "after": "second.py",
+                                }
+                            ],
+                        }
+                    ],
+                )
+                if oversized:
+                    self.assertIn("changed triggers: 1", summary.read_text())
+                    self.assertLessEqual(summary.stat().st_size, 1024 * 1024)
+                else:
+                    self.assertEqual(summary.read_text(), "Full report\n")
+
     def test_oversized_utf8_summary_keeps_ranked_paths_and_policy_outputs(self) -> None:
         suggestion = Suggestion(
             "tests/검사.py", "parser.py", 3, 4, 3, 10, 0.75, 2.5, ("a" * 40,)
         )
-        review = Review("branch", "b" * 40, 10, False, ["parser.py"], [suggestion])
+        review = Review("branch", "b" * 40, 10, True, ["parser.py"], [suggestion])
         candidate = CandidateReview(
             Path("policies") / "exclude.json",
             Policy(),
@@ -620,6 +781,7 @@ class ActionSummaryTests(unittest.TestCase):
             preview = summary.read_text(encoding="utf-8")
             self.assertTrue(preview.startswith("Existing summary\n"))
             self.assertIn("1 MiB", preview)
+            self.assertIn("Shallow clone.", preview)
             self.assertIn(code(suggestion.path), preview)
             self.assertIn(code(candidate.comparison_policy.as_posix()), preview)
             self.assertIn("0 added, 1 removed, 0 reordered", preview)
@@ -627,9 +789,10 @@ class ActionSummaryTests(unittest.TestCase):
             self.assertEqual(output.read_bytes(), expected_outputs)
 
     def test_summary_accepts_exact_byte_limit_and_keeps_existing_content(self) -> None:
-        review = Review("branch", "b" * 40, 10, False, [], [])
+        review = Review("branch", "b" * 40, 10, True, [], [])
         header = "기존".encode()
-        markdown = "x" * (1024 * 1024 - len(header))
+        markdown = "x" * (1024 * 1024 - len(header) - 1)
+        expected = header + b"\n" + markdown.encode("utf-8")
         with TemporaryDirectory() as temporary:
             summary = Path(temporary) / "summary.md"
             output = Path(temporary) / "output.txt"
@@ -639,17 +802,70 @@ class ActionSummaryTests(unittest.TestCase):
                 {"GITHUB_STEP_SUMMARY": str(summary), "GITHUB_OUTPUT": str(output)},
             ):
                 append_review(markdown, review)
-                self.assertEqual(
-                    summary.read_bytes(), header + markdown.encode("utf-8")
-                )
+                self.assertEqual(summary.read_bytes(), expected)
                 first_outputs = output.read_bytes()
 
                 with redirect_stderr(StringIO()) as stderr:
                     append_review("Review over the limit", review)
 
-            self.assertEqual(summary.read_bytes(), header + markdown.encode("utf-8"))
+            self.assertEqual(summary.read_bytes(), expected)
             self.assertEqual(output.read_bytes(), first_outputs * 2)
             self.assertIn("1 MiB", stderr.getvalue())
+            self.assertIn("Shallow clone.", stderr.getvalue())
+
+    def test_action_output_budget_counts_utf16_and_preserves_existing_files(
+        self,
+    ) -> None:
+        sample = Suggestion("", "parser.py", 3, 4, 3, 10, 0.75, 2.5, ("a" * 40,))
+        paths = [f"tests/{'검' * 70}_{index:04}.py" for index in range(1199)]
+        empty_comparison = '{"changed":false,"candidates":[]}'
+        paths_json = json.dumps(paths, ensure_ascii=True, separators=(",", ":"))
+        spare = (
+            (512 * 1024)
+            - len(str(len(paths)))
+            - len(paths_json)
+            - len(empty_comparison)
+        )
+        paths[0] = f"{'a' * 100}/{'b' * (spare - 102)}/{paths[0]}"
+        review = Review(
+            "branch",
+            "b" * 40,
+            10,
+            False,
+            ["parser.py"],
+            [replace(sample, path=path) for path in paths],
+        )
+
+        with TemporaryDirectory() as temporary:
+            summary = Path(temporary) / "summary.md"
+            output = Path(temporary) / "output.txt"
+            with patch.dict(
+                os.environ,
+                {"GITHUB_STEP_SUMMARY": str(summary), "GITHUB_OUTPUT": str(output)},
+            ):
+                append_review("Rendered review\n", review)
+                original_summary = summary.read_bytes()
+                original_output = output.read_bytes()
+                values = [
+                    line.split("=", 1)[1]
+                    for line in original_output.decode("ascii").splitlines()
+                ]
+                self.assertEqual(
+                    sum(len(value.encode("utf-16-le")) for value in values), 1024 * 1024
+                )
+
+                oversized = replace(
+                    review,
+                    suggestions=[
+                        replace(sample, path=paths[0] + "x"),
+                        *review.suggestions[1:],
+                    ],
+                )
+                with self.assertRaises(ValueError):
+                    append_review("Oversized review\n", oversized)
+
+            self.assertEqual(summary.read_bytes(), original_summary)
+            self.assertEqual(output.read_bytes(), original_output)
 
     def test_action_compares_policies_in_order_and_keeps_baseline_outputs(self) -> None:
         with demo_repository() as root, TemporaryDirectory() as temporary:
@@ -775,7 +991,7 @@ class ActionSummaryTests(unittest.TestCase):
                 "[1]",
                 "[true]",
                 "[null]",
-                "[" * 2000 + "]" * 2000,
+                "[" * 10000 + "]" * 10000,
             ]
             invalid.extend(
                 json.dumps(["valid.json", name])
@@ -910,14 +1126,14 @@ class ActionSummaryTests(unittest.TestCase):
                 GITHUB_STEP_SUMMARY=str(summary),
                 GITHUB_OUTPUT=str(output),
             )
-            for overrides, paths in (
-                ({}, ["tests/test_parser.py", "tests/secondary.py"]),
-                ({"WHATELSE_TOP": "1"}, ["tests/test_parser.py"]),
-                ({"WHATELSE_MIN_SUPPORT": "99"}, []),
+            for overrides, paths, newline in (
+                ({}, ["tests/test_parser.py", "tests/secondary.py"], "\n"),
+                ({"WHATELSE_TOP": "1"}, ["tests/test_parser.py"], "\n"),
+                ({"WHATELSE_MIN_SUPPORT": "99"}, [], ""),
             ):
                 with self.subTest(overrides=overrides):
-                    summary.write_text("Existing summary\n", encoding="utf-8")
-                    output.write_text("existing=value\n", encoding="utf-8")
+                    summary.write_text("Existing summary" + newline, encoding="utf-8")
+                    output.write_text("existing=value" + newline, encoding="utf-8")
                     result = subprocess.run(
                         [sys.executable, "-I", str(SCRIPT)],
                         cwd=root,
@@ -1143,6 +1359,7 @@ class ActionSummaryTests(unittest.TestCase):
                 '["!tests/**"]',
                 '["/absolute/**"]',
                 '["../outside/**"]',
+                "[" * 10000 + "]" * 10000,
             ):
                 with self.subTest(value=value):
                     summary.write_text("existing\n", encoding="utf-8")
@@ -1228,6 +1445,7 @@ class ActionSummaryTests(unittest.TestCase):
                 '["!src/**"]',
                 '["/absolute/**"]',
                 '["../outside/**"]',
+                "[" * 10000 + "]" * 10000,
             ):
                 with self.subTest(invalid_focus=value):
                     summary.write_text("existing\n", encoding="utf-8")
@@ -1336,6 +1554,7 @@ class ActionSummaryTests(unittest.TestCase):
                 '{"pattern":"tests/**"}',
                 "[1]",
                 "[true]",
+                "[" * 10000 + "]" * 10000,
             ):
                 with self.subTest(value=value):
                     summary.write_text("existing\n", encoding="utf-8")

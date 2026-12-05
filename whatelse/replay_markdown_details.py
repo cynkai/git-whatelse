@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
 
-from .analysis import ReplayEvidence, ReplayStatus, ReplayTrial
+from .analysis import BROADER_MIN_SIMILARITY, ReplayEvidence, ReplayStatus, ReplayTrial
 from .replay_policies import REPLAY_STATUS_LABELS
 from .review_markdown import code, commit_reference, table
 
@@ -43,18 +43,27 @@ def diagnosis_cell(
     if evidence is not None:
         if evidence.rank is not None:
             parts.append(f"Rank {evidence.rank}")
+        if evidence.similarity is not None:
+            parts.append(
+                f"Similar-commit score {evidence.similarity} "
+                f"(broader minimum {BROADER_MIN_SIMILARITY})"
+            )
         if evidence.failed_primary_thresholds:
             labels = ", ".join(
                 code(name) for name in evidence.failed_primary_thresholds
             )
             parts.append(f"Failed primary thresholds {labels}")
+        if evidence.failed_broader_thresholds:
+            labels = ", ".join(
+                code(name) for name in evidence.failed_broader_thresholds
+            )
+            parts.append(f"Failed broader thresholds {labels}")
+        pair = evidence.suggestion
         parts.append(
-            f"Trigger {code(evidence.suggestion.trigger)} "
-            f"({evidence.suggestion.together}/{evidence.suggestion.trigger_commits} commits)"
+            f"Trigger {code(pair.trigger)} ({pair.together}/{pair.trigger_commits} commits)"
         )
-        references = " ".join(
-            commit_reference(oid, url) for oid in evidence.suggestion.evidence
-        )
+        parts.append(f"Confidence {pair.confidence} · lift {pair.lift}× baseline")
+        references = " ".join(commit_reference(oid, url) for oid in pair.evidence)
         if references:
             parts.append(f"Evidence {references}")
     return "<br>".join(parts) or "—"

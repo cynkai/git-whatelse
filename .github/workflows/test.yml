@@ -54,40 +54,7 @@ jobs:
                   for name in sources:
                       assert archive.read(name) == Path(name).read_bytes(), (artifact.name, name)
       - name: Install the wheel offline and compare the standalone demo
-        shell: python
-        run: |
-          import json
-          import os
-          import subprocess
-          import sys
-          from email.parser import BytesParser
-          from pathlib import Path
-          from zipfile import ZipFile
-
-          wheel, = Path("dist").glob("git_whatelse-*-py3-none-any.whl")
-          with ZipFile(wheel) as archive:
-              metadata_name, = (name for name in archive.namelist() if name.endswith(".dist-info/METADATA"))
-              metadata = BytesParser().parsebytes(archive.read(metadata_name))
-              assert metadata["License-Expression"] == "MIT"
-              assert metadata.get_all("Requires-Dist") is None
-              assert metadata_name.removesuffix("METADATA") + "licenses/LICENSE" in archive.namelist()
-          tag = os.environ["GITHUB_REF_NAME"]
-          if os.environ["GITHUB_REF_TYPE"] == "tag" and tag.startswith("v"):
-              assert tag == f"v{metadata['Version']}", (tag, metadata["Version"])
-          subprocess.check_call([
-              sys.executable, "-m", "pip", "install", "--disable-pip-version-check",
-              "--no-index", "--no-deps", str(wheel),
-          ])
-          installed = subprocess.check_output(["git", "whatelse", "demo", "--json"])
-          standalone = subprocess.check_output([
-              sys.executable, "dist/git-whatelse.pyz", "demo", "--json",
-          ])
-          assert json.loads(installed) == json.loads(standalone)
-          version = f"git whatelse {metadata['Version']}"
-          assert subprocess.check_output(["git", "whatelse", "--version"], text=True).strip() == version
-          assert subprocess.check_output([
-              sys.executable, "dist/git-whatelse.pyz", "--version",
-          ], text=True).strip() == version
+        run: python scripts/verify_distributions.py dist
       - run: git whatelse demo --markdown --repository-url https://github.com/example/project
       - run: git whatelse replay --revision HEAD --lookback 2 --skip-trials 1 --tracked-only --broader --details --json
       - run: git whatelse replay --revision HEAD --lookback 2 --follow-renames --broader --details --json
@@ -117,20 +84,32 @@ jobs:
           ], capture_output=True, text=True)
           assert passing.returncode == 0, passing.stderr
           assert passing.stderr == ""
-          assert json.loads(passing.stdout) == report
+          payload = json.loads(passing.stdout)
+          criteria = payload.pop("criteria")
+          assert criteria["passed"] == (passing.returncode == 0)
+          assert criteria["failures"] == passing.stderr.splitlines()
+          assert payload == report
           failing = subprocess.run([
               *command, "--min-net-hits", "99",
           ], capture_output=True, text=True)
           assert report["trials"] > 0
           assert failing.returncode == 1, failing.stderr
-          assert json.loads(failing.stdout) == report
+          payload = json.loads(failing.stdout)
+          criteria = payload.pop("criteria")
+          assert criteria["passed"] == (failing.returncode == 0)
+          assert criteria["failures"] == failing.stderr.splitlines()
+          assert payload == report
           assert "below minimum 99" in failing.stderr
           insufficient = subprocess.run([
               *command, "--min-trials", str(report["trials"] + 1),
               "--min-net-hits", "99",
           ], capture_output=True, text=True)
           assert insufficient.returncode == 1, insufficient.stderr
-          assert json.loads(insufficient.stdout) == report
+          payload = json.loads(insufficient.stdout)
+          criteria = payload.pop("criteria")
+          assert criteria["passed"] == (insufficient.returncode == 0)
+          assert criteria["failures"] == insufficient.stderr.splitlines()
+          assert payload == report
           assert "replay criteria could not be evaluated (selected" in insufficient.stderr
           assert "below minimum 99" not in insufficient.stderr
           batch = json.loads(subprocess.check_output([
@@ -369,6 +348,7 @@ jobs:
           working-directory: .whatelse nested checkout
           repository-url: https://github.com/example/independent
           compare-policies: '["skip-test.json"]'
+          require-full-history: 'true'
       - name: Check outputs from the checkout subdirectory
         if: runner.os == 'Linux'
         shell: python
@@ -404,6 +384,33 @@ jobs:
           [[ $(<"$scratch/stderr") == *"Set fetch-depth: 0"* ]]
           test ! -e "$scratch/output"
           test ! -e "$scratch/summary"
+          comparable_checkout=".whatelse comparable shallow checkout"
+          git clone -q --no-local --depth 2 ".whatelse nested checkout" "$comparable_checkout"
+          test "$(git -C "$comparable_checkout" rev-parse --is-shallow-repository)" = true
+          test "$(git -C "$comparable_checkout" merge-base HEAD "$WHATELSE_BASE")" = "$WHATELSE_BASE"
+      - name: Require full history with an available base in a shallow checkout
+        id: require_full_history
+        if: runner.os == 'Linux'
+        continue-on-error: true
+        uses: ./
+        with:
+          base: ${{ steps.nested_fixture.outputs.base }}
+          working-directory: .whatelse comparable shallow checkout
+          require-full-history: 'true'
+      - name: Check the full-history requirement prevents publishing outputs
+        if: runner.os == 'Linux'
+        shell: python
+        env:
+          WHATELSE_STRICT_OUTCOME: ${{ steps.require_full_history.outcome }}
+          WHATELSE_STRICT_COUNT: ${{ steps.require_full_history.outputs['suggestion-count'] }}
+          WHATELSE_STRICT_PATHS: ${{ steps.require_full_history.outputs['suggested-paths'] }}
+          WHATELSE_STRICT_COMPARISON: ${{ steps.require_full_history.outputs['policy-comparison'] }}
+        run: |
+          import os
+
+          assert os.environ["WHATELSE_STRICT_OUTCOME"] == "failure"
+          for name in ("COUNT", "PATHS", "COMPARISON"):
+              assert os.environ[f"WHATELSE_STRICT_{name}"] == ""
       - name: Checksum the tested release files
         if: runner.os == 'Linux' && github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
         shell: bash
@@ -417,3 +424,28 @@ jobs:
           path: dist/
           if-no-files-found: error
           retention-days: 14
+  verify-release-files:
+    name: Verify release files (${{ matrix.os }})
+    needs: test
+    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: macos-latest, python: '3.13'}
+          - {os: windows-latest, python: '3.14'}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: git-whatelse-release
+          path: release-artifacts/
+      - name: Verify checksums and install the Linux-built release wheel offline
+        shell: bash
+        run: python scripts/verify_distributions.py release-artifacts --release-tag "$GITHUB_REF_NAME"

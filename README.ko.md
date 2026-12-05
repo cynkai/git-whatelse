@@ -9,7 +9,7 @@
 Python 3.10 이상과 Git 2.31 이상이 필요합니다. 데모는 임시 저장소를 만들고 실행 후 정리합니다.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.39.0/git-whatelse.pyz
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.48.0/git-whatelse.pyz
 python3 git-whatelse.pyz demo
 ```
 
@@ -18,7 +18,7 @@ python3 git-whatelse.pyz demo
 ## 내 저장소에서 사용하기
 
 ```sh
-uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.39.0'
+uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.48.0'
 git whatelse                        # 스테이징한 변경 검토
 git whatelse --worktree             # 스테이징 전 변경과 새 파일까지 검토
 git whatelse --worktree --focus 'src/**'  # 소스 변경을 기준으로 추천
@@ -27,11 +27,14 @@ git whatelse --worktree --follow-renames   # 이동 전 경로의 공동 변경 
 git whatelse --base origin/main      # 브랜치에서 커밋한 변경 검토
 git whatelse --json                 # 파일별 점수와 근거 커밋 출력
 git whatelse replay --trials 30      # 과거 커밋에서 추천 적중률 확인
+git whatelse -h                      # 임계값과 이력 범위 옵션 확인
 ```
 
-릴리스의 wheel 파일을 내려받아 `uv tool install --offline ./git_whatelse-0.39.0-py3-none-any.whl`로 설치할 수 있습니다. 릴리스의 `SHA256SUMS`에는 wheel과 단일 실행 파일의 체크섬이 함께 제공됩니다. [릴리스 파일](https://github.com/cynkai/git-whatelse/releases/tag/v0.39.0)
+릴리스의 wheel 파일을 내려받아 `uv tool install --offline ./git_whatelse-0.48.0-py3-none-any.whl`로 설치할 수 있습니다. 릴리스의 `SHA256SUMS`에는 wheel과 단일 실행 파일의 체크섬이 함께 제공됩니다. [릴리스 파일](https://github.com/cynkai/git-whatelse/releases/tag/v0.48.0)
 
 기본값은 최근 커밋 최대 500개, 공동 변경 3회 이상, 동반 수정 비율 60% 이상, 평소 빈도 대비 1.2배 이상입니다. 후보 파일은 세 개까지 보여줍니다. 근거가 충분하지 않으면 빈 목록을 반환합니다. 실제 수정이 필요한지는 해당 커밋과 현재 변경을 보고 판단할 수 있습니다.
+
+일반 리뷰와 데모의 JSON에는 실제 적용한 추천 설정 `settings`, 조회할 커밋 수의 상한 `history_limit`, 파일 이동 추적 여부 `follow_renames`가 기록됩니다. 정책에 명령행 옵션을 덮어쓴 결과를 확인할 수 있습니다.
 
 `.whatelse.json`과 후보 정책은 UTF-8 JSON을 사용합니다. 파일 맨 앞에 UTF-8 BOM이 있어도 읽을 수 있습니다.
 
@@ -43,6 +46,8 @@ git whatelse replay --trials 30      # 과거 커밋에서 추천 적중률 확�
 
 PR에서는 작업 요약에서 근거 커밋을 바로 열 수 있고, Action 입력으로 로컬과 같은 기준을 설정할 수 있습니다. [GitHub Actions 설정](README.md#use-in-a-pull-request)
 
+후속 단계가 추천 개수나 경로를 사용한다면 Git Whatelse에 `require-full-history: 'true'`, `actions/checkout`에 `fetch-depth: 0`을 지정할 수 있습니다. 얕은 체크아웃은 기준 커밋이 있어도 추천에 필요한 과거 이력이 잘려 있을 수 있습니다. 이 옵션을 켜면 얕은 체크아웃에서 요약과 단계 출력을 작성하기 전에 실패합니다. [GitHub Actions 설정](README.md#use-in-a-pull-request)
+
 부분 체크아웃에 기준 커밋의 `.whatelse.json` 파일 내용이 없으면 `filter`와 `sparse-checkout` 없이 새로 체크아웃합니다. 공유 정책을 건너뛰려면 `use-config: 'false'`를 설정합니다. [GitHub checkout 입력](https://github.com/actions/checkout#usage)
 
 병합 큐를 사용하면 워크플로에 `merge_group` 이벤트를 추가하고 해당 그룹의 헤드 SHA를 체크아웃합니다. Action은 이벤트의 기준 SHA로 그룹 전체의 변경을 검토합니다. `base`를 직접 지정하면 해당 값을 사용합니다. [병합 큐 설정 예시](README.md#review-a-merge-queue)
@@ -53,9 +58,15 @@ Action의 `suggestion-count`는 추천 개수를 제공합니다. `suggested-pat
 
 전체 보고서가 GitHub의 단계별 작업 요약 한도인 1 MiB를 넘으면 Action에 상위 추천과 후보 정책별 변경 요약이 표시됩니다. 단계 출력에는 전체 추천 경로와 정책별 변경이 담깁니다. 작업 요약에서 모든 근거를 보려면 `top`을 낮추거나 `compare-policies`를 여러 단계로 나눕니다. [GitHub 작업 요약 한도](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands#step-isolation-and-limits)
 
+얕은 체크아웃에서는 축약한 요약에도 이력 부족 경고가 표시됩니다. 요약 공간이 모두 찼다면 단계 로그에서 경고를 확인할 수 있습니다.
+
+한 번 실행한 Action의 출력값만 UTF-16으로 계산해도 GitHub의 작업당 출력 한도인 1 MiB를 넘으면, 요약과 출력을 기록하기 전에 실패합니다. `top`을 낮추거나 정책 비교 수를 줄이거나 여러 작업으로 나눕니다. [GitHub 복합 Action 출력 한도](https://docs.github.com/en/actions/reference/workflows-and-actions/metadata-syntax#outputs-for-composite-actions)
+
 Action에 `compare-policies: '[".github/whatelse-tests.json"]'`를 지정하면 같은 PR 변경에 후보 정책을 적용해 추가·제외된 추천과 순위 변화를 작업 요약에서 볼 수 있습니다. 후속 단계에 전달되는 추천 개수와 경로는 기준 정책의 결과입니다. [Action 정책 비교 예시](README.md#preview-policies-in-the-job-summary)
 
 후속 단계에서는 `policy-comparison`의 `changed`로 추천 목록이 바뀌었는지 확인하고, `candidates`에서 정책별 추천 경로와 추가·제외·순위 변화를 읽을 수 있습니다. 후보 정책을 지정하지 않으면 `changed`는 `false`이고 `candidates`는 빈 배열입니다. [조건부 실행 예시](README.md#use-suggestions-in-later-workflow-steps)
+
+유지된 추천의 근거가 되는 변경 경로가 달라지면 해당 후보에 `trigger_changes`가 추가됩니다. 각 항목에는 추천 `path`와 이전·이후 근거 경로인 `before`, `after`가 담깁니다. 이런 변화가 없으면 필드는 생략됩니다. 추천 경로와 순위가 같고 근거 경로만 달라졌다면 `changed`는 `false`를 유지합니다. 크기 제한으로 축약된 요약에도 표시된 후보별 근거 경로 변화 개수가 포함됩니다.
 
 `--focus 'src/**'`를 쓰면 소스 변경을 기준으로 추천을 계산합니다. 다른 디렉터리의 테스트나 문서도 후보가 될 수 있고, 이미 수정한 파일은 전체 변경 목록을 기준으로 추천에서 제외합니다. 같은 패턴을 `explain`에 쓰거나 Action의 `focus: '["src/**"]'` 입력에 지정할 수 있습니다. [경로 예시](README.md#focus-on-part-of-a-change)
 
@@ -63,7 +74,7 @@ Action에 `compare-policies: '[".github/whatelse-tests.json"]'`를 지정하면 
 
 ## 커밋할 때마다 확인하기
 
-[pre-commit](https://pre-commit.com/)을 쓰면 커밋할 때마다 검토 결과를 출력할 수 있습니다. `.pre-commit-config.yaml`의 `repos`에 `repo: https://github.com/cynkai/git-whatelse`, `rev: v0.39.0`과 훅 `id: git-whatelse`를 추가합니다. 추천이 있어도 커밋을 막지 않고, 정책 파일이 잘못됐거나 Git 오류가 나면 커밋을 멈춥니다. pre-commit 없이 쓰려면 `#!/bin/sh`와 `exec git whatelse` 두 줄을 `.git/hooks/pre-commit`에 저장하고 실행 권한을 줍니다. `git commit -a`나 `git commit PATH`로 커밋해도 실제로 커밋할 경로만 검토합니다. [설정 예시](README.md#check-each-commit)
+[pre-commit](https://pre-commit.com/)을 쓰면 커밋할 때마다 검토 결과를 출력할 수 있습니다. `.pre-commit-config.yaml`의 `repos`에 `repo: https://github.com/cynkai/git-whatelse`, `rev: v0.48.0`과 훅 `id: git-whatelse`를 추가합니다. 추천이 있어도 커밋을 막지 않고, 정책 파일이 잘못됐거나 Git 오류가 나면 커밋을 멈춥니다. pre-commit 없이 쓰려면 `#!/bin/sh`와 `exec git whatelse` 두 줄을 `.git/hooks/pre-commit`에 저장하고 실행 권한을 줍니다. `git commit -a`나 `git commit PATH`로 커밋해도 실제로 커밋할 경로만 검토합니다. [설정 예시](README.md#check-each-commit)
 
 ## 팀 추천 기준 공유하기
 
@@ -93,6 +104,10 @@ Action에 `compare-policies: '[".github/whatelse-tests.json"]'`를 지정하면 
 
 `replay --revision REF --history 1200 --lookback 150 --trials 60`은 체크아웃을 바꾸지 않고 지정한 리비전에서 평가합니다. 회차마다 바로 앞 첫 부모 커밋 150개를 사용합니다. `--skip-trials 60`을 더하면 최신 60회 다음 구간을 평가할 수 있습니다. `--details --json`으로 회차별 학습 구간과 점수에 쓰인 커밋 수를 확인할 수 있습니다. [재현 명령과 공개 데이터](docs/benchmark.md)
 
+JSON에는 실제 평가 횟수 `trials`와 요청 횟수 `requested_trials`, 이력 상한 `history_limit`과 실제로 읽은 커밋 수 `history_commits`가 표시됩니다. `lookback`과 `skip_trials`도 기본값을 포함해 항상 표시됩니다. 실제 표본이 요청 횟수보다 적으면 터미널에서도 확인할 수 있습니다.
+
+리플레이 JSON의 `settings`에는 명령행에서 덮어쓴 값을 포함해 실제 적용한 추천 설정이 기록됩니다. 비교 보고서는 각 측의 `baseline_settings`와 `variant_settings`를 보여주며, `--compare broader`에서는 `broader` 값이 각각 `false`와 `true`로 표시됩니다.
+
 ## 특정 경로의 변경에 초점을 맞춰 평가하기
 
 ```sh
@@ -120,9 +135,11 @@ git whatelse replay --diagnose --tracked-only --history 1200 --lookback 150
 git whatelse replay --diagnose --compare broader --details --json
 ```
 
-`--diagnose`는 공동 변경 기반 추천이 적중했는지, 부모 커밋의 추적 상태나 후보 경로 정책에 걸렸는지, 학습 이력이나 공동 변경 근거가 부족했는지, 기준을 통과하고도 순위에서 밀렸는지 집계합니다. `--details --json`을 함께 쓰면 회차별 원인을 확인할 수 있습니다. 정책을 비교할 때는 양쪽에 같은 분류를 적용합니다. [진단 상태와 JSON 필드](README.md#diagnose-replay-outcomes)
+`--diagnose`는 공동 변경 기반 추천이 적중했는지, 부모 커밋의 추적 상태나 후보 경로 정책에 걸렸는지, 학습 이력이나 공동 변경 근거가 부족했는지, 기준을 통과하고도 순위에서 밀렸는지 집계합니다. `--details --json`을 함께 쓰면 회차별 원인을 확인할 수 있습니다. 유사 커밋 순위를 사용하면 가린 파일의 유사 커밋 점수와 추가 추천에 필요한 최솟값도 표시합니다. 추가 추천을 켰는데도 기준을 통과하지 못한 경우, 근거의 `failed_broader_thresholds`에서 추가 추천 기준 중 실패한 항목을 확인할 수 있습니다. 정책을 비교할 때는 양쪽에 같은 분류를 적용합니다. [진단 상태와 JSON 필드](README.md#diagnose-replay-outcomes)
 
 `hidden_evidence`에서 추천 개수 상한을 적용하기 전 순위와 공동 변경 근거를 확인할 수 있습니다. 어느 변경 경로와의 조합도 추천 기준을 충족하지 못하면 순위는 `null`이며, 통과에 가장 가까운 변경 경로와 미달한 기본 기준이 표시됩니다. 근거에는 공동 변경 횟수와 이전 커밋 ID가 포함됩니다. [Click 재현 예시](docs/benchmark.md#explain-the-two-gained-hits)
+
+유사한 커밋으로 추가 후보를 고를 때 텍스트 설명과 Markdown은 유사도 점수의 정밀도를 유지합니다. 최소 기준에 가까운 점수가 반올림으로 같은 값처럼 표시되는 일을 방지합니다.
 
 ## 현재 변경에서 추천 정책 비교하기
 
@@ -131,7 +148,7 @@ printf '%s\n' '{"include-suggestions":["tests/**"]}' > tests-only.json
 git whatelse --base origin/main --compare-policy tests-only.json
 ```
 
-현재 적용된 정책과 후보 JSON을 같은 변경 목록과 과거 이력에 적용합니다. 추천에 추가되거나 빠진 파일과 기존 추천의 순위 변화를 확인할 수 있습니다. 여러 후보를 보려면 `--compare-policy`를 반복하고, 상세 근거를 읽으려면 `--json`을 추가합니다. `--markdown`으로 비교 결과를 공유할 수도 있습니다. [Click 재현 예시](docs/benchmark.md#compare-policies-on-a-real-branch)
+현재 적용된 정책과 후보 JSON을 같은 변경 목록과 과거 이력에 적용합니다. 추천에 추가되거나 빠진 파일과 기존 추천의 순위 변화를 확인할 수 있습니다. 추천 순위가 같아도 추천을 유발한 변경 파일이 바뀌면 보고서에 표시합니다. JSON의 `trigger_changes`에는 추천 경로 `path`와 변경 전후의 유발 경로 `before`, `after`가 들어갑니다. 여러 후보를 보려면 `--compare-policy`를 반복하고, 상세 근거를 읽으려면 `--json`을 추가합니다. `--markdown`으로 비교 결과를 공유할 수도 있습니다. [Click 재현 예시](docs/benchmark.md#compare-policies-on-a-real-branch)
 
 ## 리뷰 결과를 Markdown으로 공유하기
 
@@ -142,7 +159,7 @@ git whatelse --base origin/main --markdown \
 
 추천 파일과 공동 변경 횟수, 근거 커밋을 PR이나 리뷰 문서에 붙여넣을 수 있습니다. GitHub 또는 GitHub Enterprise 저장소의 HTTPS URL을 지정하면 근거 커밋이 링크로 표시됩니다. URL을 생략하면 로컬에서 조회할 수 있는 전체 커밋 ID가 표시됩니다. GitHub Actions의 작업 요약에서도 같은 형식을 사용합니다.
 
-리플레이 결과는 `git whatelse replay --compare broader --lookback 150 --markdown`으로 공유할 수 있습니다. 평가에 사용한 리비전과 표본, 설정, 적중 수가 한 문서에 들어갑니다. `--compare-policy`를 반복해 여러 후보 정책을 비교할 수 있습니다.
+리플레이 결과는 `git whatelse replay --compare broader --lookback 150 --markdown`으로 공유할 수 있습니다. 문서에는 `--revision`에 입력한 이름과 실제 평가 커밋, 평가 표본, `--skip-trials`로 지정한 시작 오프셋, 설정, 적중 수가 들어갑니다. `--compare-policy`를 반복해 여러 후보 정책을 비교할 수 있습니다.
 
 후보 정책을 두 개 이상 지정하면 **Policy overview** 표가 입력 순서대로 기준과 후보를 나란히 보여줍니다. 같은 표본에서 적중 수, 새로 적중하거나 적중을 잃은 회차 수, 표시된 추천 수를 비교할 수 있습니다. [Click 정책 비교 재현](docs/benchmark.md#scan-several-candidate-policies)
 
@@ -150,7 +167,7 @@ git whatelse --base origin/main --markdown \
 
 리플레이 비교에서 `--group-trials 10`을 `--markdown` 또는 `--json`과 함께 쓰면 선택된 평가 회차를 최신순으로 최대 10개씩 묶어 적중과 추천 수를 비교합니다. `--skip-trials`로 건너뛴 회차 다음 순번부터 표시하고, 마지막 구간은 남은 회차만 집계합니다. [Click 구간별 비교](docs/benchmark.md#compare-recent-and-older-trials)
 
-`--details`를 추가하면 펼침 표에서 회차별로 숨긴 파일, 추천 목록, 학습 커밋 수와 적중 변화를 확인할 수 있습니다. `--diagnose`를 함께 쓰면 순위와 기준 미달 등 진단 근거가 표시됩니다. `--repository-url`을 지정하면 리비전과 회차, 근거 커밋에 링크가 붙습니다. [리플레이 보고서 예시](README.md#share-a-replay-report-as-markdown)
+`--details`를 추가하면 펼침 표에서 회차별로 숨긴 파일, 추천 목록, 학습 커밋 수와 적중 변화를 확인할 수 있습니다. `--diagnose`를 함께 쓰면 순위와 기준 미달 등 진단 근거가 표시됩니다. 공동 변경 근거가 있으면 횟수와 실제 신뢰도·리프트도 표시해 기준값과 비교할 수 있습니다. `--repository-url`을 지정하면 리비전과 회차, 근거 커밋에 링크가 붙습니다. [리플레이 보고서 예시](README.md#share-a-replay-report-as-markdown)
 
 Markdown 비교 보고서에서 `--detail-outcome changed`를 지정하면 공동 변경 추천의 적중 여부가 달라진 회차만 펼침 표에 표시됩니다. 새로 적중한 회차만 보려면 `gained`, 적중을 잃은 회차만 보려면 `lost`를 사용합니다. 요약의 적중 수와 적중률은 전체 평가 표본을 기준으로 계산합니다.
 
@@ -160,11 +177,19 @@ Markdown 비교 보고서에서 `--detail-outcome changed`를 지정하면 공�
 
 비교 명령에 `--min-trials 30`을 추가하면 필터와 건너뛰기 조건을 적용한 뒤 실제로 평가한 회차가 30개 이상인지 검사합니다. `--min-net-hits`와 `--max-lost-hits`는 표본 기준을 충족한 뒤 순적중과 잃은 적중을 검사합니다. 기준을 충족하면 종료 코드 `0`을 반환합니다. 기준에 미달하거나 표본이 비어 있으면 보고서는 표준 출력으로 제공하고 사유는 표준 오류로 출력한 뒤 `1`을 반환합니다. [명령 예시](README.md#check-replay-comparisons-in-ci)
 
+기준을 지정하면 JSON의 `criteria`와 Markdown의 **Acceptance criteria**에 설정값과 판정이 기록됩니다. 표본이 부족해 적중 기준을 평가하지 못했을 때도 저장된 보고서에서 사유를 확인할 수 있습니다.
+
 ## 특정 파일의 추천 이유 확인하기
 
 `git whatelse explain tests/test_parser.py --worktree`로 파일 하나를 확인할 수 있습니다. 기준 미달, 추천 개수 제한, 제외 패턴, 이미 수정 중인 파일 등을 구분하고, 이력이 있으면 공동 변경 횟수와 근거 커밋을 보여줍니다. 경로는 저장소 루트 기준이며 `--base REF`와 `--json`도 사용할 수 있습니다. [Click과 Prettier 재현 예시](README.md#explain-a-path)
 
-`--all-triggers`를 더하면 변경 경로마다 후보와 함께 바뀐 횟수, 통과한 기준, 미달한 기본 기준, 근거 커밋을 확인할 수 있습니다. `--focus`를 함께 사용하면 지정한 변경 경로의 근거만 표시합니다. JSON 보고서에는 `trigger_details` 배열이 추가됩니다.
+공동 변경이 없으면 터미널과 JSON의 `candidate_commits`에서 후보 자체가 조회 범위의 유효 커밋에 몇 번 등장했는지 확인할 수 있습니다. 0이면 해당 범위에 후보의 변경 이력이 없었다는 뜻입니다.
+
+`--broader`를 켜고도 후보가 기준에 미달하면 표시된 조합이 추가 추천 기준 중 어느 항목을 통과하지 못했는지 확인할 수 있습니다. JSON은 이를 `failed_broader_thresholds`에 기록합니다.
+
+`--all-triggers`를 더하면 변경 경로마다 후보와 함께 바뀐 횟수, 통과한 기준, 미달한 기본 기준, 근거 커밋을 확인할 수 있습니다. `--broader`를 켜면 다른 변경 경로를 근거로 후보가 추천되더라도 해당 행에서 미달한 추가 추천 기준을 확인할 수 있습니다. JSON의 `trigger_details` 배열은 해당 행에 `failed_broader_thresholds`를 표시합니다. `--focus`를 함께 사용하면 지정한 변경 경로의 근거만 표시합니다.
+
+JSON의 `rank`는 표시된 추천 목록의 순위입니다. 추천 기준을 통과했지만 `--top` 한도를 넘긴 파일은 `qualified_rank`에서 한도를 적용하기 전 전체 순위를 확인할 수 있습니다.
 
 ## 평가 당시 추적 중이던 파일만 추천하기
 
@@ -173,6 +198,8 @@ Markdown 비교 보고서에서 `--detail-outcome changed`를 지정하면 공�
 ## 과거 이름 변경을 반영해 평가하기
 
 `git whatelse --worktree --follow-renames`는 일반 파일을 옮긴 직후에도 이전 이름의 공동 변경 근거를 새 경로로 이어갑니다. 원본과 새 파일의 바이트가 정확히 같고 원본과 대상이 각각 하나일 때 연결합니다. 새 파일을 `git add -N`으로 추가 예정으로 표시하거나 그 파일만 스테이징해도 연결합니다. `git add -u`로 삭제만 스테이징했다면 `HEAD`에서 원본을 찾습니다. 변경 목록에는 두 경로가 모두 남고 추천 근거에는 새 경로가 표시됩니다. [작업 트리 이름 변경 재현](README.md#keep-evidence-after-a-move)
+
+대상 경로의 삭제를 스테이징한 뒤 다른 파일을 그 위치로 이동하면, 이동해 온 파일의 공동 변경 이력을 사용합니다.
 
 `git whatelse replay --follow-renames --lookback 150 --details --json`은 각 평가의 학습 구간에서 내용이 동일한 파일 이동을 따라갑니다. 후보는 해당 커밋의 첫 부모에서 추적하던 경로이며, 평가 대상과 가리는 파일은 기존과 같습니다. 이름 변경 반영은 명령에서 직접 켤 수 있습니다. [Packaging 사례와 공개 벤치마크](docs/benchmark.md#evaluate-exact-renames)
 
