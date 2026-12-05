@@ -44,6 +44,8 @@ from .review_comparison_output import (
 )
 from .review_markdown import (
     MarkdownError,
+    code,
+    commit_reference,
     history_tip_line,
     normalize_repository_url,
     render_review_markdown,
@@ -80,13 +82,19 @@ def visible(value: str) -> str:
     return value if value and value.isprintable() else ascii(value)
 
 
-def show_review_focus(patterns: tuple[str, ...], matched: int, total: int) -> None:
-    labels = ", ".join(ascii(pattern) for pattern in patterns)
-    print(f"Focus patterns {labels} matched {matched} of {total} changed paths.")
+def _review_focus_line(
+    patterns: tuple[str, ...],
+    matched: int,
+    total: int,
+    *,
+    quote: Callable[[str], str] = ascii,
+) -> str:
+    labels = ", ".join(map(quote, patterns))
+    return f"Focus patterns {labels} matched {matched} of {total} changed paths."
 
 
-def _show_broader_ranking(ranking: BroaderRanking) -> None:
-    print(f"Broader suggestions are ranked by {BROADER_RANKING_LABELS[ranking]}.")
+def _broader_ranking_line(ranking: BroaderRanking) -> str:
+    return f"Broader suggestions are ranked by {BROADER_RANKING_LABELS[ranking]}."
 
 
 def show_review(result: Review) -> None:
@@ -97,8 +105,10 @@ def show_review(result: Review) -> None:
     )
     print(history_tip_line(result.scope, result.history_tip))
     if result.focus_paths is not None:
-        show_review_focus(
-            result.focus_patterns, len(result.focus_paths), len(result.changed)
+        print(
+            _review_focus_line(
+                result.focus_patterns, len(result.focus_paths), len(result.changed)
+            )
         )
     if not result.changed:
         print(
@@ -164,33 +174,44 @@ def _explanation_pair_scores(
     return confidence, lift, min_confidence, min_lift
 
 
-def show_trigger_details(
-    details: tuple[TriggerExplanation, ...], settings: Settings
-) -> None:
-    print("\nEvidence by changed path")
+def _trigger_detail_lines(
+    details: tuple[TriggerExplanation, ...],
+    settings: Settings,
+    quote: Callable[[str], str],
+    evidence: Callable[[tuple[str, ...]], str],
+    *,
+    markdown: bool,
+) -> list[str]:
+    lines = (
+        ["#### Evidence by changed path", ""]
+        if markdown
+        else ["", "Evidence by changed path"]
+    )
+    marker = "- " if markdown else "  "
     for detail in details:
         pair = detail.suggestion
-        label = f"  {visible(detail.trigger)} [{detail.status.replace('_', ' ')}]"
+        label = f"{marker}{quote(detail.trigger)} [{detail.status.replace('_', ' ')}]"
         if pair is None:
-            print(f"{label}  0/{detail.trigger_commits} joint edits.")
+            lines.append(f"{label}  0/{detail.trigger_commits} joint edits.")
         else:
             confidence, lift, _, _ = _explanation_pair_scores(
                 pair, settings, detail.failed_broader_thresholds
             )
-            print(
+            lines.append(
                 f"{label}  {pair.together}/{detail.trigger_commits} joint edits "
                 f"({confidence}), {lift}x baseline."
             )
-            print("    Evidence  " + "  ".join(oid[:12] for oid in pair.evidence))
+            lines.append("    Evidence  " + evidence(pair.evidence))
         if detail.failed_thresholds:
-            print(
+            lines.append(
                 "    Primary thresholds missed  " + ", ".join(detail.failed_thresholds)
             )
         if detail.failed_broader_thresholds:
-            print(
+            lines.append(
                 "    Broader thresholds missed  "
                 + ", ".join(detail.failed_broader_thresholds)
             )
+    return lines
 
 
 def print_explanation(
@@ -200,6 +221,8 @@ def print_explanation(
     source: str | None,
     *,
     as_json: bool,
+    as_markdown: bool = False,
+    repository_url: str | None = None,
     focus_patterns: tuple[str, ...] = (),
     all_triggers: bool = False,
 ) -> None:
@@ -287,36 +310,54 @@ def print_explanation(
         ),
         "recommended": f"the path is recommended at position {result.rank}",
     }
-    print(f"{visible(path)} | {messages[result.status]}.")
-    print(
-        f"{snapshot.scope.capitalize()} review | {eligible} eligible historical commits"
-    )
-    print(history_tip_line(snapshot.scope, snapshot.history_tip))
+    quote = code if as_markdown else visible
+
+    def reference(oid: str) -> str:
+        return commit_reference(oid, repository_url) if as_markdown else oid[:12]
+
+    def evidence(oids: tuple[str, ...]) -> str:
+        separator = " · " if as_markdown else "  "
+        return separator.join(map(reference, oids))
+
+    lines = [
+        f"{quote(path)} | {messages[result.status]}.",
+        f"{snapshot.scope.capitalize()} review | {eligible} eligible historical commits",
+        history_tip_line(
+            snapshot.scope, snapshot.history_tip, reference if as_markdown else str
+        ),
+    ]
     if settings.broader:
-        _show_broader_ranking(settings.broader_ranking)
+        lines.append(_broader_ranking_line(settings.broader_ranking))
     if focus_paths is not None:
-        show_review_focus(focus_patterns, len(focus_paths), len(snapshot.changed))
+        lines.append(
+            _review_focus_line(
+                focus_patterns,
+                len(focus_paths),
+                len(snapshot.changed),
+                quote=code if as_markdown else ascii,
+            )
+        )
     if pair:
         qualifier = " [broader]" if pair.broader else ""
         confidence, lift, min_confidence, min_lift = _explanation_pair_scores(
             pair, settings, result.failed_broader_thresholds
         )
-        print(
-            f"  With {visible(pair.trigger)}{qualifier}: {pair.together}/{pair.trigger_commits} "
+        lines.append(
+            f"  With {quote(pair.trigger)}{qualifier}: {pair.together}/{pair.trigger_commits} "
             f"joint edits ({confidence}), {lift}x baseline."
         )
-        print("  Evidence  " + "  ".join(oid[:12] for oid in pair.evidence))
+        lines.append("  Evidence  " + evidence(pair.evidence))
         if result.failed_thresholds:
-            print(
+            lines.append(
                 "  Shown pair missed primary settings: "
                 + ", ".join(result.failed_thresholds)
             )
-            print(
+            lines.append(
                 f"  Primary minimums: {settings.min_support} joint edits, "
                 f"{min_confidence} confidence, {min_lift}x lift."
             )
     elif result.candidate_commits is not None:
-        print(
+        lines.append(
             f"  Candidate appears in {result.candidate_commits}/{eligible} "
             "eligible historical commits."
         )
@@ -330,34 +371,41 @@ def print_explanation(
         missed = ", ".join(
             f"{name} ({limits[name]})" for name in result.failed_broader_thresholds
         )
-        print(f"  Shown pair missed broader settings  {missed}")
+        lines.append(f"  Shown pair missed broader settings  {missed}")
     if result.similarity is not None:
-        print(
+        lines.append(
             f"  Similar-commit score {result.similarity}. "
             f"Broader suggestions need at least {BROADER_MIN_SIMILARITY}."
         )
     if result.matched_patterns:
-        print(
-            "  Matching patterns: "
-            + ", ".join(visible(item) for item in result.matched_patterns)
+        lines.append(
+            "  Matching patterns: " + ", ".join(map(quote, result.matched_patterns))
         )
     if result.status == "outside_inclusions":
-        print(
+        lines.append(
             "  Included suggestion patterns  "
-            + ", ".join(visible(item) for item in settings.include_suggestions)
+            + ", ".join(map(quote, settings.include_suggestions))
         )
     if result.trigger_details:
-        show_trigger_details(result.trigger_details, settings)
+        details = _trigger_detail_lines(
+            result.trigger_details, settings, quote, evidence, markdown=as_markdown
+        )
+        lines.extend(("\n".join(details),) if as_markdown else details)
     if aliases:
         for current, earlier in aliases.items():
-            print(
-                f"  Earlier paths for {visible(current)}: "
-                + ", ".join(visible(item) for item in earlier)
+            lines.append(
+                f"  Earlier paths for {quote(current)}: "
+                + ", ".join(map(quote, earlier))
             )
     if snapshot.shallow:
-        print("Shallow clone: the available history limits the evidence.")
+        lines.append("Shallow clone: the available history limits the evidence.")
     if source:
-        print(f"Policy source: {visible(source)}")
+        lines.append(f"Policy source: {quote(source)}")
+    if as_markdown:
+        body = "\n\n".join(line.lstrip() for line in lines)
+        write_markdown(f"### Git Whatelse explanation\n\n{body}\n")
+    else:
+        print("\n".join(lines))
 
 
 def make_parser() -> argparse.ArgumentParser:
@@ -407,7 +455,7 @@ def make_parser() -> argparse.ArgumentParser:
     output.add_argument(
         "--markdown",
         action="store_true",
-        help="emit a Markdown review or replay summary",
+        help="emit a Markdown review, explanation or replay summary",
     )
     reports.add_argument(
         "--repository-url",
@@ -620,8 +668,8 @@ def validate_flags(parser: argparse.ArgumentParser, args: argparse.Namespace) ->
         parser.error("--base applies to review mode, explain and config")
     if args.worktree and args.mode not in ("review", "explain"):
         parser.error("--worktree applies to review mode and explain")
-    if args.markdown and args.mode not in ("review", "demo", "replay"):
-        parser.error("--markdown applies to review, demo and replay")
+    if args.markdown and args.mode not in ("review", "demo", "replay", "explain"):
+        parser.error("--markdown applies to review, demo, replay and explain")
     if args.repository_url is not None:
         if not args.markdown:
             parser.error("--repository-url requires --markdown")
@@ -898,6 +946,8 @@ def _run(
                     args.path,
                     source,
                     as_json=args.json,
+                    as_markdown=args.markdown,
+                    repository_url=args.repository_url,
                     focus_patterns=focus_patterns,
                     all_triggers=args.all_triggers,
                 )
@@ -991,5 +1041,5 @@ def _run(
                 f"Suggestion inclusion patterns applied  {len(policy.include_suggestions)}"
             )
         if policy.broader:
-            _show_broader_ranking(policy.broader_ranking)
+            print(_broader_ranking_line(policy.broader_ranking))
     return 0

@@ -185,6 +185,8 @@ Markdown 비교 보고서에서 `--detail-outcome changed`를 지정하면 공�
 
 `git whatelse explain tests/test_parser.py --worktree`로 파일 하나를 확인할 수 있습니다. 기준 미달, 추천 개수 제한, 제외 패턴, 이미 수정 중인 파일 등을 구분하고, 이력이 있으면 공동 변경 횟수와 근거 커밋을 보여줍니다. 경로는 저장소 루트 기준이며 `--base REF`와 `--json`도 사용할 수 있습니다. [Click과 Prettier 재현 예시](README.md#explain-a-path)
 
+`--markdown`을 추가하면 판정, 기준값, 근거를 리뷰 문서로 공유할 수 있습니다. `--repository-url`을 지정하면 이력 시작점과 근거 커밋에 링크를 붙이고, 생략하면 전체 커밋 ID를 표시합니다.
+
 공동 변경이 없으면 터미널과 JSON의 `candidate_commits`에서 후보 자체가 조회 범위의 유효 커밋에 몇 번 등장했는지 확인할 수 있습니다. 0이면 해당 범위에 후보의 변경 이력이 없었다는 뜻입니다.
 
 `--broader`를 켜고도 후보가 기준에 미달하면 표시된 조합이 추가 추천 기준 중 어느 항목을 통과하지 못했는지 확인할 수 있습니다. JSON은 이를 `failed_broader_thresholds`에 기록합니다.

@@ -1,5 +1,6 @@
 import errno
 import hashlib
+import html
 import json
 import os
 import subprocess
@@ -318,6 +319,46 @@ class CliTests(unittest.TestCase):
         self.assertIn("no changed path meets all enabled thresholds", result.stdout)
         self.assertIn("80.01% confidence, 2.0001x lift", result.stdout)
         self.assertEqual(result.stdout.count("(80%), 2.0x baseline"), 2)
+
+    def test_explain_markdown_shares_verdict_history_and_trigger_evidence(self) -> None:
+        with demo_repository() as root:
+            candidate = "tests/test_parser.py"
+            url = "https://github.com/example/project"
+            options = (
+                "explain",
+                candidate,
+                "--min-confidence",
+                "0.8001",
+                "--min-lift",
+                "2.0001",
+                "--all-triggers",
+                "--focus",
+                "src/**",
+            )
+            machine = cli(root, *options, "--json")
+            markdown = cli(root, *options, "--markdown", "--repository-url", url)
+            offline = cli(root, "explain", "missing[example]<name>.txt", "--markdown")
+
+        for result in (machine, markdown, offline):
+            self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(machine.stdout)
+        rendered = markdown.stdout
+        self.assertEqual(report["status"], "below_threshold")
+        self.assertTrue(rendered.startswith("### Git Whatelse explanation\n\n"))
+        self.assertIn("<code>tests/test_parser.py</code>", html.unescape(rendered))
+        self.assertIn("80.01% confidence, 2.0001x lift", rendered)
+        self.assertIn("#### Evidence by changed path", rendered)
+        self.assertIn(
+            "Focus patterns <code>src/**</code> matched 1 of 1", html.unescape(rendered)
+        )
+        for oid in (report["history_tip"], *report["suggestion"]["evidence"]):
+            self.assertIn(f"[{oid[:12]}]({url}/commit/{oid})", rendered)
+        self.assertIn(
+            "<code>missing[example]<name>.txt</code>", html.unescape(offline.stdout)
+        )
+        self.assertNotIn("<name>", offline.stdout)
+        self.assertIn("outside the tracked files", offline.stdout)
+        self.assertIn(f"<code>{report['history_tip']}</code>", offline.stdout)
 
     def test_explain_distinguishes_an_unseen_candidate_from_a_separate_edit(
         self,
