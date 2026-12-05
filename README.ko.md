@@ -2,14 +2,14 @@
 
 테스트, 문서, 변경 기록 중 **이번 수정과 함께 확인할 파일**을 추천합니다. 과거에 함께 수정된 횟수와 근거 커밋을 보여주며, 로컬에서 오프라인으로 실행하거나 PR에 연결할 수 있습니다.
 
-[**브라우저에서 바로 체험**](https://cynkai.github.io/git-whatelse/) · [실제 Click 예제](#실제-click-커밋에서-써보기) · [내 저장소에서 사용](#내-저장소에서-사용하기) · [English](README.md)
+[**브라우저에서 바로 체험**](https://cynkai.github.io/git-whatelse/) · [내 저장소에서 사용](#내-저장소에서-사용하기) · [PR에 연결](README.md#use-in-a-pull-request) · [English](README.md)
 
 ## 바로 실행하기
 
 브라우저에서는 설치 없이 예제의 변경 파일과 추천 기준을 바꿔 결과를 확인할 수 있습니다. 터미널에서 같은 파서 예제를 실행하려면 Python 3.10 이상과 Git 2.31 이상이 필요합니다. 데모는 임시 저장소를 만들고 실행 후 정리합니다.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.59.0/git-whatelse.pyz
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.60.0/git-whatelse.pyz
 python3 git-whatelse.pyz demo
 ```
 
@@ -17,8 +17,16 @@ python3 git-whatelse.pyz demo
 
 ## 내 저장소에서 사용하기
 
+`uv`가 있다면 저장소 안에서 다음 명령으로 로컬 변경을 한 번 검토할 수 있습니다. 실행 파일을 PATH에 추가할 필요가 없습니다.
+
 ```sh
-uv tool install https://github.com/cynkai/git-whatelse/releases/download/v0.59.0/git_whatelse-0.59.0-py3-none-any.whl
+uvx --from https://github.com/cynkai/git-whatelse/releases/download/v0.60.0/git_whatelse-0.60.0-py3-none-any.whl git-whatelse --worktree
+```
+
+자주 쓰려면 Git 하위 명령으로 설치합니다.
+
+```sh
+uv tool install https://github.com/cynkai/git-whatelse/releases/download/v0.60.0/git_whatelse-0.60.0-py3-none-any.whl
 git whatelse                        # 스테이징한 변경 검토
 git whatelse --worktree             # 스테이징 전 변경과 새 파일까지 검토
 git whatelse --worktree --focus 'src/**'  # 소스 변경을 기준으로 추천
@@ -31,7 +39,7 @@ git whatelse replay --trials 30      # 과거 커밋에서 추천 적중률 확�
 git whatelse -h                      # 임계값과 이력 범위 옵션 확인
 ```
 
-릴리스의 wheel 파일을 내려받아 `uv tool install --offline ./git_whatelse-0.59.0-py3-none-any.whl`로 설치할 수 있습니다. 릴리스의 `SHA256SUMS`에는 wheel과 단일 실행 파일의 체크섬이 함께 제공됩니다. [릴리스 파일](https://github.com/cynkai/git-whatelse/releases/tag/v0.59.0)
+릴리스의 wheel 파일을 내려받아 `uv tool install --offline ./git_whatelse-0.60.0-py3-none-any.whl`로 설치할 수 있습니다. 릴리스의 `SHA256SUMS`에는 wheel과 단일 실행 파일의 체크섬이 함께 제공됩니다. [릴리스 파일](https://github.com/cynkai/git-whatelse/releases/tag/v0.60.0)
 
 기본값은 최근 커밋 최대 500개, 공동 변경 3회 이상, 동반 수정 비율 60% 이상, 평소 빈도 대비 1.2배 이상입니다. 후보 파일은 세 개까지 보여줍니다. 근거가 충분하지 않으면 빈 목록을 반환합니다. 실제 수정이 필요한지는 해당 커밋과 현재 변경을 보고 판단할 수 있습니다.
 
@@ -55,7 +63,7 @@ Click의 한 커밋이 옵션 사용 중단 안내의 띄어쓰기를 수정했�
 
 확장 추천을 켜면 리뷰와 `replay` 결과에 사용한 순위 방식이 표시됩니다.
 
-PR에서는 작업 요약에서 근거 커밋을 바로 열 수 있고, Action 입력으로 로컬과 같은 기준을 설정할 수 있습니다. [GitHub Actions 설정](README.md#use-in-a-pull-request)
+PR에서는 작업 요약에서 근거 커밋을 바로 열 수 있고, Action 입력으로 로컬과 같은 기준을 설정할 수 있습니다. [시작용 워크플로](examples/companion-files.yml)를 `.github/workflows/companion-files.yml`로 복사하면 PR과 병합 큐의 변경을 검토합니다. [GitHub Actions 설정](README.md#use-in-a-pull-request)
 
 후속 단계가 추천 개수나 경로를 사용한다면 Git Whatelse에 `require-full-history: 'true'`, `actions/checkout`에 `fetch-depth: 0`을 지정할 수 있습니다. 얕은 체크아웃은 기준 커밋이 있어도 추천에 필요한 과거 이력이 잘려 있을 수 있습니다. 이 옵션을 켜면 얕은 체크아웃에서 요약과 단계 출력을 작성하기 전에 실패합니다. [GitHub Actions 설정](README.md#use-in-a-pull-request)
 
@@ -89,7 +97,7 @@ Action에 `compare-policies: '[".github/whatelse-tests.json"]'`를 지정하면 
 
 ## 커밋할 때마다 확인하기
 
-[pre-commit](https://pre-commit.com/)을 쓰면 커밋할 때마다 검토 결과를 출력할 수 있습니다. `.pre-commit-config.yaml`의 `repos`에 `repo: https://github.com/cynkai/git-whatelse`, `rev: v0.59.0`과 훅 `id: git-whatelse`를 추가합니다. 추천이 있어도 커밋을 막지 않고, 정책 파일이 잘못됐거나 Git 오류가 나면 커밋을 멈춥니다. pre-commit 없이 쓰려면 `#!/bin/sh`와 `exec git whatelse` 두 줄을 `.git/hooks/pre-commit`에 저장하고 실행 권한을 줍니다. `git commit -a`나 `git commit PATH`로 커밋해도 실제로 커밋할 경로만 검토합니다. [설정 예시](README.md#check-each-commit)
+[pre-commit](https://pre-commit.com/)을 쓰면 커밋할 때마다 검토 결과를 출력할 수 있습니다. `.pre-commit-config.yaml`의 `repos`에 `repo: https://github.com/cynkai/git-whatelse`, `rev: v0.60.0`과 훅 `id: git-whatelse`를 추가합니다. 추천이 있어도 커밋을 막지 않고, 정책 파일이 잘못됐거나 Git 오류가 나면 커밋을 멈춥니다. pre-commit 없이 쓰려면 `#!/bin/sh`와 `exec git whatelse` 두 줄을 `.git/hooks/pre-commit`에 저장하고 실행 권한을 줍니다. `git commit -a`나 `git commit PATH`로 커밋해도 실제로 커밋할 경로만 검토합니다. [설정 예시](README.md#check-each-commit)
 
 ## 팀 추천 기준 공유하기
 
@@ -177,6 +185,8 @@ git whatelse --base origin/main --markdown \
 리뷰, 정책 비교, `explain`에서 `--base REF --head REF`를 사용하면 현재 체크아웃을 유지한 채 다른 브랜치, 태그 또는 커밋을 검토할 수 있습니다. 정책은 `--base`에서 읽고, 추천 근거는 두 커밋의 병합 기준점부터 조회합니다. JSON은 확정된 비교 기준, 검토 대상, 병합 기준점을 각각 `review_base`, `reviewed_head`, `history_tip`에 기록합니다. 텍스트와 Markdown에서도 검토 대상과 병합 기준점을 확인할 수 있으며, 비교 기준이 병합 기준점과 다르면 별도로 표시합니다.
 
 Git에서 병합 기준점 후보가 여러 개 나오면 리뷰는 후보를 표시하고 `--base <선택한 조상 커밋>`으로 기준을 지정하도록 안내합니다. 정책도 선택한 커밋에서 읽습니다.
+
+얕은 체크아웃에 두 참조가 모두 있지만 공통 조상까지 이력이 닿지 않으면 원격에서 이력을 더 가져옵니다. 원격에 전체 이력이 있다면 `git fetch --unshallow`를 실행한 뒤 다시 검토합니다.
 
 bare 저장소에서도 `git -C project.git whatelse --base main --head topic`으로 커밋된 변경을 검토할 수 있습니다. `config --base REF`는 커밋된 정책을 표시하고, `replay --revision REF`는 해당 이력을 평가합니다.
 
