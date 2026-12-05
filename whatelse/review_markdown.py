@@ -91,6 +91,19 @@ def history_tip_line(
     return f"{label} {format_tip(tip)}."
 
 
+def review_revision_lines(
+    scope: str,
+    history_tip: str | None,
+    reviewed_head: str | None,
+    format_oid: Callable[[str], str] = str,
+) -> list[str]:
+    """Describe the training anchor and any explicitly selected review head."""
+    lines = [history_tip_line(scope, history_tip, format_oid)]
+    if reviewed_head is not None:
+        lines.append(f"Reviewed head {format_oid(reviewed_head)}.")
+    return lines
+
+
 def suggestion_lines(
     suggestions: Sequence[Suggestion], url: str | None, *, numbered: bool = False
 ) -> list[str]:
@@ -139,11 +152,14 @@ def render_review_markdown(
             f"{review.eligible_commits} eligible historical commits"
         ),
         "",
-        history_tip_line(
-            review.scope, review.history_tip, lambda tip: commit_reference(tip, url)
-        ),
-        "",
     ]
+    for line in review_revision_lines(
+        review.scope,
+        review.history_tip,
+        review.reviewed_head,
+        lambda oid: commit_reference(oid, url),
+    ):
+        lines.extend([line, ""])
     if policy_source is not None:
         lines.extend([f"Settings from {code(policy_source)}.", ""])
     if include_suggestions:

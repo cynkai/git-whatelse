@@ -496,8 +496,9 @@ class Repository:
             allow_missing=True,
         )
         if result.returncode:
+            target = "HEAD" if head_oid is None else f"Commit {head_oid}"
             raise GitError(
-                f"HEAD and {ref!r} have no common ancestor in the available history."
+                f"{target} and {ref!r} have no common ancestor in the available history."
             )
         return result.stdout.decode("ascii").strip()
 
