@@ -27,6 +27,7 @@ git whatelse --worktree --follow-renames   # 이동 전 경로의 공동 변경 
 git whatelse --base origin/main      # 브랜치에서 커밋한 변경 검토
 git whatelse --json                 # 파일별 점수와 근거 커밋 출력
 git whatelse replay --trials 30      # 과거 커밋에서 추천 적중률 확인
+git whatelse -h                      # 임계값과 이력 범위 옵션 확인
 ```
 
 릴리스의 wheel 파일을 내려받아 `uv tool install --offline ./git_whatelse-0.40.0-py3-none-any.whl`로 설치할 수 있습니다. 릴리스의 `SHA256SUMS`에는 wheel과 단일 실행 파일의 체크섬이 함께 제공됩니다. [릴리스 파일](https://github.com/cynkai/git-whatelse/releases/tag/v0.40.0)

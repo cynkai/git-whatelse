@@ -67,7 +67,7 @@ uv tool install --offline ./git_whatelse-0.40.0-py3-none-any.whl
 | `git whatelse replay --compare-policy candidate.json` | Compare one or more proposed ranking policies against the current settings |
 | `git whatelse replay --compare broader --markdown` | Share a replay or paired comparison as Markdown |
 | `git whatelse config` | Show the effective settings and where they came from |
-| `git whatelse --help` | Thresholds and history-window options |
+| `git whatelse -h` | Thresholds and history-window options |
 
 You can also run `python3 /path/to/git-whatelse.pyz` with any of the same arguments. Suggestions are advisory. A successful review exits with status 0, including when it finds suggestions. If the reader closes the output pipe before the report is written, the command exits with status 1. Invalid input or a Git error exits with status 2.
 
