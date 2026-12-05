@@ -98,6 +98,7 @@ class Explanation:
     matched_patterns: tuple[str, ...] = ()
     trigger_details: tuple[TriggerExplanation, ...] | None = None
     similarity: float | None = None
+    qualified_rank: int | None = None
 
 
 ReplayStatus = Literal[
@@ -259,7 +260,7 @@ class _Qualifying:
         return broader, position
 
     def shortlist(self, top: int) -> list[Suggestion]:
-        """Apply the same primary-first limit for reviews and explanations."""
+        """Apply the same primary-first limit for reviews and replays."""
         result = sorted(self.primary.values(), key=_order)[:top]
         if self.broader and len(result) < top:
             result.extend(
@@ -581,7 +582,8 @@ class _History:
         triggers: set[str] | None = None,
         include_triggers: bool = False,
     ) -> Explanation:
-        similarity = self._broader_similarity(changed, triggers)
+        qualifying = self._qualifying(changed, candidates, triggers=triggers)
+        similarity = qualifying.similarity
         score = None if similarity is None else similarity.get(path)
         pairs: tuple[Suggestion, ...] | None = None
         trigger_details: tuple[TriggerExplanation, ...] | None = None
@@ -600,11 +602,10 @@ class _History:
                 self._trigger_explanation(trigger, by_trigger.get(trigger))
                 for trigger in sorted(changed if triggers is None else triggers)
             )
-        qualifying = self._qualifying(changed, candidates, triggers=triggers)
-        for position, suggestion in enumerate(
-            qualifying.shortlist(self.settings.top), 1
-        ):
-            if suggestion.path == path:
+        qualified = qualifying.position(path)
+        if qualified is not None:
+            suggestion, position = qualified
+            if position <= self.settings.top:
                 return Explanation(
                     "recommended",
                     suggestion,
@@ -612,13 +613,12 @@ class _History:
                     trigger_details=trigger_details,
                     similarity=score,
                 )
-        winner = qualifying.primary.get(path) or qualifying.broader.get(path)
-        if winner is not None:
             return Explanation(
                 "outside_top",
-                winner,
+                suggestion,
                 trigger_details=trigger_details,
                 similarity=score,
+                qualified_rank=position,
             )
 
         closest = self._closest_pair(

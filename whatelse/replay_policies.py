@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import MutableMapping
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Literal
 
@@ -175,7 +175,10 @@ def print_comparisons(result: PolicyComparisons, options: ReplayOptions) -> None
     comparison = result.comparisons[0]
     if options.as_json:
         report: dict[str, object]
-        settings = [asdict(item.settings()) for item in result.policies]
+        settings = [
+            asdict(replace(item.settings(), broader=profile.broader))
+            for item, profile in zip(result.policies, result.profiles, strict=True)
+        ]
         if not any(item.include_suggestions for item in result.policies):
             for item in settings:
                 del item["include_suggestions"]
@@ -245,6 +248,8 @@ def print_comparisons(result: PolicyComparisons, options: ReplayOptions) -> None
                 variant_profile=_profile_json(
                     result.profiles[1], compare_focus=compare_focus
                 ),
+                baseline_settings=settings[0],
+                variant_settings=settings[1],
                 **context,
             )
             if result.policy_source:
@@ -253,8 +258,6 @@ def print_comparisons(result: PolicyComparisons, options: ReplayOptions) -> None
                 report.update(
                     compare="policy",
                     comparison_policy=str(options.compare_policies[0]),
-                    baseline_settings=settings[0],
-                    variant_settings=settings[1],
                 )
             else:
                 report["top"] = policy.top
