@@ -188,6 +188,8 @@ def print_explanation(
             report["trigger_details"] = []
         if result.qualified_rank is None:
             del report["qualified_rank"]
+        if result.candidate_commits is None:
+            del report["candidate_commits"]
         if result.similarity is None:
             del report["similarity"]
         else:
@@ -238,6 +240,11 @@ def print_explanation(
             f"joint edits ({pair.confidence:.1%}), {pair.lift:.2f}x baseline."
         )
         print("  Evidence  " + "  ".join(oid[:12] for oid in pair.evidence))
+    elif result.candidate_commits is not None:
+        print(
+            f"  Candidate appears in {result.candidate_commits}/{eligible} "
+            "eligible historical commits."
+        )
     if result.failed_thresholds:
         print(
             "  Shown pair missed primary settings: "

@@ -239,6 +239,7 @@ class CliTests(unittest.TestCase):
         self.assertEqual(
             available["suggestion"], json.loads(review.stdout)["suggestions"][0]
         )
+        self.assertNotIn("candidate_commits", available)
         self.assertEqual(unavailable["status"], "below_threshold")
         self.assertEqual(unavailable["path"], "tests/test_parser.py")
         self.assertEqual(unavailable["failed_thresholds"], ["min-confidence"])
@@ -247,6 +248,26 @@ class CliTests(unittest.TestCase):
         )
         self.assertEqual(unavailable["settings"]["min_confidence"], 0.9)
         self.assertNotIn("qualified_rank", unavailable)
+
+    def test_explain_distinguishes_an_unseen_candidate_from_a_separate_edit(
+        self,
+    ) -> None:
+        with demo_repository() as root:
+            for path, count in (("tests/test_parser.py", 0), ("README.md", 1)):
+                with self.subTest(path=path):
+                    flags = ("explain", path, "--history", "1", "--no-config")
+                    result = cli(root, *flags, "--json")
+                    text = cli(root, *flags)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(text.returncode, 0, text.stderr)
+                    report = json.loads(result.stdout)
+                    self.assertEqual(report["status"], "no_cochanges")
+                    self.assertEqual(report["eligible_commits"], 1)
+                    self.assertEqual(report["candidate_commits"], count)
+                    self.assertIn(
+                        f"Candidate appears in {count}/1 eligible historical commits.",
+                        text.stdout,
+                    )
 
     def test_explain_shows_the_rank_of_a_candidate_beyond_the_result_limit(
         self,
@@ -842,7 +863,7 @@ class CliTests(unittest.TestCase):
             scope_trial["variant_hidden_evidence"], focused_trial["hidden_evidence"]
         )
         self.assertEqual(focus_gate.returncode, 1, focus_gate.stderr)
-        self.assertEqual(focus_gate.stdout, focus_pair.stdout)
+        self.assert_replay_metrics_equal(focus_gate, focus_pair)
 
     def test_replay_compare_focus_triggers_requires_only_the_focus_patterns(
         self,
@@ -928,6 +949,30 @@ class CliTests(unittest.TestCase):
         del report["details"]
         self.assertEqual(json.loads(summary.stdout), report)
 
+    def assert_replay_metrics_equal(
+        self,
+        guarded: subprocess.CompletedProcess[str],
+        ordinary: subprocess.CompletedProcess[str],
+    ) -> None:
+        if guarded.stdout.startswith("{"):
+            payload = json.loads(guarded.stdout)
+            criteria = payload.pop("criteria")
+            self.assertEqual(criteria["passed"], guarded.returncode == 0)
+            self.assertEqual(criteria["failures"], guarded.stderr.splitlines())
+            self.assertEqual(
+                criteria["evaluated"], "could not be evaluated" not in guarded.stderr
+            )
+            self.assertEqual(payload, json.loads(ordinary.stdout))
+        elif guarded.stdout.startswith("###"):
+            report, criteria = guarded.stdout.split("\n#### Acceptance criteria\n", 1)
+            self.assertEqual(report.rstrip(), ordinary.stdout.rstrip())
+            expected = "Passed" if guarded.returncode == 0 else "Failed"
+            if "could not be evaluated" in guarded.stderr:
+                expected = "Not evaluated (insufficient sample)"
+            self.assertIn(expected, criteria)
+        else:
+            self.assertEqual(guarded.stdout, ordinary.stdout)
+
     def test_replay_criteria_preserve_builtin_reports_in_each_format(self) -> None:
         with demo_repository() as root:
             args = ("replay", "--trials", "4", "--compare", "broader")
@@ -948,8 +993,8 @@ class CliTests(unittest.TestCase):
                     self.assertEqual(passing.returncode, 0, passing.stderr)
                     self.assertEqual(passing.stderr, "")
                     self.assertEqual(failing.returncode, 1, failing.stderr)
-                    self.assertEqual(passing.stdout, ordinary.stdout)
-                    self.assertEqual(failing.stdout, ordinary.stdout)
+                    self.assert_replay_metrics_equal(passing, ordinary)
+                    self.assert_replay_metrics_equal(failing, ordinary)
                     self.assertIn(
                         "git whatelse: replay criteria failed for", failing.stderr
                     )
@@ -1009,7 +1054,7 @@ class CliTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stderr, "")
         for result in (passing, combined, lost_only, net_only):
-            self.assertEqual(result.stdout, ordinary.stdout)
+            self.assert_replay_metrics_equal(result, ordinary)
         for result in (combined, lost_only, net_only):
             self.assertEqual(result.returncode, 1, result.stderr)
         self.assertEqual(
@@ -1042,7 +1087,7 @@ class CliTests(unittest.TestCase):
                     )
                     self.assertEqual(ordinary.returncode, 0, ordinary.stderr)
                     self.assertEqual(guarded.returncode, 1, guarded.stderr)
-                    self.assertEqual(guarded.stdout, ordinary.stdout)
+                    self.assert_replay_metrics_equal(guarded, ordinary)
                     self.assertIn("no trials selected", guarded.stderr)
                     if output == ("--json",):
                         self.assertEqual(json.loads(guarded.stdout)["trials"], 0)
@@ -1066,9 +1111,9 @@ class CliTests(unittest.TestCase):
         self.assertEqual(ordinary.returncode, 0, ordinary.stderr)
         self.assertEqual(json.loads(ordinary.stdout)["trials"], 1)
         self.assertEqual(passing.returncode, 0, passing.stderr)
-        self.assertEqual(passing.stdout, ordinary.stdout)
+        self.assert_replay_metrics_equal(passing, ordinary)
         self.assertEqual(insufficient.returncode, 1, insufficient.stderr)
-        self.assertEqual(insufficient.stdout, ordinary.stdout)
+        self.assert_replay_metrics_equal(insufficient, ordinary)
         self.assertIn("selected 1 trial, below minimum 2", insufficient.stderr)
         self.assertNotIn("below minimum 99", insufficient.stderr)
 

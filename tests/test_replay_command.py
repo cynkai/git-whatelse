@@ -39,7 +39,33 @@ def _render(
     stderr = io.StringIO()
     with redirect_stdout(stdout), redirect_stderr(stderr):
         status = print_replay(repo, policy or Policy(), None, options)
-    return status, stdout.getvalue(), stderr.getvalue()
+    report = stdout.getvalue()
+    if options.as_json:
+        parsed = json.loads(report)
+        guarded = any(
+            limit is not None
+            for limit in (
+                options.min_trials,
+                options.min_net_hits,
+                options.max_lost_hits,
+            )
+        )
+        if guarded:
+            criteria = parsed.pop("criteria")
+            assert criteria["passed"] == (status == 0)
+            assert criteria["failures"] == stderr.getvalue().splitlines()
+            assert criteria["evaluated"] == (
+                "could not be evaluated" not in stderr.getvalue()
+            )
+            assert criteria["min_trials"] == options.min_trials
+            assert criteria["min_net_hits"] == options.min_net_hits
+            assert criteria["max_lost_hits"] == options.max_lost_hits
+        else:
+            assert "criteria" not in parsed
+        report = json.dumps(parsed, indent=2) + "\n"
+    elif options.as_markdown:
+        report = report.split("\n#### Acceptance criteria\n")[0].rstrip() + "\n"
+    return status, report, stderr.getvalue()
 
 
 class ReplayCriteriaTests(unittest.TestCase):

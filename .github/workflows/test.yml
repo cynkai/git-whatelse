@@ -84,20 +84,32 @@ jobs:
           ], capture_output=True, text=True)
           assert passing.returncode == 0, passing.stderr
           assert passing.stderr == ""
-          assert json.loads(passing.stdout) == report
+          payload = json.loads(passing.stdout)
+          criteria = payload.pop("criteria")
+          assert criteria["passed"] == (passing.returncode == 0)
+          assert criteria["failures"] == passing.stderr.splitlines()
+          assert payload == report
           failing = subprocess.run([
               *command, "--min-net-hits", "99",
           ], capture_output=True, text=True)
           assert report["trials"] > 0
           assert failing.returncode == 1, failing.stderr
-          assert json.loads(failing.stdout) == report
+          payload = json.loads(failing.stdout)
+          criteria = payload.pop("criteria")
+          assert criteria["passed"] == (failing.returncode == 0)
+          assert criteria["failures"] == failing.stderr.splitlines()
+          assert payload == report
           assert "below minimum 99" in failing.stderr
           insufficient = subprocess.run([
               *command, "--min-trials", str(report["trials"] + 1),
               "--min-net-hits", "99",
           ], capture_output=True, text=True)
           assert insufficient.returncode == 1, insufficient.stderr
-          assert json.loads(insufficient.stdout) == report
+          payload = json.loads(insufficient.stdout)
+          criteria = payload.pop("criteria")
+          assert criteria["passed"] == (insufficient.returncode == 0)
+          assert criteria["failures"] == insufficient.stderr.splitlines()
+          assert payload == report
           assert "replay criteria could not be evaluated (selected" in insufficient.stderr
           assert "below minimum 99" not in insufficient.stderr
           batch = json.loads(subprocess.check_output([

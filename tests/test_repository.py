@@ -375,9 +375,15 @@ class RepositoryTests(unittest.TestCase):
         (self.root / "edited").write_bytes(b"staged edit")
         self.git("add", "edited")
 
-        with patch.dict(os.environ, {"GIT_DIR": "../.git", "GIT_WORK_TREE": ".."}):
-            repo = Repository.discover(nested)
-            self.assertEqual(repo.staged(), {"edited"})
+        overrides = (
+            {"GIT_DIR": "../.git", "GIT_WORK_TREE": ".."},
+            {"GIT_COMMON_DIR": "../.git"},
+            {"GIT_OBJECT_DIRECTORY": "../.git/objects"},
+        )
+        for values in overrides:
+            with self.subTest(values=values), patch.dict(os.environ, values):
+                repo = Repository.discover(nested)
+                self.assertEqual(repo.staged(), {"edited"})
 
     def test_relative_work_tree_keeps_the_linked_worktree(self) -> None:
         self.commit("edited", "untouched")

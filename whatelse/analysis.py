@@ -99,6 +99,7 @@ class Explanation:
     trigger_details: tuple[TriggerExplanation, ...] | None = None
     similarity: float | None = None
     qualified_rank: int | None = None
+    candidate_commits: int | None = None
 
 
 ReplayStatus = Literal[
@@ -634,7 +635,10 @@ class _History:
         )
         if closest is None:
             return Explanation(
-                "no_cochanges", trigger_details=trigger_details, similarity=score
+                "no_cochanges",
+                trigger_details=trigger_details,
+                similarity=score,
+                candidate_commits=len(self.by_path.get(path, ())),
             )
         return Explanation(
             "below_threshold",

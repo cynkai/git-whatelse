@@ -9,7 +9,7 @@
 Python 3.10 이상과 Git 2.31 이상이 필요합니다. 데모는 임시 저장소를 만들고 실행 후 정리합니다.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.43.0/git-whatelse.pyz
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.44.0/git-whatelse.pyz
 python3 git-whatelse.pyz demo
 ```
 
@@ -18,7 +18,7 @@ python3 git-whatelse.pyz demo
 ## 내 저장소에서 사용하기
 
 ```sh
-uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.43.0'
+uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.44.0'
 git whatelse                        # 스테이징한 변경 검토
 git whatelse --worktree             # 스테이징 전 변경과 새 파일까지 검토
 git whatelse --worktree --focus 'src/**'  # 소스 변경을 기준으로 추천
@@ -30,7 +30,7 @@ git whatelse replay --trials 30      # 과거 커밋에서 추천 적중률 확�
 git whatelse -h                      # 임계값과 이력 범위 옵션 확인
 ```
 
-릴리스의 wheel 파일을 내려받아 `uv tool install --offline ./git_whatelse-0.43.0-py3-none-any.whl`로 설치할 수 있습니다. 릴리스의 `SHA256SUMS`에는 wheel과 단일 실행 파일의 체크섬이 함께 제공됩니다. [릴리스 파일](https://github.com/cynkai/git-whatelse/releases/tag/v0.43.0)
+릴리스의 wheel 파일을 내려받아 `uv tool install --offline ./git_whatelse-0.44.0-py3-none-any.whl`로 설치할 수 있습니다. 릴리스의 `SHA256SUMS`에는 wheel과 단일 실행 파일의 체크섬이 함께 제공됩니다. [릴리스 파일](https://github.com/cynkai/git-whatelse/releases/tag/v0.44.0)
 
 기본값은 최근 커밋 최대 500개, 공동 변경 3회 이상, 동반 수정 비율 60% 이상, 평소 빈도 대비 1.2배 이상입니다. 후보 파일은 세 개까지 보여줍니다. 근거가 충분하지 않으면 빈 목록을 반환합니다. 실제 수정이 필요한지는 해당 커밋과 현재 변경을 보고 판단할 수 있습니다.
 
@@ -72,7 +72,7 @@ Action에 `compare-policies: '[".github/whatelse-tests.json"]'`를 지정하면 
 
 ## 커밋할 때마다 확인하기
 
-[pre-commit](https://pre-commit.com/)을 쓰면 커밋할 때마다 검토 결과를 출력할 수 있습니다. `.pre-commit-config.yaml`의 `repos`에 `repo: https://github.com/cynkai/git-whatelse`, `rev: v0.43.0`과 훅 `id: git-whatelse`를 추가합니다. 추천이 있어도 커밋을 막지 않고, 정책 파일이 잘못됐거나 Git 오류가 나면 커밋을 멈춥니다. pre-commit 없이 쓰려면 `#!/bin/sh`와 `exec git whatelse` 두 줄을 `.git/hooks/pre-commit`에 저장하고 실행 권한을 줍니다. `git commit -a`나 `git commit PATH`로 커밋해도 실제로 커밋할 경로만 검토합니다. [설정 예시](README.md#check-each-commit)
+[pre-commit](https://pre-commit.com/)을 쓰면 커밋할 때마다 검토 결과를 출력할 수 있습니다. `.pre-commit-config.yaml`의 `repos`에 `repo: https://github.com/cynkai/git-whatelse`, `rev: v0.44.0`과 훅 `id: git-whatelse`를 추가합니다. 추천이 있어도 커밋을 막지 않고, 정책 파일이 잘못됐거나 Git 오류가 나면 커밋을 멈춥니다. pre-commit 없이 쓰려면 `#!/bin/sh`와 `exec git whatelse` 두 줄을 `.git/hooks/pre-commit`에 저장하고 실행 권한을 줍니다. `git commit -a`나 `git commit PATH`로 커밋해도 실제로 커밋할 경로만 검토합니다. [설정 예시](README.md#check-each-commit)
 
 ## 팀 추천 기준 공유하기
 
@@ -175,9 +175,13 @@ Markdown 비교 보고서에서 `--detail-outcome changed`를 지정하면 공�
 
 비교 명령에 `--min-trials 30`을 추가하면 필터와 건너뛰기 조건을 적용한 뒤 실제로 평가한 회차가 30개 이상인지 검사합니다. `--min-net-hits`와 `--max-lost-hits`는 표본 기준을 충족한 뒤 순적중과 잃은 적중을 검사합니다. 기준을 충족하면 종료 코드 `0`을 반환합니다. 기준에 미달하거나 표본이 비어 있으면 보고서는 표준 출력으로 제공하고 사유는 표준 오류로 출력한 뒤 `1`을 반환합니다. [명령 예시](README.md#check-replay-comparisons-in-ci)
 
+기준을 지정하면 JSON의 `criteria`와 Markdown의 **Acceptance criteria**에 설정값과 판정이 기록됩니다. 표본이 부족해 적중 기준을 평가하지 못했을 때도 저장된 보고서에서 사유를 확인할 수 있습니다.
+
 ## 특정 파일의 추천 이유 확인하기
 
 `git whatelse explain tests/test_parser.py --worktree`로 파일 하나를 확인할 수 있습니다. 기준 미달, 추천 개수 제한, 제외 패턴, 이미 수정 중인 파일 등을 구분하고, 이력이 있으면 공동 변경 횟수와 근거 커밋을 보여줍니다. 경로는 저장소 루트 기준이며 `--base REF`와 `--json`도 사용할 수 있습니다. [Click과 Prettier 재현 예시](README.md#explain-a-path)
+
+공동 변경이 없으면 터미널과 JSON의 `candidate_commits`에서 후보 자체가 조회 범위의 유효 커밋에 몇 번 등장했는지 확인할 수 있습니다. 0이면 해당 범위에 후보의 변경 이력이 없었다는 뜻입니다.
 
 `--all-triggers`를 더하면 변경 경로마다 후보와 함께 바뀐 횟수, 통과한 기준, 미달한 기본 기준, 근거 커밋을 확인할 수 있습니다. `--focus`를 함께 사용하면 지정한 변경 경로의 근거만 표시합니다. JSON 보고서에는 `trigger_details` 배열이 추가됩니다.
 
