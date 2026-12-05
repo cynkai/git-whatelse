@@ -791,7 +791,8 @@ class ActionSummaryTests(unittest.TestCase):
     def test_summary_accepts_exact_byte_limit_and_keeps_existing_content(self) -> None:
         review = Review("branch", "b" * 40, 10, True, [], [])
         header = "기존".encode()
-        markdown = "x" * (1024 * 1024 - len(header))
+        markdown = "x" * (1024 * 1024 - len(header) - 1)
+        expected = header + b"\n" + markdown.encode("utf-8")
         with TemporaryDirectory() as temporary:
             summary = Path(temporary) / "summary.md"
             output = Path(temporary) / "output.txt"
@@ -801,15 +802,13 @@ class ActionSummaryTests(unittest.TestCase):
                 {"GITHUB_STEP_SUMMARY": str(summary), "GITHUB_OUTPUT": str(output)},
             ):
                 append_review(markdown, review)
-                self.assertEqual(
-                    summary.read_bytes(), header + markdown.encode("utf-8")
-                )
+                self.assertEqual(summary.read_bytes(), expected)
                 first_outputs = output.read_bytes()
 
                 with redirect_stderr(StringIO()) as stderr:
                     append_review("Review over the limit", review)
 
-            self.assertEqual(summary.read_bytes(), header + markdown.encode("utf-8"))
+            self.assertEqual(summary.read_bytes(), expected)
             self.assertEqual(output.read_bytes(), first_outputs * 2)
             self.assertIn("1 MiB", stderr.getvalue())
             self.assertIn("Shallow clone.", stderr.getvalue())
@@ -1127,14 +1126,14 @@ class ActionSummaryTests(unittest.TestCase):
                 GITHUB_STEP_SUMMARY=str(summary),
                 GITHUB_OUTPUT=str(output),
             )
-            for overrides, paths in (
-                ({}, ["tests/test_parser.py", "tests/secondary.py"]),
-                ({"WHATELSE_TOP": "1"}, ["tests/test_parser.py"]),
-                ({"WHATELSE_MIN_SUPPORT": "99"}, []),
+            for overrides, paths, newline in (
+                ({}, ["tests/test_parser.py", "tests/secondary.py"], "\n"),
+                ({"WHATELSE_TOP": "1"}, ["tests/test_parser.py"], "\n"),
+                ({"WHATELSE_MIN_SUPPORT": "99"}, [], ""),
             ):
                 with self.subTest(overrides=overrides):
-                    summary.write_text("Existing summary\n", encoding="utf-8")
-                    output.write_text("existing=value\n", encoding="utf-8")
+                    summary.write_text("Existing summary" + newline, encoding="utf-8")
+                    output.write_text("existing=value" + newline, encoding="utf-8")
                     result = subprocess.run(
                         [sys.executable, "-I", str(SCRIPT)],
                         cwd=root,
