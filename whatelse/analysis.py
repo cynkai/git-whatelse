@@ -130,6 +130,7 @@ class ReplayEvidence:
     suggestion: Suggestion
     rank: int | None
     failed_primary_thresholds: tuple[str, ...]
+    similarity: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -232,6 +233,7 @@ class _Qualifying:
     broader_key: Callable[[Suggestion], tuple[float, int, float, str, str]] = (
         _broader_order
     )
+    similarity: Mapping[str, float] | None = None
 
     def position(self, path: str) -> tuple[Suggestion, int] | None:
         """Locate one candidate in the full ordering without sorting it again."""
@@ -375,8 +377,7 @@ class _History:
     ) -> dict[str, float] | None:
         """Return similar-commit scores only when they decide broader results."""
         if not (
-            self.settings.broader
-            and self.settings.broader_ranking == "similar-commits"
+            self.settings.broader and self.settings.broader_ranking == "similar-commits"
         ):
             return None
         return self.similarity(changed, changed if triggers is None else triggers)
@@ -495,7 +496,7 @@ class _History:
             path = suggestion.path
             if path not in group or order(suggestion) < order(group[path]):
                 group[path] = suggestion
-        return _Qualifying(best, additional, broader_key)
+        return _Qualifying(best, additional, broader_key, similarity)
 
     def suggestions(
         self,
@@ -543,11 +544,13 @@ class _History:
         triggers: set[str],
     ) -> ReplayEvidence | None:
         """Reuse qualifying winners or the explanation's closest failed pair."""
+        similarity = qualifying.similarity
+        score = None if similarity is None else similarity.get(hidden)
         qualified = qualifying.position(hidden)
         if qualified is not None:
             suggestion, position = qualified
             return ReplayEvidence(
-                suggestion, position, self._failed_thresholds(suggestion)
+                suggestion, position, self._failed_thresholds(suggestion), score
             )
         closest = self._closest_pair(
             self._scored_pairs(
@@ -555,12 +558,12 @@ class _History:
                 {hidden},
                 triggers=triggers,
                 include_failed=True,
-                similarity=self._broader_similarity(visible, triggers),
+                similarity=similarity,
             )
         )
         if closest is None:
             return None
-        return ReplayEvidence(closest, None, self._failed_thresholds(closest))
+        return ReplayEvidence(closest, None, self._failed_thresholds(closest), score)
 
     def _closest_pair(self, pairs: Iterable[Suggestion]) -> Suggestion | None:
         return min(

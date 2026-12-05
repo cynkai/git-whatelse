@@ -320,11 +320,27 @@ class Repository:
         if not destinations:
             return ()
         blobs = self._staged_deleted_blobs(staged_deletions) if staged_deletions else {}
-        raw = (
-            self._git("ls-files", "--stage", "--full-name", "-z", "--").stdout
-            if snapshot.unstaged_deleted
-            else b""
-        )
+        deleted = snapshot.unstaged_deleted
+        raw = b""
+        if deleted:
+            query = ("ls-files", "--stage", "--full-name", "-z", "--")
+            environment = os.environ if self.env is None else self.env
+            # Restrict small lookups without adding an oversized argument list
+            # or conflicting with a caller's global Git pathspec settings.
+            if (
+                len(deleted) <= 32
+                and sum(len(os.fsencode(path)) + 1 for path in deleted) <= 4096
+                and not any(
+                    environment.get(name)
+                    for name in (
+                        "GIT_GLOB_PATHSPECS",
+                        "GIT_NOGLOB_PATHSPECS",
+                        "GIT_ICASE_PATHSPECS",
+                    )
+                )
+            ):
+                query = ("--literal-pathspecs", *query, *sorted(deleted))
+            raw = self._git(*query).stdout
         for record in raw.split(b"\0"):
             if not record:
                 continue
@@ -334,7 +350,7 @@ class Repository:
                 raise GitError("Malformed Git index entry.")
             path = os.fsdecode(name)
             if (
-                path not in snapshot.unstaged_deleted
+                path not in deleted
                 or fields[0] not in (b"100644", b"100755")
                 or fields[2] != b"0"
             ):

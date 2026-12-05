@@ -9,7 +9,7 @@
 Python 3.10 이상과 Git 2.31 이상이 필요합니다. 데모는 임시 저장소를 만들고 실행 후 정리합니다.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.39.0/git-whatelse.pyz
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.40.0/git-whatelse.pyz
 python3 git-whatelse.pyz demo
 ```
 
@@ -18,7 +18,7 @@ python3 git-whatelse.pyz demo
 ## 내 저장소에서 사용하기
 
 ```sh
-uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.39.0'
+uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.40.0'
 git whatelse                        # 스테이징한 변경 검토
 git whatelse --worktree             # 스테이징 전 변경과 새 파일까지 검토
 git whatelse --worktree --focus 'src/**'  # 소스 변경을 기준으로 추천
@@ -27,9 +27,10 @@ git whatelse --worktree --follow-renames   # 이동 전 경로의 공동 변경 
 git whatelse --base origin/main      # 브랜치에서 커밋한 변경 검토
 git whatelse --json                 # 파일별 점수와 근거 커밋 출력
 git whatelse replay --trials 30      # 과거 커밋에서 추천 적중률 확인
+git whatelse -h                      # 임계값과 이력 범위 옵션 확인
 ```
 
-릴리스의 wheel 파일을 내려받아 `uv tool install --offline ./git_whatelse-0.39.0-py3-none-any.whl`로 설치할 수 있습니다. 릴리스의 `SHA256SUMS`에는 wheel과 단일 실행 파일의 체크섬이 함께 제공됩니다. [릴리스 파일](https://github.com/cynkai/git-whatelse/releases/tag/v0.39.0)
+릴리스의 wheel 파일을 내려받아 `uv tool install --offline ./git_whatelse-0.40.0-py3-none-any.whl`로 설치할 수 있습니다. 릴리스의 `SHA256SUMS`에는 wheel과 단일 실행 파일의 체크섬이 함께 제공됩니다. [릴리스 파일](https://github.com/cynkai/git-whatelse/releases/tag/v0.40.0)
 
 기본값은 최근 커밋 최대 500개, 공동 변경 3회 이상, 동반 수정 비율 60% 이상, 평소 빈도 대비 1.2배 이상입니다. 후보 파일은 세 개까지 보여줍니다. 근거가 충분하지 않으면 빈 목록을 반환합니다. 실제 수정이 필요한지는 해당 커밋과 현재 변경을 보고 판단할 수 있습니다.
 
@@ -53,6 +54,8 @@ Action의 `suggestion-count`는 추천 개수를 제공합니다. `suggested-pat
 
 전체 보고서가 GitHub의 단계별 작업 요약 한도인 1 MiB를 넘으면 Action에 상위 추천과 후보 정책별 변경 요약이 표시됩니다. 단계 출력에는 전체 추천 경로와 정책별 변경이 담깁니다. 작업 요약에서 모든 근거를 보려면 `top`을 낮추거나 `compare-policies`를 여러 단계로 나눕니다. [GitHub 작업 요약 한도](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands#step-isolation-and-limits)
 
+한 번 실행한 Action의 출력값만 UTF-16으로 계산해도 GitHub의 작업당 출력 한도인 1 MiB를 넘으면, 요약과 출력을 기록하기 전에 실패합니다. `top`을 낮추거나 정책 비교 수를 줄이거나 여러 작업으로 나눕니다. [GitHub 복합 Action 출력 한도](https://docs.github.com/en/actions/reference/workflows-and-actions/metadata-syntax#outputs-for-composite-actions)
+
 Action에 `compare-policies: '[".github/whatelse-tests.json"]'`를 지정하면 같은 PR 변경에 후보 정책을 적용해 추가·제외된 추천과 순위 변화를 작업 요약에서 볼 수 있습니다. 후속 단계에 전달되는 추천 개수와 경로는 기준 정책의 결과입니다. [Action 정책 비교 예시](README.md#preview-policies-in-the-job-summary)
 
 후속 단계에서는 `policy-comparison`의 `changed`로 추천 목록이 바뀌었는지 확인하고, `candidates`에서 정책별 추천 경로와 추가·제외·순위 변화를 읽을 수 있습니다. 후보 정책을 지정하지 않으면 `changed`는 `false`이고 `candidates`는 빈 배열입니다. [조건부 실행 예시](README.md#use-suggestions-in-later-workflow-steps)
@@ -63,7 +66,7 @@ Action에 `compare-policies: '[".github/whatelse-tests.json"]'`를 지정하면 
 
 ## 커밋할 때마다 확인하기
 
-[pre-commit](https://pre-commit.com/)을 쓰면 커밋할 때마다 검토 결과를 출력할 수 있습니다. `.pre-commit-config.yaml`의 `repos`에 `repo: https://github.com/cynkai/git-whatelse`, `rev: v0.39.0`과 훅 `id: git-whatelse`를 추가합니다. 추천이 있어도 커밋을 막지 않고, 정책 파일이 잘못됐거나 Git 오류가 나면 커밋을 멈춥니다. pre-commit 없이 쓰려면 `#!/bin/sh`와 `exec git whatelse` 두 줄을 `.git/hooks/pre-commit`에 저장하고 실행 권한을 줍니다. `git commit -a`나 `git commit PATH`로 커밋해도 실제로 커밋할 경로만 검토합니다. [설정 예시](README.md#check-each-commit)
+[pre-commit](https://pre-commit.com/)을 쓰면 커밋할 때마다 검토 결과를 출력할 수 있습니다. `.pre-commit-config.yaml`의 `repos`에 `repo: https://github.com/cynkai/git-whatelse`, `rev: v0.40.0`과 훅 `id: git-whatelse`를 추가합니다. 추천이 있어도 커밋을 막지 않고, 정책 파일이 잘못됐거나 Git 오류가 나면 커밋을 멈춥니다. pre-commit 없이 쓰려면 `#!/bin/sh`와 `exec git whatelse` 두 줄을 `.git/hooks/pre-commit`에 저장하고 실행 권한을 줍니다. `git commit -a`나 `git commit PATH`로 커밋해도 실제로 커밋할 경로만 검토합니다. [설정 예시](README.md#check-each-commit)
 
 ## 팀 추천 기준 공유하기
 
@@ -120,7 +123,7 @@ git whatelse replay --diagnose --tracked-only --history 1200 --lookback 150
 git whatelse replay --diagnose --compare broader --details --json
 ```
 
-`--diagnose`는 공동 변경 기반 추천이 적중했는지, 부모 커밋의 추적 상태나 후보 경로 정책에 걸렸는지, 학습 이력이나 공동 변경 근거가 부족했는지, 기준을 통과하고도 순위에서 밀렸는지 집계합니다. `--details --json`을 함께 쓰면 회차별 원인을 확인할 수 있습니다. 정책을 비교할 때는 양쪽에 같은 분류를 적용합니다. [진단 상태와 JSON 필드](README.md#diagnose-replay-outcomes)
+`--diagnose`는 공동 변경 기반 추천이 적중했는지, 부모 커밋의 추적 상태나 후보 경로 정책에 걸렸는지, 학습 이력이나 공동 변경 근거가 부족했는지, 기준을 통과하고도 순위에서 밀렸는지 집계합니다. `--details --json`을 함께 쓰면 회차별 원인을 확인할 수 있습니다. 유사 커밋 순위를 사용하면 가린 파일의 유사 커밋 점수와 추가 추천에 필요한 최솟값도 표시합니다. 정책을 비교할 때는 양쪽에 같은 분류를 적용합니다. [진단 상태와 JSON 필드](README.md#diagnose-replay-outcomes)
 
 `hidden_evidence`에서 추천 개수 상한을 적용하기 전 순위와 공동 변경 근거를 확인할 수 있습니다. 어느 변경 경로와의 조합도 추천 기준을 충족하지 못하면 순위는 `null`이며, 통과에 가장 가까운 변경 경로와 미달한 기본 기준이 표시됩니다. 근거에는 공동 변경 횟수와 이전 커밋 ID가 포함됩니다. [Click 재현 예시](docs/benchmark.md#explain-the-two-gained-hits)
 

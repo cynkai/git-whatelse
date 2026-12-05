@@ -15,6 +15,7 @@ from .replay_policies import (
     PolicyComparisons,
     ReplayOptions,
     fraction,
+    include_similarity_threshold,
     print_comparisons,
     show_diagnostics,
     show_top_curve,
@@ -206,6 +207,8 @@ def print_replay(
                     del trial["hidden_status"]
                 if trial["hidden_evidence"] is None:
                     del trial["hidden_evidence"]
+                else:
+                    include_similarity_threshold(trial["hidden_evidence"])
                 if not show_training:
                     del trial["training_commits"]
                     del trial["eligible_training_commits"]

@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import argparse
+import errno
 import json
 import math
+import os
+import stat
 import sys
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, fields, replace
@@ -675,6 +678,45 @@ def _write_markdown(
 
 def main(
     argv: Sequence[str] | None = None,
+    *,
+    markdown_writer: Callable[[str, Review], None] | None = None,
+    comparison_writer: Callable[[str, ReviewComparison], None] | None = None,
+) -> int:
+    """Run the command and handle an early close of the console output pipe."""
+    if markdown_writer is not None or comparison_writer is not None:
+        return _run(
+            argv, markdown_writer=markdown_writer, comparison_writer=comparison_writer
+        )
+    try:
+        try:
+            return _run(argv)
+        finally:
+            # Include buffered output and argparse's early --help exit.
+            sys.stdout.flush()
+    except OSError as error:
+        if not _closed_output_pipe(error):
+            raise
+        # Prevent the interpreter from retrying the broken pipe at shutdown.
+        with open(os.devnull, "wb") as sink:
+            os.dup2(sink.fileno(), sys.stdout.fileno())
+        return 1
+
+
+def _closed_output_pipe(error: OSError) -> bool:
+    if isinstance(error, BrokenPipeError):
+        return True
+    # Windows can report a closing pipe as EINVAL. Restrict that case to
+    # unnamed I/O errors when stdout is a pipe (CPython issue #79935).
+    if os.name != "nt" or error.errno != errno.EINVAL or error.filename is not None:
+        return False
+    try:
+        return stat.S_ISFIFO(os.fstat(sys.stdout.fileno()).st_mode)
+    except OSError:
+        return False
+
+
+def _run(
+    argv: Sequence[str] | None,
     *,
     markdown_writer: Callable[[str, Review], None] | None = None,
     comparison_writer: Callable[[str, ReviewComparison], None] | None = None,

@@ -88,6 +88,11 @@ jobs:
           assert subprocess.check_output([
               sys.executable, "dist/git-whatelse.pyz", "--version",
           ], text=True).strip() == version
+          installed_help = subprocess.check_output(["git", "whatelse", "-h"])
+          assert installed_help.startswith(b"usage: git whatelse ")
+          assert installed_help == subprocess.check_output([
+              sys.executable, "dist/git-whatelse.pyz", "--help",
+          ])
       - run: git whatelse demo --markdown --repository-url https://github.com/example/project
       - run: git whatelse replay --revision HEAD --lookback 2 --skip-trials 1 --tracked-only --broader --details --json
       - run: git whatelse replay --revision HEAD --lookback 2 --follow-renames --broader --details --json

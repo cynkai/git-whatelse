@@ -1,3 +1,4 @@
+import errno
 import hashlib
 import json
 import os
@@ -5,10 +6,13 @@ import subprocess
 import sys
 import unittest
 from collections import Counter
+from contextlib import redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from whatelse import __version__
+from whatelse.cli import main
 from whatelse.demo import demo_environment, demo_repository
 
 LAUNCHER = Path(__file__).resolve().parents[1] / "git-whatelse"
@@ -44,6 +48,43 @@ def git(root: Path, *args: str) -> str:
 
 
 class CliTests(unittest.TestCase):
+    def test_closed_output_pipe_returns_one_without_a_traceback(self) -> None:
+        commands = (
+            ((), ("--help",)),
+            ((), ("demo",)),
+            ((), ("demo", "--json")),
+            (("-u",), ("demo", "--markdown")),
+        )
+        for python_flags, args in commands:
+            with self.subTest(args=args):
+                reader, writer = os.pipe()
+                os.close(reader)
+                try:
+                    result = subprocess.run(
+                        [sys.executable, "-I", *python_flags, str(LAUNCHER), *args],
+                        env=demo_environment(),
+                        stdout=writer,
+                        stderr=subprocess.PIPE,
+                        check=False,
+                    )
+                finally:
+                    os.close(writer)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertEqual(result.stderr, b"")
+
+    def test_invalid_argument_io_error_with_file_output_propagates(self) -> None:
+        invalid = OSError(errno.EINVAL, "invalid write")
+        with TemporaryDirectory() as temporary:
+            report = Path(temporary) / "report.txt"
+            with (
+                report.open("w", encoding="utf-8") as output,
+                redirect_stdout(output),
+                patch("whatelse.cli._run", side_effect=invalid),
+                self.assertRaises(OSError) as error,
+            ):
+                main()
+        self.assertIs(error.exception, invalid)
+
     def test_utf8_bom_policy_files_work_in_review_config_and_pinned_replay(
         self,
     ) -> None:
@@ -1979,6 +2020,91 @@ class CliTests(unittest.TestCase):
             "Broader suggestions on (ranked by similar earlier commits)",
             compared_markdown.stdout,
         )
+
+    def test_replay_diagnosis_explains_the_similarity_gate(self) -> None:
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            git(root, "init", "-q", "-b", "main", "--template=")
+
+            def commit(*paths: str) -> None:
+                for name in paths:
+                    with (root / name).open("a", encoding="utf-8") as stream:
+                        stream.write("edit\n")
+                git(root, "add", "-A")
+                git(root, "commit", "-qm", "Record edits")
+
+            commit("README")
+            for paths in (
+                *(("a", "b", "shared"),) * 2,
+                *(("a", "noisy", "p1", "p2", "p3", "p4", "p5", "p6"),) * 2,
+                *(("a",),) * 10,
+                *(("b",),) * 9,
+                *(("noise",),) * 2,
+            ):
+                commit(*paths)
+            parent = git(root, "rev-parse", "HEAD")
+
+            # Each trial hides the same intended path against the same training rows.
+            for hidden, status, weight, rank in (
+                ("shared", "recommended", 8 / 3, 1),
+                ("noisy", "below_threshold", 1 / 4, None),
+            ):
+                with self.subTest(hidden=hidden):
+                    git(root, "switch", "--quiet", "--detach", parent)
+                    commit("a", "b", hidden)
+                    for attempt in range(32):
+                        oid = git(root, "rev-parse", "HEAD")
+                        digest = hashlib.sha256(oid.encode("ascii")).digest()
+                        if int.from_bytes(digest, "big") % 3 == 2:
+                            break
+                        git(
+                            root, "commit", "--amend", "-qm", f"Held-out edit {attempt}"
+                        )
+                    else:
+                        self.fail("Could not select the held-out file")
+                    common = (
+                        "replay",
+                        "--no-config",
+                        "--history",
+                        "26",
+                        "--lookback",
+                        "25",
+                        "--trials",
+                        "1",
+                        "--diagnose",
+                        "--details",
+                    )
+                    similar = ("--broader-ranking", "similar-commits")
+                    single = cli(root, *common, "--broader", *similar, "--json")
+                    pair = cli(
+                        root, *common, "--compare", "broader", *similar, "--json"
+                    )
+                    markdown = cli(
+                        root, *common, "--compare", "broader", *similar, "--markdown"
+                    )
+                    pair_confidence = cli(root, *common, "--broader", "--json")
+                    for report in (single, pair, markdown, pair_confidence):
+                        self.assertEqual(report.returncode, 0, report.stderr)
+                    (single_trial,) = json.loads(single.stdout)["details"]
+                    (paired_trial,) = json.loads(pair.stdout)["details"]
+                    (ordinary_trial,) = json.loads(pair_confidence.stdout)["details"]
+                    self.assertEqual(single_trial["hidden"], hidden)
+                    self.assertEqual(single_trial["hidden_status"], status)
+                    evidence = single_trial["hidden_evidence"]
+                    # Total weight is 8/3 + 1/4 + 19. Both candidates occur twice.
+                    expected = (weight + 2 / 25) / (8 / 3 + 1 / 4 + 19 + 1)
+                    self.assertAlmostEqual(evidence["similarity"], expected)
+                    self.assertEqual(evidence["broader_min_similarity"], 0.075)
+                    self.assertEqual(evidence["rank"], rank)
+                    self.assertEqual(paired_trial["variant_hidden_evidence"], evidence)
+                    self.assertNotIn(
+                        "similarity", paired_trial["baseline_hidden_evidence"]
+                    )
+                    self.assertNotIn("similarity", ordinary_trial["hidden_evidence"])
+                    self.assertIn(
+                        f"Similar-commit score {expected:.3f} (broader minimum 0.075)",
+                        markdown.stdout,
+                    )
 
     def test_broader_ranking_policy_reaches_config_and_flags_override_it(
         self,
