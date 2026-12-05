@@ -55,12 +55,23 @@ def normalize_repository_url(url: str) -> str:
         raise MarkdownError(
             "Expected an HTTPS repository URL ending in /owner/repository."
         )
-    if matched["owner"] in (".", "..") or matched["repo"] in (".", ".."):
+    host = matched["host"]
+    owner, repository = matched["owner"], matched["repo"]
+    if host.removesuffix(".").lower() == "github.com" and repository.lower().endswith(
+        ".git"
+    ):
+        repository = repository[:-4]
+        if repository.lower().endswith(".git"):
+            raise MarkdownError(
+                "GitHub repository URLs can end in a single .git suffix."
+            )
+    if owner in (".", "..") or repository in ("", ".", ".."):
         raise MarkdownError("Repository URL must name an owner and repository.")
     port = matched["port"]
     if port is not None and (len(port) > 5 or not 1 <= int(port) <= 65535):
         raise MarkdownError("Repository URL port must be between 1 and 65535.")
-    return "https://" + url[len("https://") :].removesuffix("/")
+    authority = host if port is None else f"{host}:{port}"
+    return f"https://{authority}/{owner}/{repository}"
 
 
 def commit_reference(oid: str, url: str | None) -> str:

@@ -157,7 +157,7 @@ git whatelse --base origin/main --markdown \
   --repository-url https://github.com/OWNER/REPO > whatelse-review.md
 ```
 
-추천 파일과 공동 변경 횟수, 근거 커밋을 PR이나 리뷰 문서에 붙여넣을 수 있습니다. GitHub 또는 GitHub Enterprise 저장소의 HTTPS URL을 지정하면 근거 커밋이 링크로 표시됩니다. URL을 생략하면 로컬에서 조회할 수 있는 전체 커밋 ID가 표시됩니다. GitHub Actions의 작업 요약에서도 같은 형식을 사용합니다.
+추천 파일과 공동 변경 횟수, 근거 커밋을 PR이나 리뷰 문서에 붙여넣을 수 있습니다. GitHub 또는 GitHub Enterprise 저장소의 HTTPS URL을 지정하면 근거 커밋이 링크로 표시됩니다. `github.com`의 `.git`으로 끝나는 HTTPS 클론 URL도 사용할 수 있습니다. URL을 생략하면 로컬에서 조회할 수 있는 전체 커밋 ID가 표시됩니다. GitHub Actions의 작업 요약에서도 같은 형식을 사용합니다.
 
 리플레이 결과는 `git whatelse replay --compare broader --lookback 150 --markdown`으로 공유할 수 있습니다. 문서에는 `--revision`에 입력한 이름과 실제 평가 커밋, 평가 표본, `--skip-trials`로 지정한 시작 오프셋, 설정, 적중 수가 들어갑니다. `--compare-policy`를 반복해 여러 후보 정책을 비교할 수 있습니다.
 
