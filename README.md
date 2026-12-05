@@ -11,7 +11,7 @@
 Download the single-file CLI and run the built-in example. You need Python 3.10+ and Git 2.31+. The demo creates its own temporary repository and cleans it up when it finishes.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.40.0/git-whatelse.pyz
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.41.0/git-whatelse.pyz
 python3 git-whatelse.pyz demo
 ```
 
@@ -30,14 +30,14 @@ On your own repository, the evidence IDs open with `git show <id>`. The CLI read
 Install the Git subcommand with [uv](https://docs.astral.sh/uv/) or `pipx`. Git finds the installed `git-whatelse` executable on your PATH.
 
 ```sh
-uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.40.0'
+uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.41.0'
 ```
 
 For installation without an index, download the wheel from the release and install it locally. The release also provides `SHA256SUMS` for checking the wheel and the standalone executable.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.40.0/git_whatelse-0.40.0-py3-none-any.whl
-uv tool install --offline ./git_whatelse-0.40.0-py3-none-any.whl
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.41.0/git_whatelse-0.41.0-py3-none-any.whl
+uv tool install --offline ./git_whatelse-0.41.0-py3-none-any.whl
 ```
 
 | From a working tree | What you get |
@@ -168,6 +168,8 @@ Branch review traces exact moves through first-parent commits back to the merge 
 
 With `--worktree --follow-renames`, a move can link a missing tracked file to a single added regular file with identical raw bytes. The destination can be untracked, marked with `git add -N`, or staged on its own. If `git add -u` has staged only the deletion, the command uses the source recorded in `HEAD`. The match requires one source and one destination for that content. Both paths remain in the change list, and evidence uses the destination as the trigger. The command leaves the index untouched. Clean filters and line-ending conversion stay outside the raw-byte comparison, so transformed files may require staging for Git to recognize the move.
 
+If the destination's deletion is staged and a different file moves into that path, the new destination uses the incoming file's co-change history.
+
 On a disposable Click checkout, moving `testing.py` before staging still recovers `tests/test_testing.py` and `docs/testing.md`. Each changed alongside it in six of ten earlier edits. The JSON report links `src/click/testing_moved.py` to `src/click/testing.py` in `previous_paths`. [Pinned Click revision](https://github.com/pallets/click/commit/08b803cf32ceb2ae6a772c62d5da42757a897d44)
 
 ```sh
@@ -255,7 +257,7 @@ Use `--revision REF` to pin a replay to a commit, tag or branch without checking
 
 Use `--lookback N` to give every trial exactly N immediately preceding first-parent commits. The history budget (`--history`) covers both the requested trials and their training records. A commit without a full window is skipped. Empty or bulk commits use a slot in the window and follow the normal rules for scoring eligibility. `--skip-trials N` moves past the newest N eligible trials, which lets you use older trials while saving recent ones for validation.
 
-With a fixed window, detailed JSON reports `training_commits` and `eligible_training_commits` for each trial. The report also records how many trials were requested and how many history commits were read, so an incomplete sample is visible. Replay without `--lookback` uses one shared history window with a strictly earlier cutoff for each trial.
+Replay without `--lookback` uses one shared history window with a strictly earlier cutoff for each trial. JSON reports `trials` and `requested_trials` as well as the configured `history_limit` and the actual `history_commits` read. It also includes `lookback` and `skip_trials`, even at their defaults. Add `--details` to see `training_commits` and `eligible_training_commits` for each trial. Terminal output flags a sample that falls short of the requested trial count.
 
 Add `--tracked-only` to use a candidate pool closer to a live review. Both co-change and frequency ranking can then suggest only paths tracked in the held-out commit's first parent. Replay still uses the same hidden path, historical counts and sample of commits. If the hidden path was absent from the parent, the trial remains a miss and is counted in `untracked_hidden`. With `--details --json`, each trial also reports `hidden_tracked`.
 
@@ -441,7 +443,7 @@ Add the hook to `.pre-commit-config.yaml` to print the review before every commi
 ```yaml
 repos:
   - repo: https://github.com/cynkai/git-whatelse
-    rev: v0.40.0
+    rev: v0.41.0
     hooks:
       - id: git-whatelse
 ```
@@ -461,6 +463,8 @@ The GitHub Action writes the same Markdown report and clickable evidence commits
 
 If a shallow checkout lacks a usable base, the Action explains how to use `fetch-depth: 0` and check the base ref. [GitHub checkout history options](https://github.com/actions/checkout#fetch-all-history-for-all-tags-and-branches)
 
+When later workflow steps rely on the recommendation count or paths, set `require-full-history: 'true'` on Git Whatelse and `fetch-depth: 0` on `actions/checkout`. A shallow checkout can resolve the base while missing relevant co-change history. With this option, the Action fails before writing the summary or step outputs for any shallow checkout.
+
 If a filtered checkout lacks the base revision's `.whatelse.json` blob, use a fresh checkout without `filter` or `sparse-checkout`. Set `use-config: 'false'` to skip shared policy when that matches your workflow. [GitHub checkout inputs](https://github.com/actions/checkout#usage)
 
 ```yaml
@@ -477,7 +481,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: cynkai/git-whatelse@v0.40.0
+      - uses: cynkai/git-whatelse@v0.41.0
         id: whatelse
 ```
 
@@ -503,7 +507,7 @@ In the checkout step, set `ref: ${{ github.event.pull_request.head.sha || github
 If the checkout step sets `path: source`, set `working-directory: source` on Git Whatelse. Use the checkout root relative to the workflow workspace. Focus patterns, candidate policy paths and suggested paths are relative to the selected repository. [GitHub checkout path examples](https://github.com/actions/checkout#checkout-multiple-repos-side-by-side)
 
 ```yaml
-      - uses: cynkai/git-whatelse@v0.40.0
+      - uses: cynkai/git-whatelse@v0.41.0
         with:
           working-directory: source
 ```
@@ -515,7 +519,7 @@ For a checkout of another repository, also supply `base` from that checkout and 
 Save a proposed policy such as `{"include-suggestions":["tests/**"]}` in `.github/whatelse-tests.json` in the checkout and pass its path to the Action.
 
 ```yaml
-      - uses: cynkai/git-whatelse@v0.40.0
+      - uses: cynkai/git-whatelse@v0.41.0
         id: whatelse
         with:
           compare-policies: '[".github/whatelse-tests.json"]'
@@ -582,6 +586,6 @@ Set the distribution version in `whatelse/__init__.py`. The CLI and wheel metada
 
 The standalone builder preserves an existing executable if writing the new archive fails.
 
-Build from a clean checkout to reproduce a release. The test workflow runs on pull requests, pushes to `main`, and version tags. It checks that both builds contain exactly the tracked Python modules from the checkout. For version tags, it also checks that the tag matches the wheel version and uploads the tested wheel, standalone executable, and `SHA256SUMS` under `git-whatelse-release`. Download that artifact from the successful tag run before publishing. [GitHub CLI artifact download](https://cli.github.com/manual/gh_run_download)
+Build from a clean checkout to reproduce a release. The test workflow runs on pull requests, pushes to `main`, and version tags. It checks that both builds contain exactly the tracked Python modules from the checkout. On version tags, Linux uploads the tested wheel, standalone executable, and `SHA256SUMS` as `git-whatelse-release`. macOS and Windows download that same bundle, verify its checksums and version, and test the offline wheel install and standalone command. Download the artifact from the successful tag run before publishing. [GitHub CLI artifact download](https://cli.github.com/manual/gh_run_download)
 
 The test suite uses real disposable Git repositories and the Python standard library. Contributions are welcome, especially small histories that reproduce a surprising recommendation. [Open an issue](https://github.com/cynkai/git-whatelse/issues) · [MIT license](LICENSE)
