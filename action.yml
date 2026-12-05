@@ -14,6 +14,9 @@ inputs:
   broader:
     description: Fill remaining slots with broader evidence-qualified suggestions
     required: false
+  broader-ranking:
+    description: Rank broader suggestions by pair-confidence or similar-commits; empty uses base settings
+    required: false
   follow-renames:
     description: Follow exact-content file renames through earlier history
     required: false
@@ -72,6 +75,7 @@ runs:
         WHATELSE_WORKING_DIRECTORY: ${{ inputs.working-directory }}
         WHATELSE_BASE: ${{ inputs.base }}
         WHATELSE_BROADER: ${{ inputs.broader }}
+        WHATELSE_BROADER_RANKING: ${{ inputs.broader-ranking }}
         WHATELSE_FOLLOW_RENAMES: ${{ inputs.follow-renames }}
         WHATELSE_USE_CONFIG: ${{ inputs.use-config }}
         WHATELSE_EXCLUDE_SUGGESTIONS: ${{ inputs.exclude-suggestions }}

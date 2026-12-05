@@ -139,6 +139,13 @@ def _comparison_json(comparison: ReplayComparison) -> dict[str, object]:
     return report
 
 
+def _similar_broader(result: PolicyComparisons) -> bool:
+    """Say when a paired option comparison ranks broader suggestions by similarity."""
+    return result.policies[0].broader_ranking == "similar-commits" and any(
+        profile.broader for profile in result.profiles
+    )
+
+
 def _profile_json(
     profile: ReplayProfile, *, compare_focus: bool = False
 ) -> dict[str, bool]:
@@ -163,6 +170,9 @@ def print_comparisons(result: PolicyComparisons, options: ReplayOptions) -> None
         if not any(item.include_suggestions for item in result.policies):
             for item in settings:
                 del item["include_suggestions"]
+        if all(item.broader_ranking == "pair-confidence" for item in result.policies):
+            for item in settings:
+                del item["broader_ranking"]
         context = {
             "history_tip": result.history_tip,
             "shallow": result.shallow,
@@ -244,6 +254,8 @@ def print_comparisons(result: PolicyComparisons, options: ReplayOptions) -> None
                     report["exclude_suggestions"] = policy.exclude_suggestions
                 if policy.include_suggestions:
                     report["include_suggestions"] = policy.include_suggestions
+                if _similar_broader(result):
+                    report["broader_ranking"] = policy.broader_ranking
         if options.focus_patterns:
             report["focus_patterns"] = list(options.focus_patterns)
         if options.focus_triggers:
@@ -253,6 +265,8 @@ def print_comparisons(result: PolicyComparisons, options: ReplayOptions) -> None
         print(json.dumps(report, indent=2))
     else:
         show_trial_filters(options)
+        if not options.compare_policies and _similar_broader(result):
+            print("Broader suggestions are ranked by similar earlier commits.")
         if len(options.compare_policies) > 1:
             show_policies(result, options)
         else:

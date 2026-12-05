@@ -29,8 +29,13 @@ def _settings_lines(policy: Policy, profile: ReplayProfile) -> list[str]:
         ),
         "",
         (
-            f"Broader suggestions {'on' if profile.broader else 'off'}, "
-            f"tracked paths only {'on' if profile.tracked_only else 'off'} "
+            f"Broader suggestions {'on' if profile.broader else 'off'}"
+            + (
+                " (ranked by similar earlier commits)"
+                if profile.broader and policy.broader_ranking == "similar-commits"
+                else ""
+            )
+            + f", tracked paths only {'on' if profile.tracked_only else 'off'} "
             f"and rename following {'on' if profile.follow_renames else 'off'}."
         ),
         "",

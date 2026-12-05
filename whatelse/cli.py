@@ -11,7 +11,13 @@ from dataclasses import asdict, dataclass, fields, replace
 from pathlib import Path
 
 from . import __version__
-from .analysis import Settings, TriggerExplanation, explain
+from .analysis import (
+    BROADER_MIN_SIMILARITY,
+    BROADER_RANKINGS,
+    Settings,
+    TriggerExplanation,
+    explain,
+)
 from .demo import demo_environment, demo_repository
 from .path_patterns import PathPatternError, validate_patterns
 from .policy import Policy, PolicyError, load_comparison_policy
@@ -161,6 +167,8 @@ def print_explanation(
         report_settings = asdict(settings)
         if not settings.include_suggestions:
             del report_settings["include_suggestions"]
+        if settings.broader_ranking == "pair-confidence":
+            del report_settings["broader_ranking"]
         report = {
             "path": path,
             "scope": snapshot.scope,
@@ -175,6 +183,10 @@ def print_explanation(
             del report["trigger_details"]
         elif result.trigger_details is None:
             report["trigger_details"] = []
+        if result.similarity is None:
+            del report["similarity"]
+        else:
+            report["broader_min_similarity"] = BROADER_MIN_SIMILARITY
         if source:
             report["policy_source"] = source
         if aliases is not None:
@@ -226,6 +238,11 @@ def print_explanation(
         print(
             f"  Primary minimums: {settings.min_support} joint edits, "
             f"{settings.min_confidence:.1%} confidence, {settings.min_lift:.2f}x lift."
+        )
+    if result.similarity is not None:
+        print(
+            f"  Similar-commit score {result.similarity:.3f}. "
+            f"Broader suggestions need at least {BROADER_MIN_SIMILARITY}."
         )
     if result.matched_patterns:
         print(
@@ -303,6 +320,12 @@ def make_parser() -> argparse.ArgumentParser:
         "--broader",
         action=argparse.BooleanOptionalAction,
         help="fill open slots with weaker but historically supported suggestions",
+    )
+    parser.add_argument(
+        "--broader-ranking",
+        choices=BROADER_RANKINGS,
+        help="select and order broader suggestions by their strongest pair "
+        "(pair-confidence, default) or by similar earlier commits (similar-commits)",
     )
     parser.add_argument(
         "--no-config",
@@ -619,6 +642,8 @@ def show_config(policy: Policy, source: str | None, *, as_json: bool) -> None:
     settings = {key.replace("_", "-"): value for key, value in asdict(policy).items()}
     if not policy.include_suggestions:
         del settings["include-suggestions"]
+    if policy.broader_ranking == "pair-confidence":
+        del settings["broader-ranking"]
     if as_json:
         print(json.dumps({"source": source, "settings": settings}, indent=2))
     else:
@@ -781,6 +806,7 @@ def main(
                 policy_source=source,
                 exclude_suggestions=policy.exclude_suggestions,
                 include_suggestions=policy.include_suggestions,
+                broader_ranking=policy.broader_ranking if policy.broader else None,
             )
             _write_markdown(markdown, result, markdown_writer)
             return 0
@@ -800,6 +826,8 @@ def main(
             report["exclude_suggestions"] = policy.exclude_suggestions
         if policy.include_suggestions:
             report["include_suggestions"] = policy.include_suggestions
+        if policy.broader and policy.broader_ranking != "pair-confidence":
+            report["broader_ranking"] = policy.broader_ranking
         print(json.dumps(report, indent=2))
     else:
         show_review(result)
@@ -813,4 +841,6 @@ def main(
             print(
                 f"Suggestion inclusion patterns applied  {len(policy.include_suggestions)}"
             )
+        if policy.broader and policy.broader_ranking == "similar-commits":
+            print("Broader suggestions are ranked by similar earlier commits.")
     return 0

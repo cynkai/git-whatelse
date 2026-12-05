@@ -217,6 +217,8 @@ def print_replay(
                     del trial["hidden_tracked"]
         if policy.broader:
             report["broader"] = True
+            if policy.broader_ranking != "pair-confidence":
+                report["broader_ranking"] = policy.broader_ranking
         if source:
             report["policy_source"] = source
         if policy.exclude_suggestions:
@@ -243,6 +245,8 @@ def print_replay(
         show_trial_filters(options)
         if options.follow_renames:
             print("Training follows exact renames recorded before each trial.")
+        if policy.broader and policy.broader_ranking == "similar-commits":
+            print("Broader suggestions are ranked by similar earlier commits.")
         if options.tracked_only:
             print("Suggestions use paths tracked just before each trial.")
             print(

@@ -6,7 +6,7 @@ import re
 import sys
 from collections.abc import Iterable, Sequence
 
-from .analysis import Suggestion
+from .analysis import BroaderRanking, Suggestion
 from .review import Review
 
 
@@ -98,8 +98,12 @@ def render_review_markdown(
     policy_source: str | None = None,
     exclude_suggestions: tuple[str, ...] = (),
     include_suggestions: tuple[str, ...] = (),
+    broader_ranking: BroaderRanking | None = None,
 ) -> str:
-    """Render paths, co-change evidence and the scope of an existing review."""
+    """Render paths, co-change evidence and the scope of an existing review.
+
+    Pass the broader ranking only when broader suggestions are on.
+    """
     if url is not None:
         url = normalize_repository_url(url)
     noun = "path" if len(review.changed) == 1 else "paths"
@@ -127,6 +131,8 @@ def render_review_markdown(
         lines.extend(
             [f"Excluding suggestions matching {len(exclude_suggestions)} {noun}.", ""]
         )
+    if broader_ranking == "similar-commits":
+        lines.extend(["Broader suggestions are ranked by similar earlier commits.", ""])
     if review.focus_patterns:
         count = len(review.focus_paths or [])
         noun = "path" if count == 1 else "paths"
