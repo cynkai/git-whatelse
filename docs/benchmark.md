@@ -31,7 +31,7 @@ git -C click whatelse replay --no-config \
 
 Add `--broader` for the broader results and `--skip-trials 60` for the earlier development sample. The first command reports 9 top-three hits for Click and 13 for the frequency baseline. With `--broader` it reports 21 hits. Each details row identifies the held-out commit and the raw and eligible training counts.
 
-The source checkout can also print the three methods together. Add `--development` for the older sample.
+The source checkout can also print the three methods together. The report records the tool version, resolved history commit, sample, and training window. Add `--development` for the older sample.
 
 ```sh
 python3 -m scripts.benchmark click 08b803cf32ceb2ae6a772c62d5da42757a897d44
