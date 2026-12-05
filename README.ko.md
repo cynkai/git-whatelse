@@ -9,7 +9,7 @@
 Python 3.10 이상과 Git 2.31 이상이 필요합니다. 데모는 임시 저장소를 만들고 실행 후 정리합니다.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.55.0/git-whatelse.pyz
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.56.0/git-whatelse.pyz
 python3 git-whatelse.pyz demo
 ```
 
@@ -18,7 +18,7 @@ python3 git-whatelse.pyz demo
 ## 내 저장소에서 사용하기
 
 ```sh
-uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.55.0'
+uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.56.0'
 git whatelse                        # 스테이징한 변경 검토
 git whatelse --worktree             # 스테이징 전 변경과 새 파일까지 검토
 git whatelse --worktree --focus 'src/**'  # 소스 변경을 기준으로 추천
@@ -31,7 +31,7 @@ git whatelse replay --trials 30      # 과거 커밋에서 추천 적중률 확�
 git whatelse -h                      # 임계값과 이력 범위 옵션 확인
 ```
 
-릴리스의 wheel 파일을 내려받아 `uv tool install --offline ./git_whatelse-0.55.0-py3-none-any.whl`로 설치할 수 있습니다. 릴리스의 `SHA256SUMS`에는 wheel과 단일 실행 파일의 체크섬이 함께 제공됩니다. [릴리스 파일](https://github.com/cynkai/git-whatelse/releases/tag/v0.55.0)
+릴리스의 wheel 파일을 내려받아 `uv tool install --offline ./git_whatelse-0.56.0-py3-none-any.whl`로 설치할 수 있습니다. 릴리스의 `SHA256SUMS`에는 wheel과 단일 실행 파일의 체크섬이 함께 제공됩니다. [릴리스 파일](https://github.com/cynkai/git-whatelse/releases/tag/v0.56.0)
 
 기본값은 최근 커밋 최대 500개, 공동 변경 3회 이상, 동반 수정 비율 60% 이상, 평소 빈도 대비 1.2배 이상입니다. 후보 파일은 세 개까지 보여줍니다. 근거가 충분하지 않으면 빈 목록을 반환합니다. 실제 수정이 필요한지는 해당 커밋과 현재 변경을 보고 판단할 수 있습니다.
 
@@ -57,6 +57,8 @@ PR에서는 작업 요약에서 근거 커밋을 바로 열 수 있고, Action �
 
 `actions/checkout`의 `path`로 하위 폴더에 저장소를 받았다면 Git Whatelse에 같은 경로를 `working-directory`로 지정합니다. 다른 저장소를 검토할 때는 해당 저장소의 `base`와 HTTPS `repository-url`도 지정할 수 있습니다. 후보 정책과 출력 경로는 선택한 저장소를 기준으로 해석합니다. [설정 예시](README.md#review-a-checkout-in-a-subdirectory)
 
+러너의 체크아웃은 유지하면서 로컬에 이미 있는 다른 커밋이나 참조를 검토하려면 Action의 `head` 입력을 지정합니다. 생략하면 체크아웃의 `HEAD`를 사용합니다.
+
 Action의 `suggestion-count`는 추천 개수를 제공합니다. `suggested-paths`는 추천 경로를 순위대로 담은 JSON 배열입니다. 후속 단계에서 추천이 있을 때만 작업을 실행하거나 배열을 읽어 추가 검토에 사용할 수 있습니다. 추천이 없으면 `0`과 `[]`입니다. [후속 단계 예시](README.md#use-suggestions-in-later-workflow-steps)
 
 전체 보고서가 GitHub의 단계별 작업 요약 한도인 1 MiB를 넘으면 Action에 상위 추천과 후보 정책별 변경 요약이 표시됩니다. 단계 출력에는 전체 추천 경로와 정책별 변경이 담깁니다. 작업 요약에서 모든 근거를 보려면 `top`을 낮추거나 `compare-policies`를 여러 단계로 나눕니다. [GitHub 작업 요약 한도](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands#step-isolation-and-limits)
@@ -77,7 +79,7 @@ Action에 `compare-policies: '[".github/whatelse-tests.json"]'`를 지정하면 
 
 ## 커밋할 때마다 확인하기
 
-[pre-commit](https://pre-commit.com/)을 쓰면 커밋할 때마다 검토 결과를 출력할 수 있습니다. `.pre-commit-config.yaml`의 `repos`에 `repo: https://github.com/cynkai/git-whatelse`, `rev: v0.55.0`과 훅 `id: git-whatelse`를 추가합니다. 추천이 있어도 커밋을 막지 않고, 정책 파일이 잘못됐거나 Git 오류가 나면 커밋을 멈춥니다. pre-commit 없이 쓰려면 `#!/bin/sh`와 `exec git whatelse` 두 줄을 `.git/hooks/pre-commit`에 저장하고 실행 권한을 줍니다. `git commit -a`나 `git commit PATH`로 커밋해도 실제로 커밋할 경로만 검토합니다. [설정 예시](README.md#check-each-commit)
+[pre-commit](https://pre-commit.com/)을 쓰면 커밋할 때마다 검토 결과를 출력할 수 있습니다. `.pre-commit-config.yaml`의 `repos`에 `repo: https://github.com/cynkai/git-whatelse`, `rev: v0.56.0`과 훅 `id: git-whatelse`를 추가합니다. 추천이 있어도 커밋을 막지 않고, 정책 파일이 잘못됐거나 Git 오류가 나면 커밋을 멈춥니다. pre-commit 없이 쓰려면 `#!/bin/sh`와 `exec git whatelse` 두 줄을 `.git/hooks/pre-commit`에 저장하고 실행 권한을 줍니다. `git commit -a`나 `git commit PATH`로 커밋해도 실제로 커밋할 경로만 검토합니다. [설정 예시](README.md#check-each-commit)
 
 ## 팀 추천 기준 공유하기
 
@@ -164,6 +166,8 @@ git whatelse --base origin/main --markdown \
 
 리뷰, 정책 비교, `explain`에서 `--base REF --head REF`를 사용하면 현재 체크아웃을 유지한 채 다른 브랜치, 태그 또는 커밋을 검토할 수 있습니다. 정책은 `--base`에서 읽고, 추천 근거는 두 커밋의 병합 기준점부터 조회합니다. 선택한 대상 커밋은 JSON의 `reviewed_head`와 텍스트·Markdown의 **Reviewed head**에 표시됩니다.
 
+bare 저장소에서도 `git -C project.git whatelse --base main --head topic`으로 커밋된 변경을 검토할 수 있습니다. `config --base REF`는 커밋된 정책을 표시하고, `replay --revision REF`는 해당 이력을 평가합니다.
+
 리플레이 결과는 `git whatelse replay --compare broader --lookback 150 --markdown`으로 공유할 수 있습니다. 문서에는 `--revision`에 입력한 이름과 실제 평가 커밋, 평가 표본, `--skip-trials`로 지정한 시작 오프셋, 설정, 적중 수가 들어갑니다. `--compare-policy`를 반복해 여러 후보 정책을 비교할 수 있습니다.
 
 후보 정책을 두 개 이상 지정하면 **Policy overview** 표가 입력 순서대로 기준과 후보를 나란히 보여줍니다. 같은 표본에서 적중 수, 새로 적중하거나 적중을 잃은 회차 수, 표시된 추천 수를 비교할 수 있습니다. [Click 정책 비교 재현](docs/benchmark.md#scan-several-candidate-policies)
@@ -205,6 +209,8 @@ JSON의 `rank`는 표시된 추천 목록의 순위입니다. 추천 기준을 �
 ## 과거 이름 변경을 반영해 평가하기
 
 `git whatelse --worktree --follow-renames`는 일반 파일을 옮긴 직후에도 이전 이름의 공동 변경 근거를 새 경로로 이어갑니다. 원본과 새 파일의 바이트가 정확히 같고 원본과 대상이 각각 하나일 때 연결합니다. 새 파일을 `git add -N`으로 추가 예정으로 표시하거나 그 파일만 스테이징해도 연결합니다. `git add -u`로 삭제만 스테이징했다면 `HEAD`에서 원본을 찾습니다. 변경 목록에는 두 경로가 모두 남고 추천 근거에는 새 경로가 표시됩니다. [작업 트리 이름 변경 재현](README.md#keep-evidence-after-a-move)
+
+스테이징 범위에서 `--follow-renames`를 쓰면 `git add -N`으로 표시한 파일은 실제 내용까지 스테이징한 뒤 평가 대상이 됩니다.
 
 대상 경로의 삭제를 스테이징한 뒤 다른 파일을 그 위치로 이동하면, 이동해 온 파일의 공동 변경 이력을 사용합니다.
 
