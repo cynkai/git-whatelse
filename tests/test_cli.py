@@ -243,6 +243,43 @@ class CliTests(unittest.TestCase):
             unavailable["suggestion"]["evidence"], available["suggestion"]["evidence"]
         )
         self.assertEqual(unavailable["settings"]["min_confidence"], 0.9)
+        self.assertNotIn("qualified_rank", unavailable)
+
+    def test_explain_shows_the_rank_of_a_candidate_beyond_the_result_limit(
+        self,
+    ) -> None:
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            git(root, "init", "-q", "--template=")
+            for revision in ("initial", "first joint edit", "second joint edit"):
+                for path in ("source.txt", "first.txt", "second.txt"):
+                    (root / path).write_text(revision, encoding="utf-8")
+                git(root, "add", "--", ".")
+                git(root, "commit", "-qm", revision)
+            (root / "source.txt").write_text("staged edit", encoding="utf-8")
+            git(root, "add", "--", "source.txt")
+            flags = ("--min-support", "2", "--min-lift", "1")
+            review = cli(root, *flags, "--top", "2", "--json")
+            excluded = cli(
+                root, "explain", "second.txt", *flags, "--top", "1", "--json"
+            )
+            included = cli(
+                root, "explain", "second.txt", *flags, "--top", "2", "--json"
+            )
+            terminal = cli(root, "explain", "second.txt", *flags, "--top", "1")
+
+        for result in (review, excluded, included, terminal):
+            self.assertEqual(result.returncode, 0, result.stderr)
+        suggestions = json.loads(review.stdout)["suggestions"]
+        outside = json.loads(excluded.stdout)
+        inside = json.loads(included.stdout)
+        self.assertEqual(outside["status"], "outside_top")
+        self.assertIsNone(outside["rank"])
+        self.assertEqual(outside["qualified_rank"], 2)
+        self.assertEqual(outside["suggestion"], suggestions[1])
+        self.assertEqual(inside["rank"], 2)
+        self.assertNotIn("qualified_rank", inside)
+        self.assertIn("ranks 2 among qualified candidates", terminal.stdout)
 
     def test_explain_excluded_current_name_retains_rename_provenance(self) -> None:
         with demo_repository() as root:

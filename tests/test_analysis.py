@@ -654,7 +654,7 @@ class ExplanationTests(unittest.TestCase):
                 "weak",
                 triggers=triggers,
             ),
-            Explanation("outside_top", focused[1]),
+            Explanation("outside_top", focused[1], qualified_rank=2),
         )
         self.assertEqual(
             explain(history, changed, candidates, settings, "other", triggers=triggers),
@@ -763,7 +763,7 @@ class ExplanationTests(unittest.TestCase):
         )
         self.assertEqual(
             explain(history, changed, candidates, replace(settings, top=1), "c"),
-            Explanation("outside_top", second),
+            Explanation("outside_top", second, qualified_rank=2),
         )
 
     def test_explanation_applies_broader_mode_and_keeps_primary_results_first(
@@ -792,7 +792,7 @@ class ExplanationTests(unittest.TestCase):
             explain(
                 history, changed, candidates, replace(settings, top=1), "supplemental"
             ),
-            Explanation("outside_top", supplemental),
+            Explanation("outside_top", supplemental, qualified_rank=2),
         )
         rejected = explain(history, changed, candidates, Settings(), "supplemental")
         self.assertEqual(rejected.status, "below_threshold")

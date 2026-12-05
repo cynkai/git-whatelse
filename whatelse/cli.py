@@ -186,6 +186,8 @@ def print_explanation(
             del report["trigger_details"]
         elif result.trigger_details is None:
             report["trigger_details"] = []
+        if result.qualified_rank is None:
+            del report["qualified_rank"]
         if result.similarity is None:
             del report["similarity"]
         else:
@@ -217,7 +219,10 @@ def print_explanation(
             if focus_patterns
             else "no changed path meets all enabled thresholds for this candidate"
         ),
-        "outside_top": f"the path qualifies and falls outside the top {settings.top}",
+        "outside_top": (
+            f"the path ranks {result.qualified_rank} among qualified candidates "
+            f"and falls outside the top {settings.top}"
+        ),
         "recommended": f"the path is recommended at position {result.rank}",
     }
     print(f"{visible(path)} | {messages[result.status]}.")
