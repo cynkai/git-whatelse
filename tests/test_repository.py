@@ -623,6 +623,52 @@ class RepositoryTests(unittest.TestCase):
             with patch.object(Repository, "_git", side_effect=AssertionError("read")):
                 self.assertEqual(self.repo.worktree_moves(snapshot), ())
 
+    def test_small_worktree_move_limits_index_metadata(self) -> None:
+        old = "-old" if os.name == "nt" else ":(glob)*[old]"
+        self.commit(old, *(f"quiet/file-{i:02d}" for i in range(40)))
+        (self.root / old).rename(self.root / "new")
+        snapshot = self.repo.worktree_snapshot()
+        index_rows: list[bytes] = []
+        run_git = Repository._git
+
+        def measure_git(
+            repo: Repository,
+            *args: str,
+            allow_missing: bool = False,
+            input_data: bytes | None = None,
+        ) -> subprocess.CompletedProcess[bytes]:
+            result = run_git(
+                repo, *args, allow_missing=allow_missing, input_data=input_data
+            )
+            if "ls-files" in args:
+                index_rows.append(result.stdout)
+            return result
+
+        with patch.object(Repository, "_git", measure_git):
+            moves = self.repo.worktree_moves(snapshot)
+
+        self.assertEqual(moves, (PathChange("R", "new", old),))
+        self.assertLess(sum(map(len, index_rows)), 512)
+
+    def test_worktree_move_uses_alternate_index_when_a_file_becomes_a_directory(
+        self,
+    ) -> None:
+        self.commit("old")
+        old = self.root / "old"
+        alternate = self.root / ".git" / "alternate-index"
+        with patch.dict(os.environ, {"GIT_INDEX_FILE": str(alternate)}):
+            self.git("read-tree", "HEAD")
+            old.write_bytes(b"only in the alternate index")
+            self.git("add", "--", "old")
+            content = old.read_bytes()
+            old.unlink()
+            old.mkdir()
+            (old / "new").write_bytes(content)
+
+            moves = self.repo.worktree_moves(self.repo.worktree_snapshot())
+
+        self.assertEqual(moves, (PathChange("R", "old/new", "old"),))
+
     def test_worktree_review_keeps_move_when_only_deletion_is_staged(self) -> None:
         old, new, companion = "src/old", "src/new", "tests/companion"
         self.commit(old, companion)
