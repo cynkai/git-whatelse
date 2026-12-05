@@ -104,7 +104,10 @@ def show_review(result: Review) -> None:
         f"{result.eligible_commits} eligible historical commits"
     )
     for line in review_revision_lines(
-        result.scope, result.history_tip, result.reviewed_head
+        result.scope,
+        result.history_tip,
+        result.reviewed_head,
+        review_base=result.review_base,
     ):
         print(line)
     if result.focus_paths is not None:
@@ -284,6 +287,8 @@ def print_explanation(
             report["policy_source"] = source
         if snapshot.reviewed_head is not None:
             report["reviewed_head"] = snapshot.reviewed_head
+        if snapshot.review_base is not None:
+            report["review_base"] = snapshot.review_base
         if aliases is not None:
             report["previous_paths"] = aliases
         if focus_paths is not None:
@@ -332,6 +337,7 @@ def print_explanation(
             snapshot.history_tip,
             snapshot.reviewed_head,
             reference if as_markdown else str,
+            review_base=snapshot.review_base,
         ),
     ]
     if settings.broader:
@@ -1038,6 +1044,8 @@ def _run(
             del report["previous_paths"]
         if result.reviewed_head is None:
             del report["reviewed_head"]
+        if result.review_base is None:
+            del report["review_base"]
         if result.focus_paths is None:
             del report["focus_paths"]
             del report["focus_patterns"]

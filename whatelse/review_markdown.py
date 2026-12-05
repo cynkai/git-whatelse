@@ -96,9 +96,13 @@ def review_revision_lines(
     history_tip: str | None,
     reviewed_head: str | None,
     format_oid: Callable[[str], str] = str,
+    *,
+    review_base: str | None = None,
 ) -> list[str]:
-    """Describe the training anchor and any explicitly selected review head."""
+    """Describe the training anchor and the commits selected for branch review."""
     lines = [history_tip_line(scope, history_tip, format_oid)]
+    if review_base is not None and review_base != history_tip:
+        lines.append(f"Comparison base {format_oid(review_base)}.")
     if reviewed_head is not None:
         lines.append(f"Reviewed head {format_oid(reviewed_head)}.")
     return lines
@@ -158,6 +162,7 @@ def render_review_markdown(
         review.history_tip,
         review.reviewed_head,
         lambda oid: commit_reference(oid, url),
+        review_base=review.review_base,
     ):
         lines.extend([line, ""])
     if policy_source is not None:

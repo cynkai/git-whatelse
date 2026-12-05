@@ -23,6 +23,7 @@ class Review:
     focus_patterns: tuple[str, ...] = ()
     focus_paths: list[str] | None = None
     reviewed_head: str | None = None
+    review_base: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,6 +36,7 @@ class ReviewSnapshot:
     history: list[Commit]
     previous_paths: dict[str, list[str]] | None
     reviewed_head: str | None = None
+    review_base: str | None = None
 
     def eligible_count(self, max_files: int) -> int:
         return sum(0 < commit.edit_count <= max_files for commit in self.history)
@@ -77,6 +79,7 @@ class ReviewSnapshot:
             focus_patterns=focus_patterns,
             focus_paths=None if focused is None else sorted(focused),
             reviewed_head=self.reviewed_head,
+            review_base=self.review_base,
         )
 
 
@@ -100,9 +103,9 @@ def collect_review(
         raise GitError(
             "An explicit review head requires a committed branch comparison."
         )
-    reviewed_head = None if head is None else repo.resolve_revision(head)
     worktree_snapshot = None
     head_oid = None
+    review_base = None
     delta: tuple[PathChange, ...] = ()
     if base is None:
         tip = repo.head()
@@ -119,13 +122,13 @@ def collect_review(
             candidates.difference_update(repo.intent_to_add(base_oid=tip))
         scope = "worktree" if worktree else "staged"
     else:
-        head_oid = reviewed_head if reviewed_head is not None else repo.head()
-        tip = repo.merge_base(base, head_oid=head_oid)
+        head_oid = repo.head() if head is None else repo.resolve_revision(head)
         if head_oid is None:
-            # If an unborn HEAD became valid during merge-base, reject the changed snapshot.
             raise GitError(
                 "HEAD did not point to a commit when the branch review began."
             )
+        review_base = repo.resolve_revision(base)
+        tip = repo.merge_base(review_base, head_oid=head_oid)
         if follow_renames:
             delta = repo.branch_path_changes(tip, head_oid=head_oid)
             changed = _changed_paths(delta)
@@ -179,7 +182,8 @@ def collect_review(
         candidates,
         history,
         previous_paths,
-        reviewed_head=reviewed_head,
+        reviewed_head=head_oid,
+        review_base=review_base,
     )
 
 
