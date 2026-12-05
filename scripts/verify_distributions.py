@@ -54,15 +54,26 @@ def _require_matching_modules(wheel: ZipFile, standalone: ZipFile) -> None:
 
 def verify(directory: Path, release_tag: str | None) -> None:
     directory = directory.resolve()
-    (wheel,) = directory.glob("git_whatelse-*-py3-none-any.whl")
+    wheel_pattern = "git_whatelse-*-py3-none-any.whl"
+    wheels = [wheel for wheel in directory.glob(wheel_pattern) if wheel.is_file()]
+    _require(
+        len(wheels) == 1,
+        f"Expected exactly one {wheel_pattern}, found {len(wheels)}.",
+    )
+    (wheel,) = wheels
     standalone = directory / "git-whatelse.pyz"
+    _require(standalone.is_file(), f"Missing standalone file {standalone.name}.")
     if release_tag is not None:
+        manifest = directory / "SHA256SUMS"
+        _require(
+            manifest.is_file(), f"Missing release checksum manifest {manifest.name}."
+        )
         checksums = "".join(
             f"{sha256(path.read_bytes()).hexdigest()}  {path.name}\n"
             for path in (standalone, wheel)
         )
         _require(
-            (directory / "SHA256SUMS").read_text(encoding="ascii") == checksums,
+            manifest.read_text(encoding="ascii") == checksums,
             "Downloaded files do not match SHA256SUMS.",
         )
 
