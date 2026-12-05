@@ -105,6 +105,24 @@ class ReplayMarkdownDetailsTests(unittest.TestCase):
                 shown = output.split("Similar-commit score ", 1)[1].split(" ", 1)[0]
                 self.assertEqual(float(shown), score)
 
+    def test_pair_scores_preserve_the_precision_used_by_thresholds(self) -> None:
+        stored = evidence()
+        for toward in (0.0, math.inf):
+            confidence = math.nextafter(0.6, toward)
+            lift = math.nextafter(1.2, toward)
+            with self.subTest(confidence=confidence, lift=lift):
+                result = replace(
+                    stored,
+                    suggestion=replace(
+                        stored.suggestion, confidence=confidence, lift=lift
+                    ),
+                )
+                markdown = diagnosis_cell("below_threshold", result, None)
+                self.assertIn(
+                    f"<br>Confidence {confidence} · lift {lift}× baseline<br>",
+                    markdown,
+                )
+
     def test_trial_rows_preserve_order_paths_training_and_safe_links(self) -> None:
         hidden = "bad|[link](javascript:x)<details>\nnext"
         first = ReplayTrial(

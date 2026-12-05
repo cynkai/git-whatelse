@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 from email.parser import BytesParser
 from hashlib import sha256
+from importlib.metadata import distribution
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
@@ -54,27 +56,38 @@ def verify(directory: Path, release_tag: str | None) -> None:
             str(wheel),
         ]
     )
-    installed = ["git", "whatelse"]
+    installed = distribution("git-whatelse")
+    assert installed.version == metadata["Version"], (
+        installed.version,
+        metadata["Version"],
+    )
+    script_name = "git-whatelse.exe" if os.name == "nt" else "git-whatelse"
+    scripts = [record for record in installed.files or () if record.name == script_name]
+    assert len(scripts) == 1, (
+        f"Expected one installed {script_name} in the wheel RECORD."
+    )
+    console_command = [str(Path(str(scripts[0].locate())).resolve())]
+    git_command = ["git", "whatelse"]
     archive_command = [sys.executable, str(standalone)]
     version = f"git whatelse {metadata['Version']}"
     with TemporaryDirectory(prefix="whatelse-distributions-") as cwd:
-        installed_demo = subprocess.check_output(
-            [*installed, "demo", "--json"], cwd=cwd
+        archive_demo = json.loads(
+            subprocess.check_output([*archive_command, "demo", "--json"], cwd=cwd)
         )
-        archive_demo = subprocess.check_output(
-            [*archive_command, "demo", "--json"], cwd=cwd
-        )
-        assert json.loads(installed_demo) == json.loads(archive_demo)
-        for command in (installed, archive_command):
+        archive_help = subprocess.check_output([*archive_command, "--help"], cwd=cwd)
+        assert archive_help.startswith(b"usage: git whatelse ")
+        for command in (console_command, git_command, archive_command):
             actual_version = subprocess.check_output(
                 [*command, "--version"], cwd=cwd, text=True
             ).strip()
             assert actual_version == version, (actual_version, version)
-        installed_help = subprocess.check_output([*installed, "-h"], cwd=cwd)
-        assert installed_help.startswith(b"usage: git whatelse ")
-        assert installed_help == subprocess.check_output(
-            [*archive_command, "--help"], cwd=cwd
-        )
+        for command, help_flag in ((console_command, "--help"), (git_command, "-h")):
+            actual_demo = json.loads(
+                subprocess.check_output([*command, "demo", "--json"], cwd=cwd)
+            )
+            assert actual_demo == archive_demo, command
+            actual_help = subprocess.check_output([*command, help_flag], cwd=cwd)
+            assert actual_help == archive_help, command
     print(f"Verified the wheel and standalone CLI for {version}.")
 
 

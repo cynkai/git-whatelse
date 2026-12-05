@@ -109,20 +109,34 @@ def _append_outputs(
             raise ActionOutputLimitError(size)
     with ExitStack() as stack:
         summary = stack.enter_context(
-            Path(os.environ["GITHUB_STEP_SUMMARY"]).open("ab")
+            Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a+b")
         )
         output = (
-            stack.enter_context(Path(output_path).open("a", encoding="utf-8"))
+            stack.enter_context(Path(output_path).open("a+b"))
             if output_path is not None
             else None
+        )
+        output_bytes = (
+            _line_separator(output)
+            + "".join(
+                f"{name}={value}{os.linesep}" for name, value in outputs.items()
+            ).encode("utf-8")
+            if output is not None
+            else b""
         )
         _append_step_summary(
             summary, markdown, review, candidates, has_outputs=output is not None
         )
         if output is not None:
-            output.write(
-                "".join(f"{name}={value}\n" for name, value in outputs.items())
-            )
+            output.write(output_bytes)
+
+
+def _line_separator(stream: BinaryIO) -> bytes:
+    """Complete an existing last line without adding a blank line."""
+    if stream.seek(0, os.SEEK_END) == 0:
+        return b""
+    stream.seek(-1, os.SEEK_END)
+    return b"" if stream.read(1) == b"\n" else b"\n"
 
 
 def _append_step_summary(
@@ -136,7 +150,7 @@ def _append_step_summary(
     """Keep the review readable when the runner would reject a large summary."""
     existing_bytes = os.fstat(summary.fileno()).st_size
     available = MAX_STEP_SUMMARY_BYTES - existing_bytes
-    content = markdown.encode("utf-8")
+    content = _line_separator(summary) + markdown.encode("utf-8")
     if len(content) <= available:
         summary.write(content)
         return
