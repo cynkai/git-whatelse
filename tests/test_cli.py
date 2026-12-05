@@ -1,3 +1,4 @@
+import errno
 import hashlib
 import json
 import os
@@ -5,10 +6,13 @@ import subprocess
 import sys
 import unittest
 from collections import Counter
+from contextlib import redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from whatelse import __version__
+from whatelse.cli import main
 from whatelse.demo import demo_environment, demo_repository
 
 LAUNCHER = Path(__file__).resolve().parents[1] / "git-whatelse"
@@ -67,6 +71,19 @@ class CliTests(unittest.TestCase):
                     os.close(writer)
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertEqual(result.stderr, b"")
+
+    def test_invalid_argument_io_error_with_file_output_propagates(self) -> None:
+        invalid = OSError(errno.EINVAL, "invalid write")
+        with TemporaryDirectory() as temporary:
+            report = Path(temporary) / "report.txt"
+            with (
+                report.open("w", encoding="utf-8") as output,
+                redirect_stdout(output),
+                patch("whatelse.cli._run", side_effect=invalid),
+                self.assertRaises(OSError) as error,
+            ):
+                main()
+        self.assertIs(error.exception, invalid)
 
     def test_utf8_bom_policy_files_work_in_review_config_and_pinned_replay(
         self,

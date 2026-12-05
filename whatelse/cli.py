@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import argparse
+import errno
 import json
 import math
 import os
+import stat
 import sys
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, fields, replace
@@ -691,11 +693,26 @@ def main(
         finally:
             # Include buffered output and argparse's early --help exit.
             sys.stdout.flush()
-    except BrokenPipeError:
+    except OSError as error:
+        if not _closed_output_pipe(error):
+            raise
         # Prevent the interpreter from retrying the broken pipe at shutdown.
         with open(os.devnull, "wb") as sink:
             os.dup2(sink.fileno(), sys.stdout.fileno())
         return 1
+
+
+def _closed_output_pipe(error: OSError) -> bool:
+    if isinstance(error, BrokenPipeError):
+        return True
+    # Windows can report a closing pipe as EINVAL. Restrict that case to
+    # unnamed I/O errors when stdout is a pipe (CPython issue #79935).
+    if os.name != "nt" or error.errno != errno.EINVAL or error.filename is not None:
+        return False
+    try:
+        return stat.S_ISFIFO(os.fstat(sys.stdout.fileno()).st_mode)
+    except OSError:
+        return False
 
 
 def _run(
