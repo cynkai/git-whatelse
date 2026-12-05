@@ -140,12 +140,17 @@ def _append_outputs(
             if output is not None
             else b""
         )
-        _append_step_summary(
+        summary_written = _append_step_summary(
             summary, markdown, review, candidates, has_outputs=output is not None
         )
         summary.flush()
         if output is not None:
             output.write(output_bytes)
+    if summary_written and os.environ.get("WHATELSE_SUMMARY_NOTICE") == "true":
+        print(
+            f"::notice title=Git Whatelse::Review complete. Suggestions: {len(paths)}. "
+            "Open the workflow run Summary for the review."
+        )
 
 
 def _line_separator(stream: BinaryIO) -> bytes:
@@ -163,14 +168,14 @@ def _append_step_summary(
     candidates: tuple[CandidateReview, ...],
     *,
     has_outputs: bool,
-) -> None:
+) -> bool:
     """Keep the review readable when the runner would reject a large summary."""
     existing_bytes = os.fstat(summary.fileno()).st_size
     available = MAX_STEP_SUMMARY_BYTES - existing_bytes
     content = _line_separator(summary) + markdown.encode("utf-8")
     if len(content) <= available:
         summary.write(content)
-        return
+        return True
 
     notice = (
         "The full report exceeds GitHub's 1 MiB step summary limit. "
@@ -224,8 +229,11 @@ def _append_step_summary(
     preview = ("\n".join(lines) + "\n").encode("utf-8")
     if len(preview) <= available:
         summary.write(preview)
+        return True
     elif len(notice_bytes := notice_markdown.encode("utf-8")) <= available:
         summary.write(notice_bytes)
+        return True
+    return False
 
 
 def input_strings(value: str, name: str, *, items: str = "strings") -> list[str]:
@@ -416,6 +424,10 @@ def explain_incomplete_checkout(base: str, *, head: str, use_config: bool) -> No
 
 def review_action() -> int:
     try:
+        summary_notice = os.environ.get("WHATELSE_SUMMARY_NOTICE", "")
+        if summary_notice not in ("", "true", "false"):
+            message = "The summary-notice input must be true or false."
+            raise ValueError(message)
         base = os.environ.get("WHATELSE_BASE", "")
         if not base:
             message = "Supply the base input when the event has no pull request or merge group base."

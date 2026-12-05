@@ -1,6 +1,7 @@
 import html
 import json
 import os
+import re
 import subprocess
 import sys
 import unittest
@@ -34,6 +35,151 @@ SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "action_summary.py"
 
 
 class ActionSummaryTests(unittest.TestCase):
+    def test_summary_notice_is_opt_in_and_counts_baseline_suggestions(self) -> None:
+        # Given a real checkout and a candidate that removes all suggestions.
+        with demo_repository() as root, TemporaryDirectory() as temporary:
+            subprocess.run(
+                ["git", "commit", "-qm", "Edit parser"],
+                cwd=root,
+                env=demo_environment(),
+                check=True,
+            )
+            (root / "candidate.json").write_text(
+                '{"exclude-suggestions":["tests/**"]}', encoding="utf-8"
+            )
+            summary = Path(temporary) / "summary.md"
+            output = Path(temporary) / "output.txt"
+            env = demo_environment()
+            env.pop("WHATELSE_SUMMARY_NOTICE", None)
+            env.update(
+                WHATELSE_BASE="HEAD~1",
+                GITHUB_SERVER_URL="https://github.com",
+                GITHUB_REPOSITORY="example/project",
+                GITHUB_STEP_SUMMARY=str(summary),
+                GITHUB_OUTPUT=str(output),
+            )
+            for value, support, comparison in (
+                (None, "3", ""),
+                ("", "3", ""),
+                ("false", "3", ""),
+                ("true", "3", ""),
+                ("true", "99", ""),
+                ("true", "3", '["candidate.json"]'),
+            ):
+                with self.subTest(value=value, support=support, comparison=comparison):
+                    summary.write_bytes(b"")
+                    output.write_bytes(b"")
+                    active_env = {
+                        **env,
+                        "WHATELSE_MIN_SUPPORT": support,
+                        "WHATELSE_COMPARE_POLICIES": comparison,
+                    }
+                    if value is not None:
+                        active_env["WHATELSE_SUMMARY_NOTICE"] = value
+                    # When the actual Action entry point completes.
+                    result = subprocess.run(
+                        [sys.executable, "-I", "-X", "utf8", str(SCRIPT)],
+                        cwd=root,
+                        env=active_env,
+                        check=False,
+                        capture_output=True,
+                        text=True,
+                    )
+                    # Then only explicit true emits one bounded baseline count.
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    records = dict(
+                        line.split("=", 1) for line in output.read_text().splitlines()
+                    )
+                    expected_count = 0 if support == "99" else 1
+                    self.assertEqual(int(records["suggestion-count"]), expected_count)
+                    notices = result.stdout.splitlines()
+                    self.assertEqual(len(notices), int(value == "true"))
+                    if notices:
+                        self.assertTrue(notices[0].startswith("::notice title=Git Whatelse::"))
+                        self.assertEqual(re.findall(r"\d+", notices[0]), [str(expected_count)])
+                        self.assertLess(len(notices[0]), 200)
+                        self.assertNotIn("example/project", notices[0])
+                        for path in json.loads(records["suggested-paths"]):
+                            self.assertNotIn(path, notices[0])
+                    if comparison:
+                        candidates = json.loads(records["policy-comparison"])["candidates"]
+                        self.assertEqual(candidates[0]["suggested_paths"], [])
+                    self.assertTrue(summary.read_bytes())
+
+    def test_summary_notice_skips_a_full_summary_budget(self) -> None:
+        # Given a summary with either enough room for a fallback or no room.
+        with demo_repository() as root, TemporaryDirectory() as temporary:
+            subprocess.run(
+                ["git", "commit", "-qm", "Edit parser"],
+                cwd=root,
+                env=demo_environment(),
+                check=True,
+            )
+            summary = Path(temporary) / "summary.md"
+            output = Path(temporary) / "output.txt"
+            env = demo_environment()
+            env.update(
+                WHATELSE_BASE="HEAD~1",
+                WHATELSE_SUMMARY_NOTICE="true",
+                GITHUB_SERVER_URL="https://github.com",
+                GITHUB_REPOSITORY="example/project",
+                GITHUB_STEP_SUMMARY=str(summary),
+                GITHUB_OUTPUT=str(output),
+            )
+            for available in (512, 0):
+                with self.subTest(available=available):
+                    prefix = b"x" * (1024 * 1024 - available)
+                    summary.write_bytes(prefix)
+                    output.write_bytes(b"")
+                    # When the actual Action attempts to publish its review.
+                    result = subprocess.run(
+                        [sys.executable, "-I", "-X", "utf8", str(SCRIPT)],
+                        cwd=root,
+                        env=env,
+                        check=False,
+                        capture_output=True,
+                        text=True,
+                    )
+                    # Then a notice exists only if review content was written.
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(len(result.stdout.splitlines()), int(bool(available)))
+                    self.assertEqual(summary.stat().st_size > len(prefix), bool(available))
+                    self.assertLessEqual(summary.stat().st_size, 1024 * 1024)
+                    self.assertIn("suggestion-count=1", output.read_text())
+
+    def test_invalid_summary_notice_preserves_existing_action_files(self) -> None:
+        # Given existing Action files and malformed boolean input.
+        with TemporaryDirectory() as temporary:
+            summary = Path(temporary) / "summary.md"
+            output = Path(temporary) / "output.txt"
+            summary.write_bytes(b"existing summary\n")
+            output.write_bytes(b"existing=output\n")
+            env = demo_environment()
+            env.update(
+                WHATELSE_BASE="HEAD",
+                GITHUB_SERVER_URL="https://github.com",
+                GITHUB_REPOSITORY="example/project",
+                GITHUB_STEP_SUMMARY=str(summary),
+                GITHUB_OUTPUT=str(output),
+            )
+            for value in ("True", "1", " true", "false ", "true\n::error::injected"):
+                with self.subTest(value=value):
+                    # When the Action parses the input before any review writes.
+                    result = subprocess.run(
+                        [sys.executable, "-I", "-X", "utf8", str(SCRIPT)],
+                        cwd=temporary,
+                        env={**env, "WHATELSE_SUMMARY_NOTICE": value},
+                        check=False,
+                        capture_output=True,
+                        text=True,
+                    )
+                    # Then validation fails without notices or file changes.
+                    self.assertEqual(result.returncode, 2)
+                    self.assertIn("summary-notice input must be true or false", result.stderr)
+                    self.assertEqual(result.stdout, "")
+                    self.assertEqual(summary.read_bytes(), b"existing summary\n")
+                    self.assertEqual(output.read_bytes(), b"existing=output\n")
+
     def test_missing_checkout_preserves_action_files_and_explains_setup(self) -> None:
         with TemporaryDirectory() as temporary:
             workspace = Path(temporary)
@@ -44,6 +190,7 @@ class ActionSummaryTests(unittest.TestCase):
             env = demo_environment()
             env.update(
                 WHATELSE_BASE="HEAD",
+                WHATELSE_SUMMARY_NOTICE="true",
                 WHATELSE_WORKING_DIRECTORY="",
                 GITHUB_WORKSPACE=str(workspace),
                 GITHUB_SERVER_URL="https://github.com",
@@ -68,6 +215,7 @@ class ActionSummaryTests(unittest.TestCase):
                     )
 
                     self.assertEqual(result.returncode, 2)
+                    self.assertEqual(result.stdout, "")
                     self.assertIn("not a git repository", result.stderr)
                     self.assertIn("actions/checkout", result.stderr)
                     self.assertIn("fetch-depth: 0", result.stderr)
@@ -1642,6 +1790,7 @@ class ActionSummaryTests(unittest.TestCase):
             env = demo_environment()
             env.update(
                 WHATELSE_BASE="HEAD",
+                WHATELSE_SUMMARY_NOTICE="true",
                 GITHUB_SERVER_URL="https://github.com",
                 GITHUB_REPOSITORY="example/project",
                 GITHUB_STEP_SUMMARY=str(summary),
@@ -1658,6 +1807,7 @@ class ActionSummaryTests(unittest.TestCase):
             )
 
             self.assertEqual(result.returncode, 2)
+            self.assertEqual(result.stdout, "")
             self.assertTrue(result.stderr)
             self.assertEqual(summary.read_text(encoding="utf-8"), "existing\n")
 
@@ -1678,6 +1828,7 @@ class ActionSummaryTests(unittest.TestCase):
             env = demo_environment()
             env.update(
                 WHATELSE_BASE="HEAD",
+                WHATELSE_SUMMARY_NOTICE="true",
                 GITHUB_SERVER_URL="https://github.com",
                 GITHUB_REPOSITORY="example/project",
                 GITHUB_STEP_SUMMARY=str(summary),
@@ -1695,6 +1846,7 @@ class ActionSummaryTests(unittest.TestCase):
             )
 
             self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertEqual(result.stdout, "")
             self.assertTrue(result.stderr)
             self.assertEqual(output.read_bytes(), b"existing=value\n")
             self.assertEqual(summary.read_bytes(), b"." * 4096)
