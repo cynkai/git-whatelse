@@ -11,7 +11,7 @@ In the browser demo, edit a sample parser, add its test to the change, or raise 
 To run the same parser example in your terminal, download the standalone CLI. It needs Python 3.10+ and Git 2.31+. The demo creates and removes its own temporary Git repository.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.60.0/git-whatelse.pyz
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.61.0/git-whatelse.pyz
 python3 git-whatelse.pyz demo
 ```
 
@@ -28,13 +28,13 @@ On your own repository, open an evidence commit with `git show <id>`. The CLI re
 With [uv](https://docs.astral.sh/uv/) available, run this from your repository to review local changes once. It uses the release wheel without adding a command to your PATH.
 
 ```sh
-uvx --from https://github.com/cynkai/git-whatelse/releases/download/v0.60.0/git_whatelse-0.60.0-py3-none-any.whl git-whatelse --worktree
+uvx --from https://github.com/cynkai/git-whatelse/releases/download/v0.61.0/git_whatelse-0.61.0-py3-none-any.whl git-whatelse --worktree
 ```
 
 For regular use, install the Git subcommand.
 
 ```sh
-uv tool install https://github.com/cynkai/git-whatelse/releases/download/v0.60.0/git_whatelse-0.60.0-py3-none-any.whl
+uv tool install https://github.com/cynkai/git-whatelse/releases/download/v0.61.0/git_whatelse-0.61.0-py3-none-any.whl
 git whatelse --worktree           # review edits before staging
 git whatelse                      # review the staged diff
 git whatelse --base origin/main   # review the committed branch
@@ -46,11 +46,11 @@ git whatelse --base origin/main   # review the committed branch
 The release also provides `SHA256SUMS` for checking the wheel and the standalone executable.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.60.0/git_whatelse-0.60.0-py3-none-any.whl
-uv tool install --offline ./git_whatelse-0.60.0-py3-none-any.whl
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.61.0/git_whatelse-0.61.0-py3-none-any.whl
+uv tool install --offline ./git_whatelse-0.61.0-py3-none-any.whl
 ```
 
-To build from a tag, use `uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.60.0'`.
+To build from a tag, use `uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.61.0'`.
 
 </details>
 
@@ -505,7 +505,7 @@ Add the hook to `.pre-commit-config.yaml` to print the review before every commi
 ```yaml
 repos:
   - repo: https://github.com/cynkai/git-whatelse
-    rev: v0.60.0
+    rev: v0.61.0
     hooks:
       - id: git-whatelse
 ```
@@ -524,6 +524,8 @@ exec git whatelse
 The GitHub Action writes the same Markdown report and clickable evidence commits to the workflow run's **job summary**. It needs read access to repository contents. Fetch full history so the action can find the merge base and earlier changes.
 
 Copy the [starter workflow](examples/companion-files.yml) to `.github/workflows/companion-files.yml`. It covers pull requests and merge queues, checks out the event's head with full history, and writes advisory suggestions to the job summary.
+
+To try the Action before opening a pull request, put the starter on your default branch and open **Actions → Check companion files → Run workflow**. Select the topic branch and set `base` to an available ref such as `origin/main`. Open the run's **Summary** to see the result.
 
 If a shallow checkout lacks a usable base or the requested head, the Action explains how to use `fetch-depth: 0` and check the relevant ref. [GitHub checkout history options](https://github.com/actions/checkout#fetch-all-history-for-all-tags-and-branches)
 
@@ -545,7 +547,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: cynkai/git-whatelse@v0.60.0
+      - uses: cynkai/git-whatelse@v0.61.0
         id: whatelse
 ```
 
@@ -573,7 +575,7 @@ If the checkout step sets `path: source`, set `working-directory: source` on Git
 Set the optional `head` input to review a locally available commit or ref while keeping the runner checkout in place. The Action uses the checkout's HEAD when the input is omitted.
 
 ```yaml
-      - uses: cynkai/git-whatelse@v0.60.0
+      - uses: cynkai/git-whatelse@v0.61.0
         with:
           working-directory: source
 ```
@@ -585,7 +587,7 @@ For a checkout of another repository, also supply `base` from that checkout and 
 Save a proposed policy such as `{"include-suggestions":["tests/**"]}` in `.github/whatelse-tests.json` in the checkout and pass its path to the Action.
 
 ```yaml
-      - uses: cynkai/git-whatelse@v0.60.0
+      - uses: cynkai/git-whatelse@v0.61.0
         id: whatelse
         with:
           compare-policies: '[".github/whatelse-tests.json"]'
