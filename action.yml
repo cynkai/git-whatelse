@@ -1,5 +1,9 @@
 name: Git Whatelse
-description: Show companion files for pull requests and merge groups using local Git history.
+description: Find companion tests, docs, and other files for pull requests using Git history.
+author: cynkai
+branding:
+  icon: git-pull-request
+  color: green
 inputs:
   working-directory:
     description: Git worktree root relative to GITHUB_WORKSPACE; empty uses the current directory
