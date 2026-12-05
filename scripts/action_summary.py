@@ -341,20 +341,25 @@ def main() -> int:
         return 2
 
 
+def discover_checkout() -> Repository:
+    """Explain how to set up a checkout when Git discovery fails."""
+    try:
+        return Repository.discover()
+    except GitError:
+        print(
+            "git whatelse action: Could not find a Git worktree in the current directory.",
+            "Add actions/checkout as an earlier step with fetch-depth: 0.",
+            "If actions/checkout uses path,",
+            "set this Action's working-directory input to the same path.",
+            file=sys.stderr,
+        )
+        raise
+
+
 def explain_incomplete_checkout(base: str, *, head: str, use_config: bool) -> None:
     """Add checkout guidance when the failed review lacks local Git data."""
     try:
-        repo = Repository.discover()
-    except GitError:
-        print(
-            "git whatelse action: Could not find a Git worktree in the current directory. "
-            "Add actions/checkout as an earlier step with fetch-depth: 0. "
-            "If actions/checkout uses path, set this Action's working-directory "
-            "input to the same path.",
-            file=sys.stderr,
-        )
-        return
-    try:
+        repo = discover_checkout()
         shallow = repo.shallow()
     except GitError:
         return
@@ -434,7 +439,7 @@ def review_action() -> int:
         comparison_policy_root = None
         candidate_paths = os.environ.get("WHATELSE_COMPARE_POLICIES", "")
         if candidate_paths:
-            comparison_policy_root = Repository.discover().root.resolve()
+            comparison_policy_root = discover_checkout().root.resolve()
             command.extend(
                 f"--compare-policy={name}"
                 for name in comparison_paths(candidate_paths, comparison_policy_root)
@@ -491,7 +496,7 @@ def review_action() -> int:
         if require_full_history not in ("", "true", "false"):
             message = "The require-full-history input must be true or false."
             raise ValueError(message)
-        if require_full_history == "true" and Repository.discover().shallow():
+        if require_full_history == "true" and discover_checkout().shallow():
             message = (
                 "This checkout is shallow. Set fetch-depth: 0 on actions/checkout "
                 "to use require-full-history."

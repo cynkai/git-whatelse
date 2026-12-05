@@ -52,22 +52,28 @@ class ActionSummaryTests(unittest.TestCase):
                 GITHUB_OUTPUT=str(output),
             )
 
-            result = subprocess.run(
-                [sys.executable, "-I", "-X", "utf8", str(SCRIPT)],
-                cwd=workspace,
-                env=env,
-                check=False,
-                capture_output=True,
-                text=True,
-            )
+            for overrides in (
+                {},
+                {"WHATELSE_REQUIRE_FULL_HISTORY": "true"},
+                {"WHATELSE_COMPARE_POLICIES": '["policy.json"]'},
+            ):
+                with self.subTest(overrides=overrides):
+                    result = subprocess.run(
+                        [sys.executable, "-I", "-X", "utf8", str(SCRIPT)],
+                        cwd=workspace,
+                        env={**env, **overrides},
+                        check=False,
+                        capture_output=True,
+                        text=True,
+                    )
 
-            self.assertEqual(result.returncode, 2)
-            self.assertIn("not a git repository", result.stderr)
-            self.assertIn("actions/checkout", result.stderr)
-            self.assertIn("fetch-depth: 0", result.stderr)
-            self.assertIn("working-directory", result.stderr)
-            self.assertEqual(summary.read_text(), "existing summary\n")
-            self.assertEqual(output.read_text(), "existing output\n")
+                    self.assertEqual(result.returncode, 2)
+                    self.assertIn("not a git repository", result.stderr)
+                    self.assertIn("actions/checkout", result.stderr)
+                    self.assertIn("fetch-depth: 0", result.stderr)
+                    self.assertIn("working-directory", result.stderr)
+                    self.assertEqual(summary.read_text(), "existing summary\n")
+                    self.assertEqual(output.read_text(), "existing output\n")
 
     def test_nested_checkout_requires_working_directory_from_workspace(self) -> None:
         with demo_repository() as original, TemporaryDirectory() as temporary:
