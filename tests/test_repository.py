@@ -756,6 +756,33 @@ class RepositoryTests(unittest.TestCase):
         (self.root / "new").write_bytes(b"two")
         self.assertEqual(self.repo.worktree(), {"staged", "new"})
 
+    def test_worktree_reports_untracked_nested_repositories_as_paths(self) -> None:
+        self.commit("tracked")
+        vendor = self.root / "vendor"
+        vendor.mkdir()
+        self.git("init", "-q", str(vendor / "embedded"))
+        origin = Path(self.temp.name, "origin")
+        self.git("init", "-q", str(origin))
+        self.git("-C", str(origin), "commit", "--allow-empty", "-qm", "initial")
+        self.git(
+            "-C",
+            str(origin),
+            "worktree",
+            "add",
+            "--detach",
+            "-q",
+            str(vendor / "linked"),
+        )
+        ordinary = vendor / "ordinary"
+        ordinary.mkdir()
+        (ordinary / "file").write_bytes(b"ordinary")
+
+        snapshot = self.repo.worktree_snapshot()
+
+        paths = {"vendor/embedded", "vendor/linked", "vendor/ordinary/file"}
+        self.assertEqual(snapshot.changed, paths)
+        self.assertEqual(snapshot.untracked, paths)
+
     @unittest.skipIf(os.name == "nt", "NTFS forbids control characters in names")
     def test_worktree_preserves_newline_and_tab_paths(self) -> None:
         names = {"trailing\n", "a\tb", " lead", "-option"}

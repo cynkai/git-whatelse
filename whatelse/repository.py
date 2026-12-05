@@ -335,13 +335,15 @@ class Repository:
             if len(record) < 4 or record[2:3] != b" ":
                 raise GitError("Malformed Git worktree status output.")
             status, path = record[:2], os.fsdecode(record[3:])
-            changed.add(path)
             if status == b"??":
+                # Git marks untracked repository directories with a trailing slash.
+                path = path.removesuffix("/")
                 untracked.add(path)
             elif status == b" A":
                 intent_to_add.add(path)
             elif status[1:2] == b"D" and status not in conflicts:
                 deleted.add(path)
+            changed.add(path)
         return WorktreeSnapshot(changed, deleted, untracked, intent_to_add)
 
     def worktree_moves(
