@@ -41,6 +41,8 @@ git whatelse replay --trials 30      # 과거 커밋에서 추천 적중률 확�
 
 PR에서는 작업 요약에서 근거 커밋을 바로 열 수 있고, Action 입력으로 로컬과 같은 기준을 설정할 수 있습니다. [GitHub Actions 설정](README.md#use-in-a-pull-request)
 
+병합 큐를 사용하면 워크플로에 `merge_group` 이벤트를 추가하고 해당 그룹의 헤드 SHA를 체크아웃합니다. Action은 이벤트의 기준 SHA로 그룹 전체의 변경을 검토합니다. `base`를 직접 지정하면 해당 값을 사용합니다. [병합 큐 설정 예시](README.md#review-a-merge-queue)
+
 `actions/checkout`의 `path`로 하위 폴더에 저장소를 받았다면 Git Whatelse에 같은 경로를 `working-directory`로 지정합니다. 다른 저장소를 검토할 때는 해당 저장소의 `base`와 HTTPS `repository-url`도 지정할 수 있습니다. 후보 정책과 출력 경로는 선택한 저장소를 기준으로 해석합니다. [설정 예시](README.md#review-a-checkout-in-a-subdirectory)
 
 Action의 `suggestion-count`는 추천 개수를 제공합니다. `suggested-paths`는 추천 경로를 순위대로 담은 JSON 배열입니다. 후속 단계에서 추천이 있을 때만 작업을 실행하거나 배열을 읽어 추가 검토에 사용할 수 있습니다. 추천이 없으면 `0`과 `[]`입니다. [후속 단계 예시](README.md#use-suggestions-in-later-workflow-steps)
@@ -162,7 +164,7 @@ Markdown 비교 보고서에서 `--detail-outcome changed`를 지정하면 공�
 
 ## 과거 이름 변경을 반영해 평가하기
 
-`git whatelse --worktree --follow-renames`는 일반 파일을 옮긴 직후에도 이전 이름의 공동 변경 근거를 새 경로로 이어갑니다. 인덱스의 원본과 새 파일의 바이트가 정확히 같고 원본과 대상이 각각 하나일 때 연결합니다. 변경 목록에는 두 경로가 모두 남고 추천 근거에는 새 경로가 표시됩니다. [작업 트리 이름 변경 재현](README.md#keep-evidence-after-a-move)
+`git whatelse --worktree --follow-renames`는 일반 파일을 옮긴 직후에도 이전 이름의 공동 변경 근거를 새 경로로 이어갑니다. 원본과 새 파일의 바이트가 정확히 같고 원본과 대상이 각각 하나일 때 연결합니다. `git add -u`로 삭제만 스테이징했다면 `HEAD`에서 원본을 찾습니다. 변경 목록에는 두 경로가 모두 남고 추천 근거에는 새 경로가 표시됩니다. [작업 트리 이름 변경 재현](README.md#keep-evidence-after-a-move)
 
 `git whatelse replay --follow-renames --lookback 150 --details --json`은 각 평가의 학습 구간에서 내용이 동일한 파일 이동을 따라갑니다. 후보는 해당 커밋의 첫 부모에서 추적하던 경로이며, 평가 대상과 가리는 파일은 기존과 같습니다. 이름 변경 반영은 명령에서 직접 켤 수 있습니다. [Packaging 사례와 공개 벤치마크](docs/benchmark.md#evaluate-exact-renames)
 
@@ -176,6 +178,8 @@ git whatelse replay --broader --tracked-only --history 1200 --lookback 150 \
 ```
 
 `git whatelse replay --compare broader --lookback 150`은 같은 커밋과 숨김 파일에 대해 확장 추천을 끈 경우와 켠 경우를 한 번에 평가합니다. `--compare tracked-only`와 `--compare follow-renames`도 지원합니다. 적중을 새로 얻거나 잃은 횟수와 전체 표시 후보 수가 함께 나오며, `--details --json`으로 회차별 두 후보 목록을 볼 수 있습니다. [비교 기준과 재현 명령](docs/benchmark.md#compare-one-setting-at-a-time)
+
+`git whatelse replay --compare focus-triggers --focus 'src/**' --details --json`은 같은 표본에서 모든 보이는 경로를 쓰는 기준과 `--focus`에 맞는 경로만 쓰는 후보를 비교합니다. 빈도 예측은 양쪽에서 같고, 공동 변경 적중·손실과 근거는 각각 확인할 수 있습니다. 비교 명령이 양쪽 범위를 설정하므로 별도의 `--focus-triggers` 플래그는 생략합니다.
 
 ```sh
 printf '%s\n' '{"top":5}' > top-five.json

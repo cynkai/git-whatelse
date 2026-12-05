@@ -163,7 +163,7 @@ Use `--follow-renames` with staged, working-tree or branch review. It follows ex
 
 Branch review traces exact moves through first-parent commits back to the merge base within the `--history` limit. For a base outside that chain or beyond the limit, it uses the exact moves in the base-to-HEAD diff. Branch commits establish path lineage, while evidence still comes from the base and its ancestors. Copies and moves with simultaneous content edits can start a fresh history. Replay can evaluate this policy by adding `--follow-renames`. [Git rename detection](https://git-scm.com/docs/git-diff#Documentation/git-diff.txt---find-renamesltngt)
 
-With `--worktree --follow-renames`, an unstaged move links the missing indexed file to a single untracked regular file with identical raw bytes. The match requires one source and one destination for that content. Both paths remain in the change list, and evidence uses the destination as the trigger. The command reads the existing index and keeps the move unstaged. Clean filters and line-ending conversion stay outside the raw-byte comparison, so transformed files may require staging for Git to recognize the move.
+With `--worktree --follow-renames`, a move can link a missing tracked file to a single untracked regular file with identical raw bytes. If `git add -u` has staged only the deletion, the command uses the source recorded in `HEAD`. The match requires one source and one destination for that content. Both paths remain in the change list, and evidence uses the destination as the trigger. The command leaves the index untouched. Clean filters and line-ending conversion stay outside the raw-byte comparison, so transformed files may require staging for Git to recognize the move.
 
 On a disposable Click checkout, moving `testing.py` before staging still recovers `tests/test_testing.py` and `docs/testing.md`. Each changed alongside it in six of ten earlier edits. The JSON report links `src/click/testing_moved.py` to `src/click/testing.py` in `previous_paths`. [Pinned Click revision](https://github.com/pallets/click/commit/08b803cf32ceb2ae6a772c62d5da42757a897d44)
 
@@ -317,7 +317,7 @@ git whatelse replay --diagnose --compare broader --details --json
 | `excluded` | The file matched a suggestion exclusion. |
 | `outside_inclusions` | The file matched none of the configured suggestion inclusions. |
 | `unseen_in_history` | The file was absent from the eligible training history. |
-| `no_cochanges` | The file appeared in that history without a joint edit with any visible path. |
+| `no_cochanges` | The file appeared in that history without a joint edit with any scoring trigger. |
 | `below_threshold` | The file had joint edits, but no pair qualified under the enabled ranking rules. |
 | `outside_top` | At least one pair qualified and the shortlist filled before reaching the file. |
 
@@ -347,13 +347,17 @@ Use `--compare` to measure one setting on the same commit and hidden path in eac
 | `--compare broader` | Default thresholds | Default recommendations plus broader candidates |
 | `--compare tracked-only` | Previously observed paths | Paths present in each trial's first parent |
 | `--compare follow-renames` | Literal paths, tracked candidates | Earlier exact renames, tracked candidates |
+| `--compare focus-triggers` | Scores all visible paths | Scores only `--focus` matches |
 
 The chosen setting is off on the baseline and on for the variant. Both sides use the same other settings, history limit, trial offset and raw training window. Use literal paths for `--compare tracked-only`. For `--compare follow-renames`, the number of eligible training records may change when exact moves are projected into the earlier history.
 
 ```sh
 git whatelse replay --compare broader --lookback 150 --trials 60
 git whatelse replay --compare follow-renames --broader --details --json
+git whatelse replay --compare focus-triggers --focus 'src/**' --details --json
 ```
+
+With `--compare focus-triggers`, `--focus` selects the same trials for both sides and the frequency predictions are identical. The comparison sets the trigger scope for each side, so omit the standalone `--focus-triggers` flag. Detailed JSON reports each side's predictions and `baseline_profile.focus_triggers` and `variant_profile.focus_triggers` identify the scoring scopes.
 
 The report shows top-K hits, the number of trials with suggestions, and how many candidates each side displayed across all trials. A gained hit means the variant recovered a file the baseline missed. A lost hit is the reverse. Add `--details --json` to see both prediction lists for each trial. [Paired benchmark](docs/benchmark.md#compare-one-setting-at-a-time)
 
@@ -454,6 +458,19 @@ jobs:
 Set `broader: 'true'` under the action's `with` block to include broader suggestions or `follow-renames: 'true'` to trace file moves. Use the target branch's [shared policy](#share-settings-with-your-team) for the whole team, or pass `history`, `top`, `min-support`, `min-confidence`, `min-lift` and `max-files` for a workflow override. For a manual workflow, set `base` to a locally available ref or commit.
 
 Set `focus: '["src/**", "packages/ui/**"]'` under `with` to focus the Action on the changed paths matching either pattern. Use a JSON array of repository-relative patterns.
+
+### Review a merge queue
+
+Add `merge_group` to the workflow triggers alongside `pull_request`.
+
+```yaml
+on:
+  pull_request:
+  merge_group:
+    types: [checks_requested]
+```
+
+In the checkout step, set `ref: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}` and keep `fetch-depth: 0`. Git Whatelse uses the event's base SHA by default, so a merge queue run reviews the changes in the merge group. An explicit `base` still selects the comparison ref. [GitHub merge queue checks](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#merge_group)
 
 ### Review a checkout in a subdirectory
 
