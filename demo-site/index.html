@@ -4,11 +4,17 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <title>Git Whatelse · Interactive demo</title>
-  <meta name="description" content="Try Git Whatelse on an example change. See how earlier commits can point you to a companion file worth reviewing.">
-  <meta property="og:title" content="Git Whatelse · Interactive demo">
-  <meta property="og:description" content="See which files a diff might have missed, with evidence from Git history.">
+  <title>Git Whatelse — Find companion files in Git diffs</title>
+  <meta name="description" content="Find tests, docs, and changelogs to check alongside a Git diff. Try the interactive demo and review your own changes with the offline CLI or GitHub Action.">
+  <meta property="og:title" content="Git Whatelse — What else should change with this diff?">
+  <meta property="og:description" content="Find companion tests, docs, and changelogs with evidence from Git history. Compare three review scenarios in the browser.">
+  <meta property="og:url" content="https://cynkai.github.io/git-whatelse/">
   <meta property="og:type" content="website">
+  <meta property="og:image" content="https://cynkai.github.io/git-whatelse/parser-history.png">
+  <meta property="og:image:width" content="1920">
+  <meta property="og:image:height" content="636">
+  <meta property="og:image:alt" content="The demo test changed in four of five parser edits, twice its usual frequency.">
+  <meta name="twitter:card" content="summary_large_image">
   <link rel="canonical" href="https://cynkai.github.io/git-whatelse/">
   <link rel="stylesheet" href="./style.css">
   <script src="./demo.js" defer></script>
@@ -25,6 +31,7 @@
     <section class="intro" aria-labelledby="intro-title">
       <h1 id="intro-title">What else should<br class="desktop-break"> change with this diff?</h1>
       <p>Git Whatelse finds companion files by looking at what changed together in earlier commits. Try it on a feature flag parser.</p>
+      <a class="try-link" href="#try-in-your-repo">Try it in your repo<span aria-hidden="true"> ↓</span></a>
     </section>
 
     <section class="workspace" aria-label="Interactive review">
@@ -74,10 +81,19 @@
       </div>
     </section>
 
-    <footer class="after-demo">
-      <p>These results come from the CLI’s built-in example.<span id="fixture-version"></span></p>
-      <a class="install" href="https://github.com/cynkai/git-whatelse#use-it-on-a-change">Install the CLI<span aria-hidden="true"> →</span></a>
-    </footer>
+    <p class="fixture-note">These results come from the CLI’s built-in example.<span id="fixture-version"></span></p>
+
+    <section class="quick-start" id="try-in-your-repo" aria-labelledby="quick-start-title">
+      <h2 id="quick-start-title" class="panel-title">Review your own repository</h2>
+      <p id="quick-start-hint">Run this in your repository with <a href="https://docs.astral.sh/uv/">uv</a>. It checks local changes without staging or editing files.</p>
+      <label for="quick-start-command">One-off review command</label>
+      <textarea id="quick-start-command" rows="3" readonly spellcheck="false" aria-describedby="quick-start-hint">uvx --from https://github.com/cynkai/git-whatelse/releases/download/v__GIT_WHATELSE_VERSION__/git_whatelse-__GIT_WHATELSE_VERSION__-py3-none-any.whl git-whatelse --worktree</textarea>
+      <div class="quick-start-actions">
+        <button id="copy-command" type="button" hidden>Copy command</button>
+        <a href="https://github.com/cynkai/git-whatelse#use-it-on-a-change">Install the CLI<span aria-hidden="true"> →</span></a>
+      </div>
+      <p class="copy-status" id="copy-status" role="status"></p>
+    </section>
   </main>
 </body>
 </html>

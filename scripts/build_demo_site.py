@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -15,6 +16,7 @@ from whatelse.demo import demo_environment, demo_repository
 
 ROOT = Path(__file__).resolve().parents[1]
 TEST_PATH = "tests/test_parser.py"
+VERSION_PLACEHOLDER = "__GIT_WHATELSE_VERSION__"
 
 
 class DemoPair(TypedDict):
@@ -43,6 +45,8 @@ class Scenario(TypedDict):
 
 def build_site(output: Path) -> None:
     """Publish actual explanations for three variations of the staged change."""
+    if re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", __version__) is None:
+        raise ValueError("The demo requires a three-part release version.")
     env = demo_environment()
     with demo_repository() as repo:
 
@@ -95,6 +99,12 @@ def build_site(output: Path) -> None:
         },
     }
     shutil.copytree(ROOT / "demo-site", output, dirs_exist_ok=True)
+    index = output / "index.html"
+    index.write_text(
+        index.read_text(encoding="utf-8").replace(VERSION_PLACEHOLDER, __version__),
+        encoding="utf-8",
+    )
+    shutil.copyfile(ROOT / "docs" / "parser-history.png", output / "parser-history.png")
     (output / "data.json").write_text(
         json.dumps(payload, indent=2) + "\n", encoding="utf-8"
     )
