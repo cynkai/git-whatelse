@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 
+from . import __version__
 from .analysis import (
     BROADER_RANKING_LABELS,
     Replay,
@@ -37,6 +38,7 @@ def replay_context_lines(
         "- History tip unavailable."
         if history_tip is None
         else f"- History tip {commit_reference(history_tip, url)}.",
+        f"- git-whatelse {__version__}.",
     ]
     if options.revision is not None and options.revision != history_tip:
         lines.append(f"- Requested revision {code(options.revision)}.")

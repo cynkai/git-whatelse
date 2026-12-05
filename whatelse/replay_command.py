@@ -6,6 +6,7 @@ import json
 import sys
 from dataclasses import asdict, replace
 
+from . import __version__
 from .analysis import BROADER_RANKING_LABELS, Replay
 from .policy import Policy, load_comparison_policy
 from .replay_comparison import compare_replays
@@ -39,9 +40,10 @@ def show_replay(result: Replay, top: int) -> None:
 
 
 def _show_text_history(tip: str | None, count: int) -> None:
-    """Print the replay's resolved commit and loaded history count."""
+    """Print the implementation version, resolved commit and loaded history count."""
     history = f"History tip {tip}" if tip is not None else "History tip unavailable"
     noun = "commit" if count == 1 else "commits"
+    print(f"git-whatelse {__version__} replay")
     print(f"{history} ({count} historical {noun}).")
 
 
@@ -153,6 +155,7 @@ def print_replay(
         if not score.top_curve:
             del report["top_curve"]
         report.update(
+            tool_version=__version__,
             settings=asdict(policy.settings()),
             requested_trials=options.trials,
             history_limit=policy.history,
