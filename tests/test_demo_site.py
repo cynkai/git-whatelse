@@ -14,9 +14,16 @@ class DemoSiteTests(unittest.TestCase):
         with TemporaryDirectory() as temporary:
             output = Path(temporary) / "site"
             build_site(output)
-            self.assertTrue((output / "index.html").is_file())
+            html = (output / "index.html").read_text(encoding="utf-8")
+            preview = (output / "parser-history.png").read_bytes()
             data = json.loads((output / "data.json").read_text(encoding="utf-8"))
 
+        self.assertIn(
+            f"releases/download/v{__version__}/git_whatelse-{__version__}-py3-none-any.whl",
+            html,
+        )
+        self.assertNotIn("__GIT_WHATELSE_VERSION__", html)
+        self.assertTrue(preview.startswith(b"\x89PNG\r\n\x1a\n"))
         self.assertEqual(data["tool_version"], __version__)
         scenarios = data["scenarios"]
         parser_only = scenarios["parser-only"]

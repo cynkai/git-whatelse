@@ -34,7 +34,7 @@ from .policy import Policy, PolicyError, load_comparison_policy
 from .policy import parse as parse_policy
 from .replay_command import ReplayOptions, print_replay
 from .replay_comparison import ReplayComparisonError
-from .repository import POLICY_PATH, GitError, Repository
+from .repository import POLICY_PATH, GitError, MissingMergeBaseError, Repository
 from .review import Review, ReviewSnapshot, collect_review, inspect_diff
 from .review_comparison import ReviewComparison, compare_review_policies
 from .review_comparison_output import (
@@ -1034,7 +1034,19 @@ def _run(
             _write_markdown(markdown, result, markdown_writer)
             return 0
     except (GitError, PolicyError, ReplayComparisonError, MarkdownError) as error:
-        print(f"git whatelse: {visible(str(error))}", file=sys.stderr)
+        detail = str(error)
+        if (
+            markdown_writer is None
+            and comparison_writer is None
+            and isinstance(error, MissingMergeBaseError)
+            and error.shallow
+        ):
+            detail += (
+                " This is a shallow checkout. If these revisions share history upstream, "
+                "fetch more history. With a complete remote, run git fetch --unshallow "
+                "and retry."
+            )
+        print(f"git whatelse: {visible(detail)}", file=sys.stderr)
         return 2
     if args.json:
         report = asdict(result)

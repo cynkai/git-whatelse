@@ -2,7 +2,7 @@
 
 **Find the tests, docs, and changelogs you may have missed.** Git Whatelse checks which files tend to change together and shows the commits behind each recommendation. Run it locally or in a pull request.
 
-[**Try it in your browser**](https://cynkai.github.io/git-whatelse/) · [See a real example](#try-it-on-pallets-click) · [Install the CLI](#use-it-on-a-change) · [한국어](README.ko.md)
+[**Try it in your browser**](https://cynkai.github.io/git-whatelse/) · [Run on your repo](#use-it-on-a-change) · [Add to a pull request](#use-in-a-pull-request) · [한국어](README.ko.md)
 
 ## Try it without installing
 
@@ -11,7 +11,7 @@ In the browser demo, edit a sample parser, add its test to the change, or raise 
 To run the same parser example in your terminal, download the standalone CLI. It needs Python 3.10+ and Git 2.31+. The demo creates and removes its own temporary Git repository.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.59.0/git-whatelse.pyz
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.60.0/git-whatelse.pyz
 python3 git-whatelse.pyz demo
 ```
 
@@ -25,10 +25,16 @@ On your own repository, open an evidence commit with `git show <id>`. The CLI re
 
 ## Use it on a change
 
-Install the release wheel with [uv](https://docs.astral.sh/uv/), then run the review inside your repository.
+With [uv](https://docs.astral.sh/uv/) available, run this from your repository to review local changes once. It uses the release wheel without adding a command to your PATH.
 
 ```sh
-uv tool install https://github.com/cynkai/git-whatelse/releases/download/v0.59.0/git_whatelse-0.59.0-py3-none-any.whl
+uvx --from https://github.com/cynkai/git-whatelse/releases/download/v0.60.0/git_whatelse-0.60.0-py3-none-any.whl git-whatelse --worktree
+```
+
+For regular use, install the Git subcommand.
+
+```sh
+uv tool install https://github.com/cynkai/git-whatelse/releases/download/v0.60.0/git_whatelse-0.60.0-py3-none-any.whl
 git whatelse --worktree           # review edits before staging
 git whatelse                      # review the staged diff
 git whatelse --base origin/main   # review the committed branch
@@ -40,11 +46,11 @@ git whatelse --base origin/main   # review the committed branch
 The release also provides `SHA256SUMS` for checking the wheel and the standalone executable.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.59.0/git_whatelse-0.59.0-py3-none-any.whl
-uv tool install --offline ./git_whatelse-0.59.0-py3-none-any.whl
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.60.0/git_whatelse-0.60.0-py3-none-any.whl
+uv tool install --offline ./git_whatelse-0.60.0-py3-none-any.whl
 ```
 
-To build from a tag, use `uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.59.0'`.
+To build from a tag, use `uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.60.0'`.
 
 </details>
 
@@ -451,6 +457,8 @@ Review, policy comparison and `explain` JSON include `tool_version`, the effecti
 
 When Git finds multiple best merge bases, the review lists the candidates and asks you to select an ancestor with `--base <chosen-ancestor>`. The selected ancestor also supplies the policy.
 
+If both refs are available in a shallow checkout but their shared ancestor is missing locally, fetch more history from the remote. With a complete remote, run `git fetch --unshallow` and retry the review.
+
 Committed reviews also run directly in a bare clone, for example `git -C project.git whatelse --base main --head topic`. Use `config --base REF` to inspect its committed policy or `replay --revision REF` to evaluate its history.
 
 ## Share a replay report as Markdown
@@ -497,7 +505,7 @@ Add the hook to `.pre-commit-config.yaml` to print the review before every commi
 ```yaml
 repos:
   - repo: https://github.com/cynkai/git-whatelse
-    rev: v0.59.0
+    rev: v0.60.0
     hooks:
       - id: git-whatelse
 ```
@@ -514,6 +522,8 @@ exec git whatelse
 ## Use in a pull request
 
 The GitHub Action writes the same Markdown report and clickable evidence commits to the workflow run's **job summary**. It needs read access to repository contents. Fetch full history so the action can find the merge base and earlier changes.
+
+Copy the [starter workflow](examples/companion-files.yml) to `.github/workflows/companion-files.yml`. It covers pull requests and merge queues, checks out the event's head with full history, and writes advisory suggestions to the job summary.
 
 If a shallow checkout lacks a usable base or the requested head, the Action explains how to use `fetch-depth: 0` and check the relevant ref. [GitHub checkout history options](https://github.com/actions/checkout#fetch-all-history-for-all-tags-and-branches)
 
@@ -535,7 +545,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: cynkai/git-whatelse@v0.59.0
+      - uses: cynkai/git-whatelse@v0.60.0
         id: whatelse
 ```
 
@@ -563,7 +573,7 @@ If the checkout step sets `path: source`, set `working-directory: source` on Git
 Set the optional `head` input to review a locally available commit or ref while keeping the runner checkout in place. The Action uses the checkout's HEAD when the input is omitted.
 
 ```yaml
-      - uses: cynkai/git-whatelse@v0.59.0
+      - uses: cynkai/git-whatelse@v0.60.0
         with:
           working-directory: source
 ```
@@ -575,7 +585,7 @@ For a checkout of another repository, also supply `base` from that checkout and 
 Save a proposed policy such as `{"include-suggestions":["tests/**"]}` in `.github/whatelse-tests.json` in the checkout and pass its path to the Action.
 
 ```yaml
-      - uses: cynkai/git-whatelse@v0.59.0
+      - uses: cynkai/git-whatelse@v0.60.0
         id: whatelse
         with:
           compare-policies: '[".github/whatelse-tests.json"]'
@@ -650,6 +660,8 @@ Set the distribution version in `whatelse/__init__.py`. The CLI and wheel metada
 The standalone builder preserves an existing executable if writing the new archive fails.
 
 Build the browser demo locally with `python3 -m scripts.build_demo_site dist/demo-site`. Serve it with `python3 -m http.server --bind 127.0.0.1 --directory dist/demo-site` and open [the local demo](http://127.0.0.1:8000/). The build generates the demo data from real CLI explanations.
+
+After publishing the release wheel, run `gh workflow run demo-site.yml --ref main` to deploy the browser demo. The deployment checks that the wheel linked by the new demo is public before publishing the site.
 
 Build from a clean checkout to reproduce a release. The test workflow runs on pull requests, pushes to `main`, and version tags. It checks that both builds contain exactly the tracked Python modules from the checkout. On version tags, Linux uploads the tested wheel, standalone executable, and `SHA256SUMS` as `git-whatelse-release`. macOS and Windows download that same bundle, verify its checksums and version, and test the offline wheel install and standalone command. Download the artifact from the successful tag run before publishing. [GitHub CLI artifact download](https://cli.github.com/manual/gh_run_download)
 

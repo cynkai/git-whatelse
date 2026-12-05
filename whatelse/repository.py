@@ -27,6 +27,14 @@ class AmbiguousMergeBaseError(GitError):
     """The reviewed commits have several equally valid merge bases."""
 
 
+class MissingMergeBaseError(GitError):
+    """The reviewed commits have no merge base in the available history."""
+
+    def __init__(self, detail: str, *, shallow: bool) -> None:
+        super().__init__(detail)
+        self.shallow = shallow
+
+
 POLICY_PATH: Final = ".whatelse.json"
 POLICY_MAX_BYTES: Final = 64 * 1024
 
@@ -534,8 +542,9 @@ class Repository:
         )
         target = "HEAD" if head_oid is None else f"Commit {head_oid}"
         if result.returncode:
-            raise GitError(
-                f"{target} and {ref!r} have no common ancestor in the available history."
+            raise MissingMergeBaseError(
+                f"{target} and {ref!r} have no common ancestor in the available history.",
+                shallow=self.shallow(),
             )
         bases = result.stdout.decode("ascii").splitlines()
         if len(bases) > 1:

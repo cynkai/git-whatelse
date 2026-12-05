@@ -86,4 +86,20 @@ async function start() {
   }
 }
 
+const copyButton = document.getElementById("copy-command");
+const command = document.getElementById("quick-start-command");
+const copyStatus = document.getElementById("copy-status");
+
+copyButton.addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText(command.value);
+    copyStatus.textContent = "Command copied.";
+  } catch {
+    command.focus();
+    command.select();
+    copyStatus.textContent = "Command selected. Copy it and paste it into your terminal.";
+  }
+});
+copyButton.hidden = false;
+
 start();
