@@ -352,6 +352,48 @@ class RepositoryTests(unittest.TestCase):
                 self.assertEqual(actual, expected)
                 self.assertEqual(index.read_bytes(), initial_index)
 
+    def test_worktree_review_rejects_head_change(self) -> None:
+        tip = self.commit("trigger", "companion")
+        self.git("switch", "-qc", "alternate")
+        self.git("rm", "-q", "companion")
+        self.commit()
+        self.git("switch", "-q", "main")
+        (self.root / "trigger").write_bytes(b"worktree change\n")
+        index = self.root / ".git" / "index"
+        initial_index = index.read_bytes()
+        read_head = Repository.head
+
+        def switch_after_head(repo: Repository) -> str | None:
+            head = read_head(repo)
+            if head == tip:
+                self.git("symbolic-ref", "HEAD", "refs/heads/alternate")
+            return head
+
+        for follow_renames in (False, True):
+            with self.subTest(follow_renames=follow_renames):
+                try:
+                    with (
+                        patch.object(
+                            Repository,
+                            "head",
+                            autospec=True,
+                            side_effect=switch_after_head,
+                        ),
+                        self.assertRaisesRegex(GitError, "HEAD changed"),
+                    ):
+                        inspect_diff(
+                            self.repo,
+                            Settings(),
+                            20,
+                            None,
+                            worktree=True,
+                            follow_renames=follow_renames,
+                        )
+                    self.assertEqual(self.git("branch", "--show-current"), "alternate")
+                    self.assertEqual(index.read_bytes(), initial_index)
+                finally:
+                    self.git("symbolic-ref", "HEAD", "refs/heads/main")
+
     def test_branch_review_keeps_the_original_head_during_ref_changes(self) -> None:
         self.commit("README")
         for _ in range(3):

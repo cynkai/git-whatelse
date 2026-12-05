@@ -123,17 +123,12 @@ def collect_review(
         candidates = repo.head_paths(head_oid=head_oid)
         scope = "branch"
 
-    previous_paths: dict[str, list[str]] | None = {} if follow_renames else None
-    if follow_renames and tip:
-        bridge = (
-            repo.branch_rename_deltas(tip, limit, head_oid=head_oid)
-            if base is not None
-            else None
-        )
-        if worktree_snapshot is not None:
+    bridge: list[tuple[PathChange, ...]] | None = None
+    if worktree_snapshot is not None:
+        if follow_renames and tip:
             # Intent-to-add paths acquire lineage only through a recognized move.
             candidates.difference_update(worktree_snapshot.intent_to_add)
-            delta = repo.staged_changes()
+            delta = repo.staged_changes(base_oid=tip)
             staged_deletions = {change.path for change in delta if change.kind == "D"}
             staged_additions = {change.path for change in delta if change.kind == "A"}
             moves = repo.worktree_moves(
@@ -144,6 +139,16 @@ def collect_review(
             if moves:
                 candidates.update(move.path for move in moves)
                 bridge = [moves, delta]
+        # Git status resolves HEAD independently of the pinned history below.
+        if repo.head() != tip:
+            raise GitError(
+                "HEAD changed while reading the working tree. Retry the review."
+            )
+
+    previous_paths: dict[str, list[str]] | None = {} if follow_renames else None
+    if follow_renames and tip:
+        if base is not None:
+            bridge = repo.branch_rename_deltas(tip, limit, head_oid=head_oid)
         projected = project_history(
             repo.rename_history(tip, limit),
             candidates,
