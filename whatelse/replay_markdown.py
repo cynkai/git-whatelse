@@ -6,7 +6,6 @@ from collections.abc import Mapping, Sequence
 
 from .analysis import (
     BROADER_RANKING_LABELS,
-    DEFAULT_BROADER_RANKING,
     Replay,
     ReplayStatus,
     ReplayTopPoint,
@@ -156,13 +155,11 @@ def render_replay_markdown(
             f"minimum lift {policy.min_lift} · maximum files {policy.max_files}."
         ),
         (
-            "Broader suggestions enabled."
-            if policy.broader_ranking == DEFAULT_BROADER_RANKING
-            else "Broader suggestions enabled, ranked by "
+            "Broader suggestions enabled, ranked by "
             f"{BROADER_RANKING_LABELS[policy.broader_ranking]}."
-        )
-        if policy.broader
-        else "Broader suggestions disabled.",
+            if policy.broader
+            else "Broader suggestions disabled."
+        ),
     ]
     if options.tracked_only or options.follow_renames:
         lines.extend(

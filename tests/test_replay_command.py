@@ -190,6 +190,101 @@ class ReplayCriteriaTests(unittest.TestCase):
 
 
 class ReplaySampleReportingTests(unittest.TestCase):
+    def test_active_default_broader_ranking_is_visible_in_single_and_axis_reports(
+        self,
+    ) -> None:
+        with demo_repository() as root:
+            repo = Repository.discover(root, env=demo_environment())
+            policy = Policy(broader=True)
+            for axis in (None, "broader"):
+                options = replace(_options(), trials=1, compare=axis)
+                with self.subTest(axis=axis):
+                    status, report, diagnostic = _render(repo, options, policy)
+                    self.assertEqual((status, diagnostic), (0, ""))
+                    self.assertIn(
+                        "Broader suggestions are ranked by similar earlier commits.",
+                        report,
+                    )
+
+                    status, report, diagnostic = _render(
+                        repo, replace(options, as_markdown=True), policy
+                    )
+                    self.assertEqual((status, diagnostic), (0, ""))
+                    self.assertIn("ranked by similar earlier commits", report)
+
+                    status, report, diagnostic = _render(
+                        repo, replace(options, as_json=True), policy
+                    )
+                    self.assertEqual((status, diagnostic), (0, ""))
+                    payload = json.loads(report)
+                    self.assertEqual(payload["broader_ranking"], "similar-commits")
+                    settings = (
+                        ("settings",)
+                        if axis is None
+                        else ("baseline_settings", "variant_settings")
+                    )
+                    for name in settings:
+                        self.assertEqual(
+                            payload[name]["broader_ranking"], "similar-commits"
+                        )
+
+            options = replace(_options(), trials=1, compare="tracked-only")
+            status, report, diagnostic = _render(repo, replace(options, as_json=True))
+            self.assertEqual((status, diagnostic), (0, ""))
+            payload = json.loads(report)
+            self.assertNotIn("broader_ranking", payload)
+            self.assertNotIn("broader_ranking", payload["baseline_settings"])
+            self.assertNotIn("broader_ranking", payload["variant_settings"])
+
+    def test_policy_replay_reports_the_ranking_for_each_broader_lane(self) -> None:
+        with demo_repository() as root:
+            repo = Repository.discover(root, env=demo_environment())
+            similar = root / "similar.json"
+            similar.write_text('{"broader": true}', encoding="utf-8")
+            pair = root / "pair.json"
+            pair.write_text(
+                '{"broader": true, "broader-ranking": "pair-confidence"}',
+                encoding="utf-8",
+            )
+            similar_top_two = root / "similar-top-two.json"
+            similar_top_two.write_text('{"broader": true, "top": 2}', encoding="utf-8")
+            options = replace(
+                _options(), compare=None, compare_policies=(similar, pair), trials=1
+            )
+            status, report, diagnostic = _render(repo, options)
+            self.assertEqual((status, diagnostic), (0, ""))
+            self.assertIn(
+                f"{str(similar)!a} broader suggestions are ranked by similar earlier commits.",
+                report,
+            )
+            self.assertIn(
+                f"{str(pair)!a} broader suggestions are ranked by pair confidence.",
+                report,
+            )
+            self.assertNotIn("Baseline broader suggestions", report)
+
+            status, report, diagnostic = _render(
+                repo, replace(options, compare_policies=(similar,), as_json=True)
+            )
+            self.assertEqual((status, diagnostic), (0, ""))
+            payload = json.loads(report)
+            self.assertEqual(
+                payload["variant_settings"]["broader_ranking"], "similar-commits"
+            )
+
+            status, report, diagnostic = _render(
+                repo,
+                replace(
+                    options, compare_policies=(similar, similar_top_two), as_json=True
+                ),
+            )
+            self.assertEqual((status, diagnostic), (0, ""))
+            candidates = json.loads(report)["candidates"]
+            self.assertEqual(
+                [item["variant_settings"]["broader_ranking"] for item in candidates],
+                ["similar-commits", "similar-commits"],
+            )
+
     def test_text_reports_resolved_history_once_for_each_replay_shape(self) -> None:
         with demo_repository() as root:
             repo = Repository.discover(root, env=demo_environment())

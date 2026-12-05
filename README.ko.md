@@ -44,6 +44,8 @@ git whatelse -h                      # 임계값과 이력 범위 옵션 확인
 
 `--broader-ranking pair-confidence`를 쓰면 이전 규칙대로 바뀐 경로 하나와의 동반 수정 비율이 20% 이상인 후보를 그 비율 순으로 추가합니다. 같은 420회 평가에서 이 규칙은 186회 적중했고 후보 754개를 표시했습니다. 점수 설계에 쓰지 않은 공개 저장소 5개의 600회 평가에서는 기본 순위가 266회, 이전 규칙이 252회 적중했습니다. 팀 정책에서는 `"broader-ranking": "pair-confidence"`, Action에서는 `broader-ranking: 'pair-confidence'` 입력을 사용합니다. [점수 계산과 저장소별 결과](docs/benchmark.md#rank-broader-suggestions-by-similar-commits)
 
+확장 추천을 켜면 리뷰와 `replay` 결과에 사용한 순위 방식이 표시됩니다.
+
 PR에서는 작업 요약에서 근거 커밋을 바로 열 수 있고, Action 입력으로 로컬과 같은 기준을 설정할 수 있습니다. [GitHub Actions 설정](README.md#use-in-a-pull-request)
 
 후속 단계가 추천 개수나 경로를 사용한다면 Git Whatelse에 `require-full-history: 'true'`, `actions/checkout`에 `fetch-depth: 0`을 지정할 수 있습니다. 얕은 체크아웃은 기준 커밋이 있어도 추천에 필요한 과거 이력이 잘려 있을 수 있습니다. 이 옵션을 켜면 얕은 체크아웃에서 요약과 단계 출력을 작성하기 전에 실패합니다. [GitHub Actions 설정](README.md#use-in-a-pull-request)

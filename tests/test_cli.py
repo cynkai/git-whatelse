@@ -2133,6 +2133,7 @@ class CliTests(unittest.TestCase):
             similar = cli(root, *similar_args, "--json")
             pair_text = cli(root, *pair_args)
             similar_text = cli(root, *similar_args)
+            similar_review_markdown = cli(root, *similar_args, "--markdown")
             pair_explained = cli(root, *explain_args, *pair_flag, "--json")
             similar_explained = cli(root, *explain_args, "--json")
             explained_text = cli(root, *explain_args)
@@ -2153,6 +2154,7 @@ class CliTests(unittest.TestCase):
             similar,
             pair_text,
             similar_text,
+            similar_review_markdown,
             pair_explained,
             similar_explained,
             explained_text,
@@ -2177,11 +2179,13 @@ class CliTests(unittest.TestCase):
             ["shared", "pairwise"],
         )
         self.assertTrue(all(row["broader"] for row in similar_report["suggestions"]))
-        self.assertNotIn("broader_ranking", similar_report)
+        self.assertEqual(similar_report["broader_ranking"], "similar-commits")
         self.assertEqual(pair_report["broader_ranking"], "pair-confidence")
         note = "Broader suggestions are ranked by pair confidence."
+        similar_note = "Broader suggestions are ranked by similar earlier commits."
         self.assertIn(note, pair_text.stdout)
-        self.assertNotIn("Broader suggestions are ranked", similar_text.stdout)
+        self.assertIn(similar_note, similar_text.stdout)
+        self.assertIn(similar_note, similar_review_markdown.stdout)
         self.assertLess(
             similar_text.stdout.index("  shared [broader]"),
             similar_text.stdout.index("  pairwise [broader]"),
@@ -2194,7 +2198,7 @@ class CliTests(unittest.TestCase):
         self.assertEqual(
             pair_explanation["settings"]["broader_ranking"], "pair-confidence"
         )
-        self.assertNotIn("broader_ranking", explanation["settings"])
+        self.assertEqual(explanation["settings"]["broader_ranking"], "similar-commits")
         self.assertEqual(explanation["status"], "recommended")
         self.assertEqual(explanation["broader_min_similarity"], 0.075)
         self.assertGreaterEqual(explanation["similarity"], 0.075)
@@ -2203,8 +2207,11 @@ class CliTests(unittest.TestCase):
             "Broader suggestions need at least 0.075.",
             explained_text.stdout,
         )
+        self.assertIn(similar_note, explained_text.stdout)
 
-        self.assertNotIn("broader_ranking", json.loads(similar_replay.stdout))
+        self.assertEqual(
+            json.loads(similar_replay.stdout)["broader_ranking"], "similar-commits"
+        )
         self.assertEqual(
             json.loads(pair_replay.stdout)["broader_ranking"], "pair-confidence"
         )
@@ -2214,7 +2221,10 @@ class CliTests(unittest.TestCase):
         self.assertIn(note, compared_text.stdout)
         self.assertEqual(invalid.returncode, 2)
         self.assertIn("invalid choice: 'lift'", invalid.stderr)
-        self.assertIn("Broader suggestions on.", reviewed_policy.stdout)
+        self.assertIn(
+            "Broader suggestions on, ranked by similar earlier commits.",
+            reviewed_policy.stdout,
+        )
         self.assertIn(
             "Broader suggestions on, ranked by pair confidence.",
             reviewed_policy.stdout,
@@ -2344,7 +2354,10 @@ class CliTests(unittest.TestCase):
             json.loads(configured.stdout)["settings"]["broader-ranking"],
             "pair-confidence",
         )
-        self.assertNotIn("broader-ranking", json.loads(overridden.stdout)["settings"])
+        self.assertEqual(
+            json.loads(overridden.stdout)["settings"]["broader-ranking"],
+            "similar-commits",
+        )
         self.assertEqual(
             json.loads(review.stdout)["broader_ranking"], "pair-confidence"
         )

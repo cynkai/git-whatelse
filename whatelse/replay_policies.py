@@ -226,13 +226,10 @@ def _comparison_json(comparison: ReplayComparison) -> dict[str, object]:
 
 
 def _broader_ranking(result: PolicyComparisons) -> BroaderRanking | None:
-    """Name a paired option comparison's broader ranking unless it is the default."""
-    ranking = result.policies[0].broader_ranking
-    if ranking == DEFAULT_BROADER_RANKING or not any(
-        profile.broader for profile in result.profiles
-    ):
-        return None
-    return ranking
+    """Name the shared broader ranking when a paired option comparison uses it."""
+    if any(profile.broader for profile in result.profiles):
+        return result.policies[0].broader_ranking
+    return None
 
 
 def _profile_json(
@@ -262,7 +259,7 @@ def print_comparisons(result: PolicyComparisons, options: ReplayOptions) -> None
         if not any(item.include_suggestions for item in result.policies):
             for item in settings:
                 del item["include_suggestions"]
-        if all(
+        if not any(profile.broader for profile in result.profiles) and all(
             item.broader_ranking == DEFAULT_BROADER_RANKING for item in result.policies
         ):
             for item in settings:
@@ -361,8 +358,19 @@ def print_comparisons(result: PolicyComparisons, options: ReplayOptions) -> None
         print(json.dumps(report, indent=2))
     else:
         show_trial_filters(options)
-        ranking = None if options.compare_policies else _broader_ranking(result)
-        if ranking is not None:
+        labels = (
+            tuple(ascii(str(path)) for path in options.compare_policies)
+            if options.compare_policies
+            else ("Variant",)
+        )
+        if options.compare_policies:
+            for label, lane_policy, profile in zip(
+                ("Baseline", *labels), result.policies, result.profiles, strict=True
+            ):
+                if profile.broader:
+                    ranking_label = BROADER_RANKING_LABELS[lane_policy.broader_ranking]
+                    print(f"{label} broader suggestions are ranked by {ranking_label}.")
+        elif (ranking := _broader_ranking(result)) is not None:
             label = BROADER_RANKING_LABELS[ranking]
             print(f"Broader suggestions are ranked by {label}.")
         if len(options.compare_policies) > 1:
@@ -379,11 +387,6 @@ def print_comparisons(result: PolicyComparisons, options: ReplayOptions) -> None
                 comparison.trials,
                 "Baseline recovery by recommendation limit",
             )
-        labels = (
-            tuple(ascii(str(path)) for path in options.compare_policies)
-            if options.compare_policies
-            else ("Variant",)
-        )
         for label, compared in zip(labels, result.comparisons, strict=True):
             if compared.variant_diagnostics is not None:
                 show_diagnostics(

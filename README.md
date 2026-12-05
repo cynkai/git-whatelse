@@ -149,6 +149,8 @@ Use `--broader` to fill open slots after the default recommendations. Additional
 
 Add `--broader-ranking pair-confidence` for the earlier rule. It requires 20% confidence with one changed path and orders the extra results by that pair. On the held-out benchmark it recovered 186 of 420 hidden files instead of 204, with 754 suggestions instead of 758. On 600 trials from five repositories that played no part in choosing the score, it recovered 252 instead of 266. Share it with `"broader-ranking": "pair-confidence"` in `.whatelse.json`. [Method and per-repository results](docs/benchmark.md#rank-broader-suggestions-by-similar-commits)
 
+Review and replay reports name the ranking method whenever broader suggestions are enabled.
+
 For an early review before staging, `--worktree` combines the index and working tree. It skips Git clean filters and can report extra changes for filtered paths. It includes submodule checkout changes. To review edits inside a submodule, run the command from that submodule.
 
 ## Focus on part of a change
