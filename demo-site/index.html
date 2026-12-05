@@ -31,7 +31,10 @@
     <section class="intro" aria-labelledby="intro-title">
       <h1 id="intro-title">What else should<br class="desktop-break"> change with this diff?</h1>
       <p>Git Whatelse finds companion files by looking at what changed together in earlier commits. Try it on a feature flag parser.</p>
-      <a class="try-link" href="#try-in-your-repo">Try it in your repo<span aria-hidden="true"> ↓</span></a>
+      <div class="intro-actions">
+        <a class="try-link" href="#try-in-your-repo">Try it in your repo<span aria-hidden="true"> ↓</span></a>
+        <a class="try-link" href="#use-in-a-pull-request">Use in a pull request<span aria-hidden="true"> ↓</span></a>
+      </div>
     </section>
 
     <section class="workspace" aria-label="Interactive review">
@@ -93,6 +96,14 @@
         <a href="https://github.com/cynkai/git-whatelse#use-it-on-a-change">Install the CLI<span aria-hidden="true"> →</span></a>
       </div>
       <p class="copy-status" id="copy-status" role="status"></p>
+    </section>
+
+    <section class="quick-start" id="use-in-a-pull-request" aria-labelledby="pr-start-title">
+      <h2 id="pr-start-title" class="panel-title">Check companion files in pull requests</h2>
+      <p>Save the starter as <code>.github/workflows/companion-files.yml</code> in your repository. After a pull request or merge queue run, open its GitHub Actions job summary for suggestions and evidence.</p>
+      <div class="quick-start-actions">
+        <a href="https://github.com/cynkai/git-whatelse/blob/v__GIT_WHATELSE_VERSION__/examples/companion-files.yml">Open the workflow template<span aria-hidden="true"> ↗</span></a>
+      </div>
     </section>
   </main>
 </body>

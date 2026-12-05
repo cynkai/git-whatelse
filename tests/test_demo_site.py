@@ -22,6 +22,11 @@ class DemoSiteTests(unittest.TestCase):
             f"releases/download/v{__version__}/git_whatelse-{__version__}-py3-none-any.whl",
             html,
         )
+        self.assertIn(
+            f'href="https://github.com/cynkai/git-whatelse/blob/v{__version__}/'
+            'examples/companion-files.yml"',
+            html,
+        )
         self.assertNotIn("__GIT_WHATELSE_VERSION__", html)
         self.assertTrue(preview.startswith(b"\x89PNG\r\n\x1a\n"))
         self.assertEqual(data["tool_version"], __version__)
