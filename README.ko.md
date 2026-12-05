@@ -53,6 +53,8 @@ Action의 `suggestion-count`는 추천 개수를 제공합니다. `suggested-pat
 
 전체 보고서가 GitHub의 단계별 작업 요약 한도인 1 MiB를 넘으면 Action에 상위 추천과 후보 정책별 변경 요약이 표시됩니다. 단계 출력에는 전체 추천 경로와 정책별 변경이 담깁니다. 작업 요약에서 모든 근거를 보려면 `top`을 낮추거나 `compare-policies`를 여러 단계로 나눕니다. [GitHub 작업 요약 한도](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands#step-isolation-and-limits)
 
+한 번 실행한 Action의 출력값만 UTF-16으로 계산해도 GitHub의 작업당 출력 한도인 1 MiB를 넘으면, 요약과 출력을 기록하기 전에 실패합니다. `top`을 낮추거나 정책 비교 수를 줄이거나 여러 작업으로 나눕니다. [GitHub 복합 Action 출력 한도](https://docs.github.com/en/actions/reference/workflows-and-actions/metadata-syntax#outputs-for-composite-actions)
+
 Action에 `compare-policies: '[".github/whatelse-tests.json"]'`를 지정하면 같은 PR 변경에 후보 정책을 적용해 추가·제외된 추천과 순위 변화를 작업 요약에서 볼 수 있습니다. 후속 단계에 전달되는 추천 개수와 경로는 기준 정책의 결과입니다. [Action 정책 비교 예시](README.md#preview-policies-in-the-job-summary)
 
 후속 단계에서는 `policy-comparison`의 `changed`로 추천 목록이 바뀌었는지 확인하고, `candidates`에서 정책별 추천 경로와 추가·제외·순위 변화를 읽을 수 있습니다. 후보 정책을 지정하지 않으면 `changed`는 `false`이고 `candidates`는 빈 배열입니다. [조건부 실행 예시](README.md#use-suggestions-in-later-workflow-steps)
@@ -120,7 +122,7 @@ git whatelse replay --diagnose --tracked-only --history 1200 --lookback 150
 git whatelse replay --diagnose --compare broader --details --json
 ```
 
-`--diagnose`는 공동 변경 기반 추천이 적중했는지, 부모 커밋의 추적 상태나 후보 경로 정책에 걸렸는지, 학습 이력이나 공동 변경 근거가 부족했는지, 기준을 통과하고도 순위에서 밀렸는지 집계합니다. `--details --json`을 함께 쓰면 회차별 원인을 확인할 수 있습니다. 정책을 비교할 때는 양쪽에 같은 분류를 적용합니다. [진단 상태와 JSON 필드](README.md#diagnose-replay-outcomes)
+`--diagnose`는 공동 변경 기반 추천이 적중했는지, 부모 커밋의 추적 상태나 후보 경로 정책에 걸렸는지, 학습 이력이나 공동 변경 근거가 부족했는지, 기준을 통과하고도 순위에서 밀렸는지 집계합니다. `--details --json`을 함께 쓰면 회차별 원인을 확인할 수 있습니다. 유사 커밋 순위를 사용하면 가린 파일의 유사 커밋 점수와 추가 추천에 필요한 최솟값도 표시합니다. 정책을 비교할 때는 양쪽에 같은 분류를 적용합니다. [진단 상태와 JSON 필드](README.md#diagnose-replay-outcomes)
 
 `hidden_evidence`에서 추천 개수 상한을 적용하기 전 순위와 공동 변경 근거를 확인할 수 있습니다. 어느 변경 경로와의 조합도 추천 기준을 충족하지 못하면 순위는 `null`이며, 통과에 가장 가까운 변경 경로와 미달한 기본 기준이 표시됩니다. 근거에는 공동 변경 횟수와 이전 커밋 ID가 포함됩니다. [Click 재현 예시](docs/benchmark.md#explain-the-two-gained-hits)
 

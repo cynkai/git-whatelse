@@ -328,7 +328,7 @@ JSON includes totals in `diagnostics` and, with `--details`, each trial's `hidde
 
 With `--diagnose --details --json`, a trial that reaches pair scoring also includes `hidden_evidence` if a joint edit exists. Its `rank` is the file's one-based position among qualified candidates before the top-K limit, with primary candidates followed by broader candidates. If no pair qualifies under the enabled ranking rules, the rank is `null` and the report shows the closest pair, chosen by the fewest failed primary thresholds and then the usual primary order.
 
-The evidence includes the trigger path, joint-edit counts, confidence, lift and up to three earlier commit IDs. `failed_primary_thresholds` lists the primary criteria the pair missed, including for candidates that qualified through broader ranking. Comparisons show evidence under `baseline_hidden_evidence` and `variant_hidden_evidence`. [Click examples](docs/benchmark.md#explain-the-two-gained-hits)
+The evidence includes the trigger path, joint-edit counts, confidence, lift and up to three earlier commit IDs. `failed_primary_thresholds` lists the primary criteria the pair missed, including for candidates that qualified through broader ranking. With similar-commit broader ranking, the evidence also shows the path's `similarity` score and `broader_min_similarity`. Comparisons show evidence under `baseline_hidden_evidence` and `variant_hidden_evidence`. [Click examples](docs/benchmark.md#explain-the-two-gained-hits)
 
 ## Compare recommendation limits
 
@@ -534,6 +534,8 @@ The Action exposes review results as step outputs.
 | `policy-comparison` | JSON object with `changed` and `candidates`. |
 
 If the full Markdown report would exceed GitHub's 1 MiB step summary limit, the Action shows a preview of the top-ranked paths and candidate changes. Step outputs still contain all ranked paths and candidate differences. Lower `top` or split `compare-policies` across steps to see the full evidence. [GitHub step summary limits](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands#step-isolation-and-limits)
+
+If one Action invocation's output values alone exceed GitHub's 1 MiB job output budget measured in UTF-16, the Action fails before appending either report. Lower `top`, compare fewer policies, or split the policy comparisons across jobs. [GitHub composite Action output limits](https://docs.github.com/en/actions/reference/workflows-and-actions/metadata-syntax#outputs-for-composite-actions)
 
 When the baseline has no suggestions, `suggestion-count` is `0` and `suggested-paths` is `[]`. Use the count in an `if` condition and pass the paths as data through an environment variable. The following step reads the array only when the baseline returned suggestions. [GitHub Actions step outputs](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands#setting-an-output-parameter)
 
