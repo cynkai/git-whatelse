@@ -185,6 +185,7 @@ def print_comparisons(result: PolicyComparisons, options: ReplayOptions) -> None
         context = {
             "history_tip": result.history_tip,
             "shallow": result.shallow,
+            "history_limit": policy.history,
             "history_commits": result.history_commits,
             "lookback": options.lookback,
             "skip_trials": options.skip_trials,
@@ -223,7 +224,6 @@ def print_comparisons(result: PolicyComparisons, options: ReplayOptions) -> None
                 baseline=asdict(comparison.baseline),
                 trials=comparison.trials,
                 **context,
-                history_limit=policy.history,
                 candidates=candidates,
             )
             if comparison.baseline_diagnostics is not None:
@@ -253,7 +253,6 @@ def print_comparisons(result: PolicyComparisons, options: ReplayOptions) -> None
                 report.update(
                     compare="policy",
                     comparison_policy=str(options.compare_policies[0]),
-                    history_limit=policy.history,
                     baseline_settings=settings[0],
                     variant_settings=settings[1],
                 )

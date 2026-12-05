@@ -75,6 +75,7 @@ class ReplayCriteriaTests(unittest.TestCase):
                         self.assertEqual(
                             (parsed["trials"], parsed["requested_trials"]), (4, 30)
                         )
+                        self.assertEqual(parsed["history_limit"], Policy().history)
 
     def test_minimum_trials_checks_the_selected_sample_after_offset(self) -> None:
         with demo_repository() as root:
@@ -156,6 +157,51 @@ class ReplayCriteriaTests(unittest.TestCase):
                             "git whatelse: replay criteria could not be evaluated (selected 1 trial, below minimum 2).\n",
                         ),
                     )
+
+
+class ReplaySampleReportingTests(unittest.TestCase):
+    def test_single_replay_reports_short_sample_without_extra_flags(self) -> None:
+        with demo_repository() as root:
+            repo = Repository.discover(root, env=demo_environment())
+            options = replace(_options(), compare=None)
+            status, report, diagnostic = _render(repo, options)
+            self.assertEqual((status, diagnostic), (0, ""))
+            self.assertIn(
+                "Ran 4 of 30 requested trials from 10 history commits.", report
+            )
+
+    def test_single_json_reports_sample_context_and_variable_training_windows(
+        self,
+    ) -> None:
+        with demo_repository() as root:
+            repo = Repository.discover(root, env=demo_environment())
+            options = replace(_options(), compare=None, trials=2, as_json=True)
+            for details in (False, True):
+                with self.subTest(details=details):
+                    status, report, diagnostic = _render(
+                        repo, replace(options, details=details)
+                    )
+                    self.assertEqual((status, diagnostic), (0, ""))
+                    payload = json.loads(report)
+                    context = {
+                        "trials": 2,
+                        "requested_trials": 2,
+                        "history_limit": Policy().history,
+                        "history_commits": 10,
+                        "lookback": None,
+                        "skip_trials": 0,
+                    }
+                    self.assertEqual(
+                        {field: payload[field] for field in context}, context
+                    )
+                    if details:
+                        windows = [
+                            (row["training_commits"], row["eligible_training_commits"])
+                            for row in payload["details"]
+                        ]
+                        self.assertEqual(windows, [(7, 7), (5, 5)])
+                    else:
+                        self.assertNotIn("details", payload)
 
 
 if __name__ == "__main__":
