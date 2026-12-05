@@ -287,7 +287,7 @@ def review_action() -> int:
     try:
         base = os.environ.get("WHATELSE_BASE", "")
         if not base:
-            message = "Supply the base input outside a pull_request event."
+            message = "Supply the base input when the event has no pull request or merge group base."
             raise ValueError(message)
         override_url = os.environ.get("WHATELSE_REPOSITORY_URL", "")
         url = (

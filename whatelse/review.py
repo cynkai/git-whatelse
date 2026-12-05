@@ -104,11 +104,14 @@ def collect_review(
     if follow_renames and tip:
         delta = repo.staged_changes() if base is None else repo.branch_path_changes(tip)
         bridge = repo.branch_rename_deltas(tip, limit) if base is not None else None
-        if worktree_snapshot is not None and (
-            moves := repo.worktree_moves(worktree_snapshot)
-        ):
-            candidates.update(move.path for move in moves)
-            bridge = [moves, delta]
+        if worktree_snapshot is not None:
+            staged_deletions = {change.path for change in delta if change.kind == "D"}
+            moves = repo.worktree_moves(
+                worktree_snapshot, staged_deletions=staged_deletions
+            )
+            if moves:
+                candidates.update(move.path for move in moves)
+                bridge = [moves, delta]
         projected = project_history(
             repo.rename_history(tip, limit),
             candidates,

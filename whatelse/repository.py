@@ -252,12 +252,18 @@ class Repository:
                 deleted.add(path)
         return WorktreeSnapshot(changed, deleted, untracked)
 
-    def worktree_moves(self, snapshot: WorktreeSnapshot) -> tuple[PathChange, ...]:
-        """Match unstaged deletions to untracked files using regular index blobs."""
-        if not snapshot.unstaged_deleted or not snapshot.untracked:
+    def worktree_moves(
+        self, snapshot: WorktreeSnapshot, *, staged_deletions: set[str] | None = None
+    ) -> tuple[PathChange, ...]:
+        """Match missing tracked files to untracked files using regular Git blobs."""
+        if not snapshot.untracked:
             return ()
-        raw = self._git("ls-files", "--stage", "--full-name", "-z", "--").stdout
-        blobs: dict[str, bytes] = {}
+        blobs = self._staged_deleted_blobs(staged_deletions) if staged_deletions else {}
+        raw = (
+            self._git("ls-files", "--stage", "--full-name", "-z", "--").stdout
+            if snapshot.unstaged_deleted
+            else b""
+        )
         for record in raw.split(b"\0"):
             if not record:
                 continue
@@ -272,15 +278,15 @@ class Repository:
                 or fields[2] != b"0"
             ):
                 continue
-            oid = fields[1]
-            if len(oid) not in (40, 64) or any(
-                c not in b"0123456789abcdef" for c in oid
-            ):
-                raise GitError("Malformed Git index blob ID.")
-            blobs[path] = oid
+            blobs[path] = fields[1]
         if not blobs:
             return ()
         oids = sorted(set(blobs.values()))
+        if any(
+            len(oid) not in (40, 64) or any(c not in b"0123456789abcdef" for c in oid)
+            for oid in oids
+        ):
+            raise GitError("Malformed Git deletion blob ID.")
         rows = self._git(
             "cat-file", "--batch-check", input_data=b"\n".join(oids) + b"\n"
         ).stdout.splitlines()
@@ -305,6 +311,39 @@ class Repository:
             if oid in sizes
         }
         return find_worktree_moves(self.root, deleted_blobs, snapshot.untracked)
+
+    def _staged_deleted_blobs(self, paths: set[str]) -> dict[str, bytes]:
+        """Read HEAD blobs for staged deletions whose old files are gone."""
+        raw = self._git(
+            "diff",
+            "--cached",
+            *_DIFF_OPTIONS[1:],
+            "--raw",
+            "--no-abbrev",
+            "--diff-filter=D",
+            "--",
+        ).stdout
+        records = raw.removesuffix(b"\0").split(b"\0") if raw else []
+        if len(records) % 2:
+            raise GitError("Malformed Git staged deletion output.")
+        blobs: dict[str, bytes] = {}
+        for entry, name in zip(records[::2], records[1::2], strict=True):
+            fields = entry.split()
+            if len(fields) != 5 or fields[-1] != b"D":
+                raise GitError("Malformed Git staged deletion output.")
+            path = os.fsdecode(name)
+            if path not in paths or fields[0] not in (b":100644", b":100755"):
+                continue
+            try:
+                # A cached-only removal can leave an ignored file at the old path.
+                old_file_exists = not stat.S_ISDIR((self.root / path).lstat().st_mode)
+            except (FileNotFoundError, NotADirectoryError):
+                old_file_exists = False
+            except OSError:
+                continue
+            if not old_file_exists:
+                blobs[path] = fields[2]
+        return blobs
 
     def tracked(self) -> set[str]:
         return _paths(

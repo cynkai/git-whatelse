@@ -11,7 +11,7 @@
 Download the single-file CLI and run the built-in example. You need Python 3.10+ and Git 2.31+. The demo creates its own temporary repository and cleans it up when it finishes.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.37.0/git-whatelse.pyz
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.38.0/git-whatelse.pyz
 python3 git-whatelse.pyz demo
 ```
 
@@ -30,14 +30,14 @@ On your own repository, the evidence IDs open with `git show <id>`. The CLI read
 Install the Git subcommand with [uv](https://docs.astral.sh/uv/) or `pipx`. Git finds the installed `git-whatelse` executable on your PATH.
 
 ```sh
-uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.37.0'
+uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.38.0'
 ```
 
 For installation without an index, download the wheel from the release and install it locally. The release also provides `SHA256SUMS` for checking the wheel and the standalone executable.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.37.0/git_whatelse-0.37.0-py3-none-any.whl
-uv tool install --offline ./git_whatelse-0.37.0-py3-none-any.whl
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.38.0/git_whatelse-0.38.0-py3-none-any.whl
+uv tool install --offline ./git_whatelse-0.38.0-py3-none-any.whl
 ```
 
 | From a working tree | What you get |
@@ -163,7 +163,7 @@ Use `--follow-renames` with staged, working-tree or branch review. It follows ex
 
 Branch review traces exact moves through first-parent commits back to the merge base within the `--history` limit. For a base outside that chain or beyond the limit, it uses the exact moves in the base-to-HEAD diff. Branch commits establish path lineage, while evidence still comes from the base and its ancestors. Copies and moves with simultaneous content edits can start a fresh history. Replay can evaluate this policy by adding `--follow-renames`. [Git rename detection](https://git-scm.com/docs/git-diff#Documentation/git-diff.txt---find-renamesltngt)
 
-With `--worktree --follow-renames`, an unstaged move links the missing indexed file to a single untracked regular file with identical raw bytes. The match requires one source and one destination for that content. Both paths remain in the change list, and evidence uses the destination as the trigger. The command reads the existing index and keeps the move unstaged. Clean filters and line-ending conversion stay outside the raw-byte comparison, so transformed files may require staging for Git to recognize the move.
+With `--worktree --follow-renames`, a move can link a missing tracked file to a single untracked regular file with identical raw bytes. If `git add -u` has staged only the deletion, the command uses the source recorded in `HEAD`. The match requires one source and one destination for that content. Both paths remain in the change list, and evidence uses the destination as the trigger. The command leaves the index untouched. Clean filters and line-ending conversion stay outside the raw-byte comparison, so transformed files may require staging for Git to recognize the move.
 
 On a disposable Click checkout, moving `testing.py` before staging still recovers `tests/test_testing.py` and `docs/testing.md`. Each changed alongside it in six of ten earlier edits. The JSON report links `src/click/testing_moved.py` to `src/click/testing.py` in `previous_paths`. [Pinned Click revision](https://github.com/pallets/click/commit/08b803cf32ceb2ae6a772c62d5da42757a897d44)
 
@@ -317,7 +317,7 @@ git whatelse replay --diagnose --compare broader --details --json
 | `excluded` | The file matched a suggestion exclusion. |
 | `outside_inclusions` | The file matched none of the configured suggestion inclusions. |
 | `unseen_in_history` | The file was absent from the eligible training history. |
-| `no_cochanges` | The file appeared in that history without a joint edit with any visible path. |
+| `no_cochanges` | The file appeared in that history without a joint edit with any scoring trigger. |
 | `below_threshold` | The file had joint edits, but no pair qualified under the enabled ranking rules. |
 | `outside_top` | At least one pair qualified and the shortlist filled before reaching the file. |
 
@@ -347,13 +347,17 @@ Use `--compare` to measure one setting on the same commit and hidden path in eac
 | `--compare broader` | Default thresholds | Default recommendations plus broader candidates |
 | `--compare tracked-only` | Previously observed paths | Paths present in each trial's first parent |
 | `--compare follow-renames` | Literal paths, tracked candidates | Earlier exact renames, tracked candidates |
+| `--compare focus-triggers` | Scores all visible paths | Scores only `--focus` matches |
 
 The chosen setting is off on the baseline and on for the variant. Both sides use the same other settings, history limit, trial offset and raw training window. Use literal paths for `--compare tracked-only`. For `--compare follow-renames`, the number of eligible training records may change when exact moves are projected into the earlier history.
 
 ```sh
 git whatelse replay --compare broader --lookback 150 --trials 60
 git whatelse replay --compare follow-renames --broader --details --json
+git whatelse replay --compare focus-triggers --focus 'src/**' --details --json
 ```
+
+With `--compare focus-triggers`, `--focus` selects the same trials for both sides and the frequency predictions are identical. The comparison sets the trigger scope for each side, so omit the standalone `--focus-triggers` flag. Detailed JSON reports each side's predictions and `baseline_profile.focus_triggers` and `variant_profile.focus_triggers` identify the scoring scopes.
 
 The report shows top-K hits, the number of trials with suggestions, and how many candidates each side displayed across all trials. A gained hit means the variant recovered a file the baseline missed. A lost hit is the reverse. Add `--details --json` to see both prediction lists for each trial. [Paired benchmark](docs/benchmark.md#compare-one-setting-at-a-time)
 
@@ -447,7 +451,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: cynkai/git-whatelse@v0.37.0
+      - uses: cynkai/git-whatelse@v0.38.0
         id: whatelse
 ```
 
@@ -455,12 +459,25 @@ Set `broader: 'true'` under the action's `with` block to include broader suggest
 
 Set `focus: '["src/**", "packages/ui/**"]'` under `with` to focus the Action on the changed paths matching either pattern. Use a JSON array of repository-relative patterns.
 
+### Review a merge queue
+
+Add `merge_group` to the workflow triggers alongside `pull_request`.
+
+```yaml
+on:
+  pull_request:
+  merge_group:
+    types: [checks_requested]
+```
+
+In the checkout step, set `ref: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}` and keep `fetch-depth: 0`. Git Whatelse uses the event's base SHA by default, so a merge queue run reviews the changes in the merge group. An explicit `base` still selects the comparison ref. [GitHub merge queue checks](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#merge_group)
+
 ### Review a checkout in a subdirectory
 
 If the checkout step sets `path: source`, set `working-directory: source` on Git Whatelse. Use the checkout root relative to the workflow workspace. Focus patterns, candidate policy paths and suggested paths are relative to the selected repository. [GitHub checkout path examples](https://github.com/actions/checkout#checkout-multiple-repos-side-by-side)
 
 ```yaml
-      - uses: cynkai/git-whatelse@v0.37.0
+      - uses: cynkai/git-whatelse@v0.38.0
         with:
           working-directory: source
 ```
@@ -472,7 +489,7 @@ For a checkout of another repository, also supply `base` from that checkout and 
 Save a proposed policy such as `{"include-suggestions":["tests/**"]}` in `.github/whatelse-tests.json` in the checkout and pass its path to the Action.
 
 ```yaml
-      - uses: cynkai/git-whatelse@v0.37.0
+      - uses: cynkai/git-whatelse@v0.38.0
         id: whatelse
         with:
           compare-policies: '[".github/whatelse-tests.json"]'
@@ -535,6 +552,6 @@ SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" uv build --wheel --out-dir dist
 
 Set the distribution version in `whatelse/__init__.py`. The CLI and wheel metadata read the same version. [Setuptools dynamic version metadata](https://setuptools.pypa.io/en/stable/userguide/pyproject_config.html#dynamic-metadata)
 
-Build from a clean checkout to reproduce a release. For version tags, the test workflow checks that the tag matches the wheel version and uploads the tested wheel, standalone executable, and `SHA256SUMS` under `git-whatelse-release`. Download that artifact from the successful tag run before publishing. [GitHub CLI artifact download](https://cli.github.com/manual/gh_run_download)
+Build from a clean checkout to reproduce a release. The test workflow runs on pull requests, pushes to `main`, and version tags. It checks that both builds contain exactly the tracked Python modules from the checkout. For version tags, it also checks that the tag matches the wheel version and uploads the tested wheel, standalone executable, and `SHA256SUMS` under `git-whatelse-release`. Download that artifact from the successful tag run before publishing. [GitHub CLI artifact download](https://cli.github.com/manual/gh_run_download)
 
 The test suite uses real disposable Git repositories and the Python standard library. Contributions are welcome, especially small histories that reproduce a surprising recommendation. [Open an issue](https://github.com/cynkai/git-whatelse/issues) · [MIT license](LICENSE)

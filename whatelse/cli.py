@@ -423,7 +423,7 @@ def make_parser() -> argparse.ArgumentParser:
     compare = parser.add_mutually_exclusive_group()
     compare.add_argument(
         "--compare",
-        choices=("broader", "tracked-only", "follow-renames"),
+        choices=("broader", "tracked-only", "follow-renames", "focus-triggers"),
         help="compare one replay option off and on using the same trials",
     )
     compare.add_argument(
@@ -538,6 +538,11 @@ def validate_flags(parser: argparse.ArgumentParser, args: argparse.Namespace) ->
         parser.error("--tracked-only applies to replay mode")
     if args.compare is not None and args.mode != "replay":
         parser.error("--compare applies to replay mode")
+    if args.compare == "focus-triggers":
+        if not args.focus:
+            parser.error("--compare focus-triggers requires --focus")
+        if args.focus_triggers:
+            parser.error("omit --focus-triggers when using --compare focus-triggers")
     if args.compare_policy is not None and args.mode not in ("review", "replay"):
         parser.error("--compare-policy applies to review and replay")
     is_replay_comparison = args.mode == "replay" and bool(

@@ -98,7 +98,12 @@ def print_replay(
         if options.revision is None
         else repo.resolve_revision(options.revision)
     )
-    active = ReplayProfile(policy.broader, options.tracked_only, options.follow_renames)
+    active = ReplayProfile(
+        policy.broader,
+        options.tracked_only,
+        options.follow_renames,
+        focus_triggers=options.focus_triggers,
+    )
     paired_profiles = (
         comparison_profiles(options.compare, active) if options.compare else None
     )
@@ -120,7 +125,6 @@ def print_replay(
         lookback=options.lookback,
         skip_trials=options.skip_trials,
         focus_patterns=options.focus_patterns,
-        focus_triggers=options.focus_triggers,
         hidden_path_patterns=options.hidden_path_patterns,
         details=options.details or len(profiles) > 1,
         diagnose=options.diagnose,

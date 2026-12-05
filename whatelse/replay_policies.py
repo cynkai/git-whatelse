@@ -139,6 +139,20 @@ def _comparison_json(comparison: ReplayComparison) -> dict[str, object]:
     return report
 
 
+def _profile_json(
+    profile: ReplayProfile, *, compare_focus: bool = False
+) -> dict[str, bool]:
+    """Keep shared focus settings at report level and paired focus on each side."""
+    report = {
+        "broader": profile.broader,
+        "tracked_only": profile.tracked_only,
+        "follow_renames": profile.follow_renames,
+    }
+    if compare_focus:
+        report["focus_triggers"] = profile.focus_triggers
+    return report
+
+
 def print_comparisons(result: PolicyComparisons, options: ReplayOptions) -> None:
     """Print validated comparisons, sharing the baseline for multiple policies."""
     policy = result.policies[0]
@@ -178,14 +192,14 @@ def print_comparisons(result: PolicyComparisons, options: ReplayOptions) -> None
                     pair.pop(key, None)
                 candidate = {
                     "comparison_policy": str(path),
-                    "variant_profile": asdict(profile),
+                    "variant_profile": _profile_json(profile),
                     "variant_settings": candidate_settings,
                     **pair,
                 }
                 candidates.append(candidate)
             report = dict(
                 compare="policies",
-                baseline_profile=asdict(result.profiles[0]),
+                baseline_profile=_profile_json(result.profiles[0]),
                 baseline_settings=settings[0],
                 baseline=asdict(comparison.baseline),
                 trials=comparison.trials,
@@ -203,10 +217,15 @@ def print_comparisons(result: PolicyComparisons, options: ReplayOptions) -> None
                 report["policy_source"] = result.policy_source
         else:
             report = _comparison_json(comparison)
+            compare_focus = options.compare == "focus-triggers"
             report.update(
                 compare=options.compare,
-                baseline_profile=asdict(result.profiles[0]),
-                variant_profile=asdict(result.profiles[1]),
+                baseline_profile=_profile_json(
+                    result.profiles[0], compare_focus=compare_focus
+                ),
+                variant_profile=_profile_json(
+                    result.profiles[1], compare_focus=compare_focus
+                ),
                 **context,
             )
             if result.policy_source:
@@ -315,6 +334,9 @@ def show_comparison(
         print(f"Replay comparison for policy {str(options.compare_policies[0])!a}")
     else:
         print(f"Replay comparison for {options.compare}")
+    if options.compare == "focus-triggers":
+        print("Baseline co-changes use all visible paths.")
+        print("Variant co-changes use only focus-matched visible paths.")
     print(
         f"{result.trials} of {options.trials} requested trials, using the same sample on each side."
     )

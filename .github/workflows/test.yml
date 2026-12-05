@@ -1,5 +1,10 @@
 name: Tests
-on: [push, pull_request, workflow_dispatch]
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -28,6 +33,26 @@ jobs:
           export SOURCE_DATE_EPOCH
           python -m pip wheel --no-deps --wheel-dir dist .
           python scripts/build_zipapp.py dist/git-whatelse.pyz
+      - name: Check the packaged Python modules against the checkout
+        shell: python
+        run: |
+          import os
+          import subprocess
+          from pathlib import Path
+          from zipfile import ZipFile
+
+          tracked = subprocess.check_output(["git", "ls-files", "-z", "--", "whatelse/*.py"])
+          sources = sorted(os.fsdecode(path) for path in tracked.split(b"\0") if path)
+          wheel, = Path("dist").glob("git_whatelse-*-py3-none-any.whl")
+          for artifact in (wheel, Path("dist/git-whatelse.pyz")):
+              with ZipFile(artifact) as archive:
+                  modules = sorted(
+                      name for name in archive.namelist()
+                      if name.startswith("whatelse/") and name.endswith(".py")
+                  )
+                  assert modules == sources, (artifact.name, sources, modules)
+                  for name in sources:
+                      assert archive.read(name) == Path(name).read_bytes(), (artifact.name, name)
       - name: Install the wheel offline and compare the standalone demo
         shell: python
         run: |
