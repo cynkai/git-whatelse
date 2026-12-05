@@ -9,7 +9,7 @@
 Python 3.10 이상과 Git 2.31 이상이 필요합니다. 데모는 임시 저장소를 만들고 실행 후 정리합니다.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.44.0/git-whatelse.pyz
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.45.0/git-whatelse.pyz
 python3 git-whatelse.pyz demo
 ```
 
@@ -18,7 +18,7 @@ python3 git-whatelse.pyz demo
 ## 내 저장소에서 사용하기
 
 ```sh
-uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.44.0'
+uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.45.0'
 git whatelse                        # 스테이징한 변경 검토
 git whatelse --worktree             # 스테이징 전 변경과 새 파일까지 검토
 git whatelse --worktree --focus 'src/**'  # 소스 변경을 기준으로 추천
@@ -30,7 +30,7 @@ git whatelse replay --trials 30      # 과거 커밋에서 추천 적중률 확�
 git whatelse -h                      # 임계값과 이력 범위 옵션 확인
 ```
 
-릴리스의 wheel 파일을 내려받아 `uv tool install --offline ./git_whatelse-0.44.0-py3-none-any.whl`로 설치할 수 있습니다. 릴리스의 `SHA256SUMS`에는 wheel과 단일 실행 파일의 체크섬이 함께 제공됩니다. [릴리스 파일](https://github.com/cynkai/git-whatelse/releases/tag/v0.44.0)
+릴리스의 wheel 파일을 내려받아 `uv tool install --offline ./git_whatelse-0.45.0-py3-none-any.whl`로 설치할 수 있습니다. 릴리스의 `SHA256SUMS`에는 wheel과 단일 실행 파일의 체크섬이 함께 제공됩니다. [릴리스 파일](https://github.com/cynkai/git-whatelse/releases/tag/v0.45.0)
 
 기본값은 최근 커밋 최대 500개, 공동 변경 3회 이상, 동반 수정 비율 60% 이상, 평소 빈도 대비 1.2배 이상입니다. 후보 파일은 세 개까지 보여줍니다. 근거가 충분하지 않으면 빈 목록을 반환합니다. 실제 수정이 필요한지는 해당 커밋과 현재 변경을 보고 판단할 수 있습니다.
 
@@ -72,7 +72,7 @@ Action에 `compare-policies: '[".github/whatelse-tests.json"]'`를 지정하면 
 
 ## 커밋할 때마다 확인하기
 
-[pre-commit](https://pre-commit.com/)을 쓰면 커밋할 때마다 검토 결과를 출력할 수 있습니다. `.pre-commit-config.yaml`의 `repos`에 `repo: https://github.com/cynkai/git-whatelse`, `rev: v0.44.0`과 훅 `id: git-whatelse`를 추가합니다. 추천이 있어도 커밋을 막지 않고, 정책 파일이 잘못됐거나 Git 오류가 나면 커밋을 멈춥니다. pre-commit 없이 쓰려면 `#!/bin/sh`와 `exec git whatelse` 두 줄을 `.git/hooks/pre-commit`에 저장하고 실행 권한을 줍니다. `git commit -a`나 `git commit PATH`로 커밋해도 실제로 커밋할 경로만 검토합니다. [설정 예시](README.md#check-each-commit)
+[pre-commit](https://pre-commit.com/)을 쓰면 커밋할 때마다 검토 결과를 출력할 수 있습니다. `.pre-commit-config.yaml`의 `repos`에 `repo: https://github.com/cynkai/git-whatelse`, `rev: v0.45.0`과 훅 `id: git-whatelse`를 추가합니다. 추천이 있어도 커밋을 막지 않고, 정책 파일이 잘못됐거나 Git 오류가 나면 커밋을 멈춥니다. pre-commit 없이 쓰려면 `#!/bin/sh`와 `exec git whatelse` 두 줄을 `.git/hooks/pre-commit`에 저장하고 실행 권한을 줍니다. `git commit -a`나 `git commit PATH`로 커밋해도 실제로 커밋할 경로만 검토합니다. [설정 예시](README.md#check-each-commit)
 
 ## 팀 추천 기준 공유하기
 
@@ -133,7 +133,7 @@ git whatelse replay --diagnose --tracked-only --history 1200 --lookback 150
 git whatelse replay --diagnose --compare broader --details --json
 ```
 
-`--diagnose`는 공동 변경 기반 추천이 적중했는지, 부모 커밋의 추적 상태나 후보 경로 정책에 걸렸는지, 학습 이력이나 공동 변경 근거가 부족했는지, 기준을 통과하고도 순위에서 밀렸는지 집계합니다. `--details --json`을 함께 쓰면 회차별 원인을 확인할 수 있습니다. 유사 커밋 순위를 사용하면 가린 파일의 유사 커밋 점수와 추가 추천에 필요한 최솟값도 표시합니다. 정책을 비교할 때는 양쪽에 같은 분류를 적용합니다. [진단 상태와 JSON 필드](README.md#diagnose-replay-outcomes)
+`--diagnose`는 공동 변경 기반 추천이 적중했는지, 부모 커밋의 추적 상태나 후보 경로 정책에 걸렸는지, 학습 이력이나 공동 변경 근거가 부족했는지, 기준을 통과하고도 순위에서 밀렸는지 집계합니다. `--details --json`을 함께 쓰면 회차별 원인을 확인할 수 있습니다. 유사 커밋 순위를 사용하면 가린 파일의 유사 커밋 점수와 추가 추천에 필요한 최솟값도 표시합니다. 추가 추천을 켰는데도 기준을 통과하지 못한 경우, 근거의 `failed_broader_thresholds`에서 추가 추천 기준 중 실패한 항목을 확인할 수 있습니다. 정책을 비교할 때는 양쪽에 같은 분류를 적용합니다. [진단 상태와 JSON 필드](README.md#diagnose-replay-outcomes)
 
 `hidden_evidence`에서 추천 개수 상한을 적용하기 전 순위와 공동 변경 근거를 확인할 수 있습니다. 어느 변경 경로와의 조합도 추천 기준을 충족하지 못하면 순위는 `null`이며, 통과에 가장 가까운 변경 경로와 미달한 기본 기준이 표시됩니다. 근거에는 공동 변경 횟수와 이전 커밋 ID가 포함됩니다. [Click 재현 예시](docs/benchmark.md#explain-the-two-gained-hits)
 
@@ -182,6 +182,8 @@ Markdown 비교 보고서에서 `--detail-outcome changed`를 지정하면 공�
 `git whatelse explain tests/test_parser.py --worktree`로 파일 하나를 확인할 수 있습니다. 기준 미달, 추천 개수 제한, 제외 패턴, 이미 수정 중인 파일 등을 구분하고, 이력이 있으면 공동 변경 횟수와 근거 커밋을 보여줍니다. 경로는 저장소 루트 기준이며 `--base REF`와 `--json`도 사용할 수 있습니다. [Click과 Prettier 재현 예시](README.md#explain-a-path)
 
 공동 변경이 없으면 터미널과 JSON의 `candidate_commits`에서 후보 자체가 조회 범위의 유효 커밋에 몇 번 등장했는지 확인할 수 있습니다. 0이면 해당 범위에 후보의 변경 이력이 없었다는 뜻입니다.
+
+`--broader`를 켜고도 후보가 기준에 미달하면 표시된 조합이 추가 추천 기준 중 어느 항목을 통과하지 못했는지 확인할 수 있습니다. JSON은 이를 `failed_broader_thresholds`에 기록합니다.
 
 `--all-triggers`를 더하면 변경 경로마다 후보와 함께 바뀐 횟수, 통과한 기준, 미달한 기본 기준, 근거 커밋을 확인할 수 있습니다. `--focus`를 함께 사용하면 지정한 변경 경로의 근거만 표시합니다. JSON 보고서에는 `trigger_details` 배열이 추가됩니다.
 
