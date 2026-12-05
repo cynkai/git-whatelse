@@ -25,6 +25,42 @@ def _write_wheel_fixture(wheel: Path) -> None:
 
 
 class VerifyDistributionsTests(unittest.TestCase):
+    def test_reports_incomplete_or_ambiguous_artifact_downloads(self) -> None:
+        with TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            wheel = directory / "git_whatelse-0.1.0-py3-none-any.whl"
+            extra = directory / "git_whatelse-0.2.0-py3-none-any.whl"
+            standalone = directory / "git-whatelse.pyz"
+            wheels = "Expected exactly one git_whatelse-*-py3-none-any.whl"
+
+            def check(message: str) -> None:
+                result = subprocess.run(
+                    [
+                        sys.executable,
+                        "-O",
+                        str(VERIFIER),
+                        str(directory),
+                        "--release-tag",
+                        "v0.1.0",
+                    ],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(message, result.stderr)
+                self.assertNotIn("Traceback", result.stderr)
+                self.assertEqual(result.stdout, "")
+
+            check(f"{wheels}, found 0.")
+            wheel.touch()
+            extra.touch()
+            check(f"{wheels}, found 2.")
+            extra.unlink()
+            check("Missing standalone file git-whatelse.pyz.")
+            standalone.touch()
+            check("Missing release checksum manifest SHA256SUMS.")
+
     def test_optimized_verifier_rejects_bad_checksums_and_wrong_version(self) -> None:
         with TemporaryDirectory() as temporary:
             directory = Path(temporary)

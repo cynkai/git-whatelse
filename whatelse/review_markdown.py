@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 import sys
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 
 from .analysis import BROADER_RANKING_LABELS, BroaderRanking, Suggestion
 from .review import Review
@@ -81,6 +81,16 @@ def commit_reference(oid: str, url: str | None) -> str:
     return code(oid) if url is None else f"[{oid[:12]}]({url}/commit/{oid})"
 
 
+def history_tip_line(
+    scope: str, tip: str | None, format_tip: Callable[[str], str] = str
+) -> str:
+    """Describe the commit that anchors the history used for review."""
+    if tip is None:
+        return "History tip unavailable."
+    label = "History tip (merge base)" if scope == "branch" else "History tip"
+    return f"{label} {format_tip(tip)}."
+
+
 def suggestion_lines(
     suggestions: Sequence[Suggestion], url: str | None, *, numbered: bool = False
 ) -> list[str]:
@@ -127,6 +137,10 @@ def render_review_markdown(
         (
             f"{len(review.changed)} {scope} {noun} · "
             f"{review.eligible_commits} eligible historical commits"
+        ),
+        "",
+        history_tip_line(
+            review.scope, review.history_tip, lambda tip: commit_reference(tip, url)
         ),
         "",
     ]

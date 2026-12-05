@@ -11,7 +11,7 @@
 Download the single-file CLI and run the built-in example. You need Python 3.10+ and Git 2.31+. The demo creates its own temporary repository and cleans it up when it finishes.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.52.0/git-whatelse.pyz
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.53.0/git-whatelse.pyz
 python3 git-whatelse.pyz demo
 ```
 
@@ -30,14 +30,14 @@ On your own repository, the evidence IDs open with `git show <id>`. The CLI read
 Install the Git subcommand with [uv](https://docs.astral.sh/uv/) or `pipx`. Git finds the installed `git-whatelse` executable on your PATH.
 
 ```sh
-uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.52.0'
+uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.53.0'
 ```
 
 For installation without an index, download the wheel from the release and install it locally. The release also provides `SHA256SUMS` for checking the wheel and the standalone executable.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.52.0/git_whatelse-0.52.0-py3-none-any.whl
-uv tool install --offline ./git_whatelse-0.52.0-py3-none-any.whl
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.53.0/git_whatelse-0.53.0-py3-none-any.whl
+uv tool install --offline ./git_whatelse-0.53.0-py3-none-any.whl
 ```
 
 | From a working tree | What you get |
@@ -411,7 +411,7 @@ git whatelse --base origin/main --markdown \
   --repository-url https://github.com/OWNER/REPO > whatelse-review.md
 ```
 
-Use the HTTPS web URL of a GitHub or GitHub Enterprise repository to include clickable commit evidence. A `github.com` HTTPS clone URL ending in `.git` also works. Omit `--repository-url` to print full commit IDs you can look up locally. The command writes UTF-8 Markdown to standard output, ready to paste into a pull request or review note. It also works with staged edits and `--worktree`. Run `git whatelse demo --markdown` for an example.
+The report identifies the commit used to start the history scan. For a branch review, this is the merge base. For staged and working-tree reviews, it is the recorded HEAD. Use the HTTPS web URL of a GitHub or GitHub Enterprise repository to link this commit and the supporting evidence. A `github.com` HTTPS clone URL ending in `.git` also works. Omit `--repository-url` to print full commit IDs you can look up locally. The command writes UTF-8 Markdown to standard output, ready to paste into a pull request or review note. Run `git whatelse demo --markdown` for an example.
 
 ## Share a replay report as Markdown
 
@@ -457,7 +457,7 @@ Add the hook to `.pre-commit-config.yaml` to print the review before every commi
 ```yaml
 repos:
   - repo: https://github.com/cynkai/git-whatelse
-    rev: v0.52.0
+    rev: v0.53.0
     hooks:
       - id: git-whatelse
 ```
@@ -495,7 +495,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: cynkai/git-whatelse@v0.52.0
+      - uses: cynkai/git-whatelse@v0.53.0
         id: whatelse
 ```
 
@@ -521,7 +521,7 @@ In the checkout step, set `ref: ${{ github.event.pull_request.head.sha || github
 If the checkout step sets `path: source`, set `working-directory: source` on Git Whatelse. Use the checkout root relative to the workflow workspace. Focus patterns, candidate policy paths and suggested paths are relative to the selected repository. [GitHub checkout path examples](https://github.com/actions/checkout#checkout-multiple-repos-side-by-side)
 
 ```yaml
-      - uses: cynkai/git-whatelse@v0.52.0
+      - uses: cynkai/git-whatelse@v0.53.0
         with:
           working-directory: source
 ```
@@ -533,7 +533,7 @@ For a checkout of another repository, also supply `base` from that checkout and 
 Save a proposed policy such as `{"include-suggestions":["tests/**"]}` in `.github/whatelse-tests.json` in the checkout and pass its path to the Action.
 
 ```yaml
-      - uses: cynkai/git-whatelse@v0.52.0
+      - uses: cynkai/git-whatelse@v0.53.0
         id: whatelse
         with:
           compare-policies: '[".github/whatelse-tests.json"]'

@@ -377,6 +377,7 @@ class ActionSummaryTests(unittest.TestCase):
             )
             # A different policy with the same label exposes wrong-directory reads.
             (workspace / "candidate.json").write_text("{}", encoding="utf-8")
+            (checkout / "src" / "candidate.json").write_text("{}", encoding="utf-8")
             summary = workspace / "summary.md"
             output = workspace / "output.txt"
             env.update(
@@ -387,12 +388,21 @@ class ActionSummaryTests(unittest.TestCase):
                 GITHUB_OUTPUT=str(output),
                 WHATELSE_COMPARE_POLICIES='["candidate.json"]',
             )
-            for working_directory, github_workspace, cwd in (
-                ("app source", workspace, workspace),
-                (".", checkout, workspace),
-                ("", workspace, checkout),
+            for working_directory, github_workspace, cwd, git_env in (
+                ("app source", workspace, workspace, {}),
+                (".", checkout, workspace, {}),
+                ("", workspace, checkout, {}),
+                ("", workspace, checkout / "src", {}),
+                (
+                    "",
+                    workspace,
+                    checkout / "src",
+                    {"GIT_DIR": "../.git", "GIT_WORK_TREE": ".."},
+                ),
             ):
-                with self.subTest(working_directory=working_directory):
+                with self.subTest(
+                    working_directory=working_directory, cwd=cwd, git_env=git_env
+                ):
                     summary.write_text("", encoding="utf-8")
                     output.write_text("", encoding="utf-8")
                     result = subprocess.run(
@@ -400,6 +410,7 @@ class ActionSummaryTests(unittest.TestCase):
                         cwd=cwd,
                         env={
                             **env,
+                            **git_env,
                             "WHATELSE_WORKING_DIRECTORY": working_directory,
                             "GITHUB_WORKSPACE": str(github_workspace),
                         },
@@ -417,6 +428,10 @@ class ActionSummaryTests(unittest.TestCase):
                     )
                     comparison = json.loads(records["policy-comparison"])
                     self.assertTrue(comparison["changed"])
+                    self.assertEqual(
+                        comparison["candidates"][0]["comparison_policy"],
+                        "candidate.json",
+                    )
                     self.assertEqual(
                         comparison["candidates"][0]["removed"], ["tests/test_parser.py"]
                     )

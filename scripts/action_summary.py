@@ -219,10 +219,9 @@ def input_strings(value: str, name: str, *, items: str = "strings") -> list[str]
     return patterns
 
 
-def comparison_paths(value: str) -> list[str]:
+def comparison_paths(value: str, root: Path) -> list[str]:
     """Validate candidate labels without reading policy data outside the checkout."""
     names = input_strings(value, "compare-policies", items="file names")
-    root = Path.cwd().resolve()
     paths: list[str] = []
     for name in names:
         parts = name.split("/")
@@ -389,12 +388,14 @@ def review_action() -> int:
             f"--repository-url={url}",
             f"--base={base}",
         ]
-        command.extend(
-            f"--compare-policy={name}"
-            for name in comparison_paths(
-                os.environ.get("WHATELSE_COMPARE_POLICIES", "")
+        comparison_policy_root = None
+        candidate_paths = os.environ.get("WHATELSE_COMPARE_POLICIES", "")
+        if candidate_paths:
+            comparison_policy_root = Repository.discover().root.resolve()
+            command.extend(
+                f"--compare-policy={name}"
+                for name in comparison_paths(candidate_paths, comparison_policy_root)
             )
-        )
         for flag in ("broader", "follow-renames"):
             value = os.environ.get("WHATELSE_" + flag.upper().replace("-", "_"), "")
             if value not in ("", "true", "false"):
@@ -454,7 +455,10 @@ def review_action() -> int:
             )
             raise ValueError(message)
         status = cli_main(
-            command, markdown_writer=append_review, comparison_writer=append_comparison
+            command,
+            markdown_writer=append_review,
+            comparison_writer=append_comparison,
+            comparison_policy_root=comparison_policy_root,
         )
         if status == 2:
             explain_incomplete_checkout(base, use_config=use_config != "false")
