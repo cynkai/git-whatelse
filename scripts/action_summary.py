@@ -19,7 +19,11 @@ from whatelse.cli import main as cli_main
 from whatelse.repository import GitError, PartialClonePolicyError, Repository
 from whatelse.review import Review
 from whatelse.review_comparison import CandidateReview, ReviewComparison
-from whatelse.review_markdown import code, history_tip_line, normalize_repository_url
+from whatelse.review_markdown import (
+    code,
+    normalize_repository_url,
+    review_revision_lines,
+)
 
 MAX_STEP_SUMMARY_BYTES: Final = 1024 * 1024
 MAX_ACTION_OUTPUT_BYTES: Final = 1024 * 1024
@@ -160,7 +164,9 @@ def _append_step_summary(
     )
     if review.shallow:
         notice += " Shallow clone. The available history limits the evidence."
-    notice += " " + history_tip_line(review.scope, review.history_tip)
+    notice += " " + " ".join(
+        review_revision_lines(review.scope, review.history_tip, review.reviewed_head)
+    )
     print(f"git whatelse action: {notice}", file=sys.stderr)
     heading = "\n\n### Git Whatelse\n\n" if existing_bytes else "### Git Whatelse\n\n"
     notice_markdown = heading + notice + "\n"
@@ -318,23 +324,24 @@ def main() -> int:
         return 2
 
 
-def explain_incomplete_checkout(base: str, *, use_config: bool) -> None:
+def explain_incomplete_checkout(base: str, *, head: str, use_config: bool) -> None:
     """Add checkout guidance when the failed review lacks local Git data."""
     try:
         repo = Repository.discover()
+        head_oid = repo.resolve_revision(head) if head else None
         shallow = repo.shallow()
     except GitError:
         return
     merge_base: str | None = None
     if shallow:
         try:
-            merge_base = repo.merge_base(base)
+            merge_base = repo.merge_base(base, head_oid=head_oid)
         except GitError:
             print(
                 "git whatelse action: This checkout is shallow and Git could not resolve "
                 "a common ancestor with the base input. Set fetch-depth: 0 on "
                 "actions/checkout for this checkout, and verify base names an available "
-                "commit or ref.",
+                "commit or ref, along with any explicit head input.",
                 file=sys.stderr,
             )
             return
@@ -357,11 +364,11 @@ def explain_incomplete_checkout(base: str, *, use_config: bool) -> None:
                 return
     try:
         if merge_base is None:
-            merge_base = repo.merge_base(base)
+            merge_base = repo.merge_base(base, head_oid=head_oid)
     except GitError:
         return
     try:
-        _ = repo.branch_changes(merge_base)
+        _ = repo.branch_changes(merge_base, head_oid=head_oid)
     except GitError:
         print(
             "git whatelse action: This partial checkout could not read the Git trees "
@@ -390,6 +397,9 @@ def review_action() -> int:
             f"--repository-url={url}",
             f"--base={base}",
         ]
+        head = os.environ.get("WHATELSE_HEAD", "")
+        if head:
+            command.append(f"--head={head}")
         comparison_policy_root = None
         candidate_paths = os.environ.get("WHATELSE_COMPARE_POLICIES", "")
         if candidate_paths:
@@ -463,7 +473,9 @@ def review_action() -> int:
             comparison_policy_root=comparison_policy_root,
         )
         if status == 2:
-            explain_incomplete_checkout(base, use_config=use_config != "false")
+            explain_incomplete_checkout(
+                base, head=head, use_config=use_config != "false"
+            )
         return status
     except (OSError, ValueError, KeyError, GitError) as error:
         print(f"git whatelse action: {str(error)!a}", file=sys.stderr)
