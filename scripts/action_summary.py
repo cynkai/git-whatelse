@@ -125,6 +125,7 @@ def _append_outputs(
         _append_step_summary(
             summary, markdown, review, candidates, has_outputs=output is not None
         )
+        summary.flush()
         if output is not None:
             output.write(output_bytes)
 
