@@ -19,7 +19,9 @@ from .analysis import (
     BROADER_MIN_CONFIDENCE,
     BROADER_MIN_SIMILARITY,
     BROADER_MIN_SUPPORT,
+    BROADER_RANKING_LABELS,
     BROADER_RANKINGS,
+    DEFAULT_BROADER_RANKING,
     Settings,
     Suggestion,
     TriggerExplanation,
@@ -214,7 +216,7 @@ def print_explanation(
         report_settings = asdict(settings)
         if not settings.include_suggestions:
             del report_settings["include_suggestions"]
-        if settings.broader_ranking == "pair-confidence":
+        if settings.broader_ranking == DEFAULT_BROADER_RANKING:
             del report_settings["broader_ranking"]
         report_outcome = asdict(result)
         if not all_triggers:
@@ -410,8 +412,8 @@ def make_parser() -> argparse.ArgumentParser:
     ranking.add_argument(
         "--broader-ranking",
         choices=BROADER_RANKINGS,
-        help="select and order broader suggestions by their strongest pair "
-        "(pair-confidence, default) or by similar earlier commits (similar-commits)",
+        help="select and order broader suggestions by similar earlier commits "
+        "(similar-commits, default) or by their strongest pair (pair-confidence)",
     )
     ranking.add_argument(
         "--no-config",
@@ -728,7 +730,7 @@ def show_config(policy: Policy, source: str | None, *, as_json: bool) -> None:
     settings = {key.replace("_", "-"): value for key, value in asdict(policy).items()}
     if not policy.include_suggestions:
         del settings["include-suggestions"]
-    if policy.broader_ranking == "pair-confidence":
+    if policy.broader_ranking == DEFAULT_BROADER_RANKING:
         del settings["broader-ranking"]
     if as_json:
         print(json.dumps({"source": source, "settings": settings}, indent=2))
@@ -957,7 +959,7 @@ def _run(
             report["exclude_suggestions"] = policy.exclude_suggestions
         if policy.include_suggestions:
             report["include_suggestions"] = policy.include_suggestions
-        if policy.broader and policy.broader_ranking != "pair-confidence":
+        if policy.broader and policy.broader_ranking != DEFAULT_BROADER_RANKING:
             report["broader_ranking"] = policy.broader_ranking
         print(json.dumps(report, indent=2))
     else:
@@ -972,6 +974,7 @@ def _run(
             print(
                 f"Suggestion inclusion patterns applied  {len(policy.include_suggestions)}"
             )
-        if policy.broader and policy.broader_ranking == "similar-commits":
-            print("Broader suggestions are ranked by similar earlier commits.")
+        if policy.broader and policy.broader_ranking != DEFAULT_BROADER_RANKING:
+            label = BROADER_RANKING_LABELS[policy.broader_ranking]
+            print(f"Broader suggestions are ranked by {label}.")
     return 0

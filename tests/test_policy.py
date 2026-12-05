@@ -47,7 +47,7 @@ class PolicyTests(unittest.TestCase):
             follow_renames=True,
             exclude_suggestions=("docs/**",),
             include_suggestions=("src/**",),
-            broader_ranking="similar-commits",
+            broader_ranking="pair-confidence",
         )
         policy = parse_comparison(b"{}", baseline)
         self.assertEqual(policy, baseline)
@@ -96,18 +96,18 @@ class PolicyTests(unittest.TestCase):
 
     def test_comparison_can_switch_only_the_broader_ranking(self) -> None:
         baseline = Policy(top=7, broader=True, exclude_suggestions=("docs/**",))
-        similar = parse_comparison(b'{"broader-ranking":"similar-commits"}', baseline)
+        pair = parse_comparison(b'{"broader-ranking":"pair-confidence"}', baseline)
         self.assertEqual(
-            similar,
+            pair,
             Policy(
                 top=7,
                 broader=True,
                 exclude_suggestions=("docs/**",),
-                broader_ranking="similar-commits",
+                broader_ranking="pair-confidence",
             ),
         )
         self.assertEqual(
-            parse_comparison(b'{"broader-ranking":"pair-confidence"}', similar),
+            parse_comparison(b'{"broader-ranking":"similar-commits"}', pair),
             baseline,
         )
 
@@ -270,15 +270,16 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(parse(b'{"min-confidence": 1}').min_confidence, 1)
         self.assertEqual(parse(b'{"top": 1}').history, 500)
 
-    def test_broader_ranking_defaults_to_pair_confidence_and_reaches_settings(
+    def test_broader_ranking_defaults_to_similar_commits_and_reaches_settings(
         self,
     ) -> None:
-        self.assertEqual(Policy().broader_ranking, "pair-confidence")
-        self.assertEqual(parse(b'{"broader-ranking":"pair-confidence"}'), Policy())
-        policy = parse(b'{"broader":true,"broader-ranking":"similar-commits"}')
+        self.assertEqual(Policy().broader_ranking, "similar-commits")
+        self.assertEqual(Settings().broader_ranking, "similar-commits")
+        self.assertEqual(parse(b'{"broader-ranking":"similar-commits"}'), Policy())
+        policy = parse(b'{"broader":true,"broader-ranking":"pair-confidence"}')
         self.assertEqual(
             policy.settings(),
-            Settings(broader=True, broader_ranking="similar-commits"),
+            Settings(broader=True, broader_ranking="pair-confidence"),
         )
 
     def test_broader_ranking_accepts_only_the_named_rankings(self) -> None:

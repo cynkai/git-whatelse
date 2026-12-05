@@ -8,7 +8,14 @@ from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Literal
 
-from .analysis import BROADER_MIN_SIMILARITY, ReplayStatus, ReplayTopPoint
+from .analysis import (
+    BROADER_MIN_SIMILARITY,
+    BROADER_RANKING_LABELS,
+    DEFAULT_BROADER_RANKING,
+    BroaderRanking,
+    ReplayStatus,
+    ReplayTopPoint,
+)
 from .policy import Policy
 from .replay_comparison import ReplayComparison
 from .replay_run import ReplayAxis, ReplayProfile
@@ -218,11 +225,14 @@ def _comparison_json(comparison: ReplayComparison) -> dict[str, object]:
     return report
 
 
-def _similar_broader(result: PolicyComparisons) -> bool:
-    """Say when a paired option comparison ranks broader suggestions by similarity."""
-    return result.policies[0].broader_ranking == "similar-commits" and any(
+def _broader_ranking(result: PolicyComparisons) -> BroaderRanking | None:
+    """Name a paired option comparison's broader ranking unless it is the default."""
+    ranking = result.policies[0].broader_ranking
+    if ranking == DEFAULT_BROADER_RANKING or not any(
         profile.broader for profile in result.profiles
-    )
+    ):
+        return None
+    return ranking
 
 
 def _profile_json(
@@ -252,7 +262,9 @@ def print_comparisons(result: PolicyComparisons, options: ReplayOptions) -> None
         if not any(item.include_suggestions for item in result.policies):
             for item in settings:
                 del item["include_suggestions"]
-        if all(item.broader_ranking == "pair-confidence" for item in result.policies):
+        if all(
+            item.broader_ranking == DEFAULT_BROADER_RANKING for item in result.policies
+        ):
             for item in settings:
                 del item["broader_ranking"]
         context = {
@@ -335,8 +347,8 @@ def print_comparisons(result: PolicyComparisons, options: ReplayOptions) -> None
                     report["exclude_suggestions"] = policy.exclude_suggestions
                 if policy.include_suggestions:
                     report["include_suggestions"] = policy.include_suggestions
-                if _similar_broader(result):
-                    report["broader_ranking"] = policy.broader_ranking
+                if (ranking := _broader_ranking(result)) is not None:
+                    report["broader_ranking"] = ranking
         if options.focus_patterns:
             report["focus_patterns"] = list(options.focus_patterns)
         if options.focus_triggers:
@@ -349,8 +361,10 @@ def print_comparisons(result: PolicyComparisons, options: ReplayOptions) -> None
         print(json.dumps(report, indent=2))
     else:
         show_trial_filters(options)
-        if not options.compare_policies and _similar_broader(result):
-            print("Broader suggestions are ranked by similar earlier commits.")
+        ranking = None if options.compare_policies else _broader_ranking(result)
+        if ranking is not None:
+            label = BROADER_RANKING_LABELS[ranking]
+            print(f"Broader suggestions are ranked by {label}.")
         if len(options.compare_policies) > 1:
             show_policies(result, options)
         else:

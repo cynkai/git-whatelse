@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from .analysis import BROADER_RANKING_LABELS, DEFAULT_BROADER_RANKING
 from .policy import Policy
 from .replay_comparison import (
     ReplayComparison,
@@ -36,8 +37,9 @@ def _settings_lines(policy: Policy, profile: ReplayProfile) -> list[str]:
         (
             f"Broader suggestions {'on' if profile.broader else 'off'}"
             + (
-                " (ranked by similar earlier commits)"
-                if profile.broader and policy.broader_ranking == "similar-commits"
+                f" (ranked by {BROADER_RANKING_LABELS[policy.broader_ranking]})"
+                if profile.broader
+                and policy.broader_ranking != DEFAULT_BROADER_RANKING
                 else ""
             )
             + f", tracked paths only {'on' if profile.tracked_only else 'off'} "

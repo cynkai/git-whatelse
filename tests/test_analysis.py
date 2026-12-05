@@ -21,6 +21,19 @@ from whatelse.analysis import (
 )
 
 
+def similarity_score(
+    history: list[Commit],
+    settings: Settings,
+    changed: set[str],
+    path: str,
+    triggers: set[str] | None = None,
+) -> float | None:
+    """Return the similar-commit score an explanation should report for path."""
+    index = analysis._index_history(history, settings)
+    scoring = changed if triggers is None else triggers
+    return index.similarity(changed, scoring).get(path)
+
+
 def history_of(*rows: str) -> list[Commit]:
     return [
         Commit(f"{index:040x}", frozenset(row.split()))
@@ -207,9 +220,12 @@ class RankingTests(unittest.TestCase):
             "x",
         )
         strict = rank(history, {"a"}, None, Settings())
-        result = rank(history, {"a"}, None, Settings(broader=True, top=2))
+        pair = Settings(broader=True, top=2, broader_ranking="pair-confidence")
+        result = rank(history, {"a"}, None, pair)
+        similar = rank(history, {"a"}, None, Settings(broader=True, top=2))
 
         self.assertEqual(result[:1], strict)
+        self.assertEqual(similar[:1], strict)
         self.assertEqual(
             [(row.path, row.broader) for row in result],
             [
@@ -218,6 +234,12 @@ class RankingTests(unittest.TestCase):
             ],
         )
         self.assertEqual(result[1].evidence, (history[0].oid, history[1].oid))
+        # Both pairs have 40% confidence. Alpha changed with a in smaller commits.
+        self.assertEqual(
+            [(row.path, row.broader) for row in similar],
+            [("strong", False), ("alpha", True)],
+        )
+        self.assertEqual(similar[1].evidence, (history[3].oid, history[4].oid))
 
     def test_broader_excludes_untracked_and_deduplicates_across_triggers(self) -> None:
         history = history_of(
@@ -249,12 +271,21 @@ class RankingTests(unittest.TestCase):
             *("a lock",) * 8,
             *("lock",) * 9,
         )
-        result = rank(history, {"a"}, None, Settings(broader=True))
+        pair = Settings(broader=True, broader_ranking="pair-confidence")
+        result = rank(history, {"a"}, None, pair)
+        similar = rank(history, {"a"}, None, Settings(broader=True))
 
         self.assertEqual([(row.path, row.together) for row in result], [("good", 3)])
+        # Small commits lift low above the similar-commit floor at 18% confidence.
+        # A single joint change never qualifies.
         self.assertEqual(
-            rank(history, {"a"}, None, Settings(broader=True, min_lift=2)), []
+            [(row.path, row.together) for row in similar], [("good", 3), ("low", 2)]
         )
+        for settings in (pair, Settings(broader=True)):
+            with self.subTest(ranking=settings.broader_ranking):
+                self.assertEqual(
+                    rank(history, {"a"}, None, replace(settings, min_lift=2)), []
+                )
 
     def test_similar_commit_scores_weight_overlap_and_commit_size(self) -> None:
         history = history_of("a b c", "a x", "b x y z", "c")
@@ -286,8 +317,10 @@ class RankingTests(unittest.TestCase):
         )
         changed = {"a", "b", "c"}
         similar = Settings(broader=True, broader_ranking="similar-commits")
+        pair = replace(similar, broader_ranking="pair-confidence")
 
-        pair_result = rank(history, changed, None, Settings(broader=True))
+        self.assertEqual(similar, Settings(broader=True))
+        pair_result = rank(history, changed, None, pair)
         similar_result = rank(history, changed, None, similar)
 
         self.assertEqual(
@@ -317,9 +350,7 @@ class RankingTests(unittest.TestCase):
         self.assertLess(rejected.similarity, BROADER_MIN_SIMILARITY)
         self.assertEqual(rejected.failed_thresholds, ("min-confidence",))
         self.assertEqual(rejected.failed_broader_thresholds, ("min-similarity",))
-        pair_explanation = explain(
-            history, changed, candidates, Settings(broader=True), "both"
-        )
+        pair_explanation = explain(history, changed, candidates, pair, "both")
         self.assertIsNone(pair_explanation.similarity)
 
     def test_similar_commit_ranking_orders_broader_candidates_by_score(self) -> None:
@@ -332,7 +363,8 @@ class RankingTests(unittest.TestCase):
             *("noise",) * 4,
         )
         changed = {"a", "b"}
-        pair_order = rank(history, changed, None, Settings(broader=True, top=2))
+        pair = Settings(broader=True, top=2, broader_ranking="pair-confidence")
+        pair_order = rank(history, changed, None, pair)
         similar = Settings(broader=True, top=2, broader_ranking="similar-commits")
         similar_order = rank(history, changed, None, similar)
 
@@ -527,7 +559,15 @@ class ExplanationTests(unittest.TestCase):
         self.assertTrue(
             all(not row.failed_broader_thresholds for row in strict.trigger_details)
         )
-        self.assertEqual(replace(strict, trigger_details=None), original)
+        # Turning broader suggestions off leaves the primary winner unchanged.
+        # Only the broader similar-commit score disappears.
+        self.assertEqual(
+            original.similarity,
+            similarity_score(history, settings, changed, "candidate"),
+        )
+        self.assertEqual(
+            replace(strict, trigger_details=None), replace(original, similarity=None)
+        )
 
     def test_trigger_details_respect_focus_without_changing_any_overall_outcome(
         self,
@@ -647,11 +687,12 @@ class ExplanationTests(unittest.TestCase):
             [("strong", False), ("weak", True)],
         )
         for position, item in enumerate(focused, 1):
+            score = similarity_score(history, settings, changed, item.path, triggers)
             self.assertEqual(
                 explain(
                     history, changed, candidates, settings, item.path, triggers=triggers
                 ),
-                Explanation("recommended", item, position),
+                Explanation("recommended", item, position, similarity=score),
             )
         self.assertEqual(
             explain(
@@ -662,7 +703,14 @@ class ExplanationTests(unittest.TestCase):
                 "weak",
                 triggers=triggers,
             ),
-            Explanation("outside_top", focused[1], qualified_rank=2),
+            Explanation(
+                "outside_top",
+                focused[1],
+                qualified_rank=2,
+                similarity=similarity_score(
+                    history, settings, changed, "weak", triggers
+                ),
+            ),
         )
         self.assertEqual(
             explain(history, changed, candidates, settings, "other", triggers=triggers),
@@ -808,13 +856,19 @@ class ExplanationTests(unittest.TestCase):
         self.assertTrue(supplemental.broader)
 
         result = explain(history, changed, candidates, settings, "supplemental")
+        score = similarity_score(history, settings, changed, "supplemental")
 
-        self.assertEqual(result, Explanation("recommended", supplemental, 2))
+        self.assertIsNotNone(score)
+        self.assertEqual(
+            result, Explanation("recommended", supplemental, 2, similarity=score)
+        )
         self.assertEqual(
             explain(
                 history, changed, candidates, replace(settings, top=1), "supplemental"
             ),
-            Explanation("outside_top", supplemental, qualified_rank=2),
+            Explanation(
+                "outside_top", supplemental, qualified_rank=2, similarity=score
+            ),
         )
         rejected = explain(history, changed, candidates, Settings(), "supplemental")
         self.assertEqual(rejected.status, "below_threshold")
@@ -1119,6 +1173,12 @@ class ReplayTests(unittest.TestCase):
             ("below_threshold", ("a visible", "noise"), Settings(broader=True)),
             (
                 "below_threshold",
+                ("a visible",) * 2 + ("visible",) * 9 + ("noise",),
+                Settings(broader=True, min_lift=0, broader_ranking="pair-confidence"),
+            ),
+            # The same 18% pair passes the similar-commit floor via small commits.
+            (
+                "recommended",
                 ("a visible",) * 2 + ("visible",) * 9 + ("noise",),
                 Settings(broader=True, min_lift=0),
             ),

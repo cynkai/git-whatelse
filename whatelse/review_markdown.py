@@ -6,7 +6,12 @@ import re
 import sys
 from collections.abc import Iterable, Sequence
 
-from .analysis import BroaderRanking, Suggestion
+from .analysis import (
+    BROADER_RANKING_LABELS,
+    DEFAULT_BROADER_RANKING,
+    BroaderRanking,
+    Suggestion,
+)
 from .review import Review
 
 
@@ -142,8 +147,9 @@ def render_review_markdown(
         lines.extend(
             [f"Excluding suggestions matching {len(exclude_suggestions)} {noun}.", ""]
         )
-    if broader_ranking == "similar-commits":
-        lines.extend(["Broader suggestions are ranked by similar earlier commits.", ""])
+    if broader_ranking is not None and broader_ranking != DEFAULT_BROADER_RANKING:
+        label = BROADER_RANKING_LABELS[broader_ranking]
+        lines.extend([f"Broader suggestions are ranked by {label}.", ""])
     if review.focus_patterns:
         count = len(review.focus_paths or [])
         noun = "path" if count == 1 else "paths"

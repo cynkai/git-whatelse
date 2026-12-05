@@ -8,7 +8,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TypeAlias
 
-from .analysis import BROADER_RANKINGS, BroaderRanking, Settings
+from .analysis import (
+    BROADER_RANKINGS,
+    DEFAULT_BROADER_RANKING,
+    BroaderRanking,
+    Settings,
+)
 from .path_patterns import PathPatternError, validate_patterns
 from .repository import read_policy_file
 
@@ -33,7 +38,7 @@ class Policy:
     follow_renames: bool = False
     exclude_suggestions: tuple[str, ...] = ()
     include_suggestions: tuple[str, ...] = ()
-    broader_ranking: BroaderRanking = "pair-confidence"
+    broader_ranking: BroaderRanking = DEFAULT_BROADER_RANKING
 
     def settings(self) -> Settings:
         return Settings(

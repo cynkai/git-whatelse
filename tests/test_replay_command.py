@@ -252,7 +252,7 @@ class ReplaySampleReportingTests(unittest.TestCase):
                 broader=True,
                 include_suggestions=("src/**",),
                 exclude_suggestions=("src/generated/**",),
-                broader_ranking="similar-commits",
+                broader_ranking="pair-confidence",
             )
             expected = {
                 "top": 2,
@@ -263,7 +263,7 @@ class ReplaySampleReportingTests(unittest.TestCase):
                 "broader": True,
                 "include_suggestions": ["src/**"],
                 "exclude_suggestions": ["src/generated/**"],
-                "broader_ranking": "similar-commits",
+                "broader_ranking": "pair-confidence",
             }
             for axis in (
                 None,
