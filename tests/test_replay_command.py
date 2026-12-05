@@ -5,10 +5,12 @@ import json
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import replace
+from unittest.mock import patch
 
-from whatelse.demo import demo_environment, demo_repository
+from whatelse.demo import _git, demo_environment, demo_repository
 from whatelse.policy import Policy
 from whatelse.replay_command import print_replay
+from whatelse.replay_comparison import ReplayComparisonError
 from whatelse.replay_policies import ReplayOptions
 from whatelse.repository import Repository
 
@@ -188,6 +190,54 @@ class ReplayCriteriaTests(unittest.TestCase):
 
 
 class ReplaySampleReportingTests(unittest.TestCase):
+    def test_text_reports_resolved_history_once_for_each_replay_shape(self) -> None:
+        with demo_repository() as root:
+            repo = Repository.discover(root, env=demo_environment())
+            tip = repo.resolve_revision("HEAD^")
+            proposals = (root / "same.json", root / "strict.json")
+            proposals[0].write_text("{}", encoding="utf-8")
+            proposals[1].write_text('{"min-support":10}', encoding="utf-8")
+            defaults = replace(_options(), revision="HEAD^", trials=2)
+            for options in (
+                replace(defaults, compare=None),
+                defaults,
+                replace(defaults, compare=None, compare_policies=proposals),
+            ):
+                with self.subTest(options=options):
+                    status, report, diagnostic = _render(
+                        repo, options, Policy(history=4)
+                    )
+                    self.assertEqual((status, diagnostic), (0, ""))
+                    history = f"History tip {tip} (4 historical commits)."
+                    self.assertEqual(report.splitlines().count(history), 1)
+
+    def test_unborn_text_reports_unavailable_history(self) -> None:
+        with demo_repository() as root:
+            env = demo_environment()
+            _git(root, env, "symbolic-ref", "HEAD", "refs/heads/unborn")
+            repo = Repository.discover(root, env=env)
+            status, report, diagnostic = _render(
+                repo, replace(_options(), compare=None)
+            )
+        self.assertEqual((status, diagnostic), (0, ""))
+        history = "History tip unavailable (0 historical commits)."
+        self.assertEqual(report.splitlines().count(history), 1)
+
+    def test_invalid_pair_does_not_print_a_history_header(self) -> None:
+        stdout = io.StringIO()
+        with demo_repository() as root:
+            repo = Repository.discover(root, env=demo_environment())
+            with (
+                redirect_stdout(stdout),
+                patch(
+                    "whatelse.replay_command.compare_replays",
+                    side_effect=ReplayComparisonError("The trial samples differ."),
+                ),
+                self.assertRaises(ReplayComparisonError),
+            ):
+                print_replay(repo, Policy(), None, _options())
+        self.assertEqual(stdout.getvalue(), "")
+
     def test_json_records_effective_ranking_settings_for_single_and_axis_replay(
         self,
     ) -> None:

@@ -38,6 +38,13 @@ def show_replay(result: Replay, top: int) -> None:
     )
 
 
+def _show_text_history(tip: str | None, count: int) -> None:
+    """Print the replay's resolved commit and loaded history count."""
+    history = f"History tip {tip}" if tip is not None else "History tip unavailable"
+    noun = "commit" if count == 1 else "commits"
+    print(f"{history} ({count} historical {noun}).")
+
+
 def _criteria_exit_code(result: PolicyComparisons, options: ReplayOptions) -> int:
     """Use the same criteria evaluation as the archived report."""
     criteria = evaluate_criteria(result, options)
@@ -121,6 +128,8 @@ def print_replay(
         if options.as_markdown:
             write_markdown(render_replay_comparison_markdown(report, options))
         else:
+            if not options.as_json:
+                _show_text_history(tip, history_commits)
             print_comparisons(report, options)
         return _criteria_exit_code(report, options)
     score = scores[0]
@@ -200,6 +209,7 @@ def print_replay(
             )
         )
     else:
+        _show_text_history(tip, history_commits)
         show_trial_filters(options)
         if options.follow_renames:
             print("Training follows exact renames recorded before each trial.")
