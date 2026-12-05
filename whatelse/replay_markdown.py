@@ -13,7 +13,13 @@ from .analysis import (
 )
 from .policy import Policy
 from .replay_markdown_details import replay_details_lines
-from .replay_policies import REPLAY_STATUS_LABELS, ReplayOptions, fraction
+from .replay_policies import (
+    REPLAY_STATUS_LABELS,
+    ReplayCriteria,
+    ReplayOptions,
+    evaluate_criteria,
+    fraction,
+)
 from .review_markdown import code, commit_reference, normalize_repository_url, table
 
 
@@ -89,6 +95,26 @@ def diagnostics_lines(
             ),
         ),
     ]
+
+
+def criteria_lines(criteria: ReplayCriteria | None) -> list[str]:
+    """Render an acceptance verdict and its configured limits when supplied."""
+    if criteria is None:
+        return []
+    verdict = "Passed" if criteria.passed else "Failed"
+    if not criteria.evaluated:
+        verdict = "Not evaluated (insufficient sample)"
+    lines = ["", "#### Acceptance criteria", "", verdict, ""]
+    for label, limit in (
+        ("Minimum trials", criteria.min_trials),
+        ("Minimum net hits", criteria.min_net_hits),
+        ("Maximum lost hits", criteria.max_lost_hits),
+    ):
+        if limit is not None:
+            lines.append(f"- {label} {limit}")
+    for failure in criteria.failures:
+        lines.extend(["", code(failure)])
+    return lines
 
 
 def top_curve_lines(
@@ -223,4 +249,5 @@ def render_replay_markdown(
         lines.extend(
             replay_details_lines(score.details, diagnose=options.diagnose, url=url)
         )
+    lines.extend(criteria_lines(evaluate_criteria(options, score.trials)))
     return "\n".join(lines) + "\n"

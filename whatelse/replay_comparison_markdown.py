@@ -11,6 +11,7 @@ from .replay_comparison import (
     ReplayTrialGroup,
 )
 from .replay_markdown import (
+    criteria_lines,
     diagnostics_lines,
     replay_context_lines,
     table,
@@ -404,19 +405,7 @@ def render_replay_comparison_markdown(
             )
         if options.details and comparison.details is not None:
             lines.extend(_trial_details_lines(comparison, options))
-    criteria = evaluate_criteria(result, options)
-    if criteria is not None:
-        verdict = "Passed" if criteria.passed else "Failed"
-        if not criteria.evaluated:
-            verdict = "Not evaluated (insufficient sample)"
-        lines.extend(["", "#### Acceptance criteria", "", verdict, ""])
-        for label, limit in (
-            ("Minimum trials", criteria.min_trials),
-            ("Minimum net hits", criteria.min_net_hits),
-            ("Maximum lost hits", criteria.max_lost_hits),
-        ):
-            if limit is not None:
-                lines.append(f"- {label} {limit}")
-        for failure in criteria.failures:
-            lines.extend(["", code(failure)])
+    lines.extend(
+        criteria_lines(evaluate_criteria(options, first.trials, result.comparisons))
+    )
     return "\n".join(lines).rstrip() + "\n"

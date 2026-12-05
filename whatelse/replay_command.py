@@ -14,6 +14,7 @@ from .replay_comparison_markdown import render_replay_comparison_markdown
 from .replay_markdown import render_replay_markdown
 from .replay_policies import (
     PolicyComparisons,
+    ReplayCriteria,
     ReplayOptions,
     evaluate_criteria,
     fraction,
@@ -47,9 +48,8 @@ def _show_text_history(tip: str | None, count: int) -> None:
     print(f"{history} ({count} historical {noun}).")
 
 
-def _criteria_exit_code(result: PolicyComparisons, options: ReplayOptions) -> int:
+def _criteria_exit_code(criteria: ReplayCriteria | None) -> int:
     """Use the same criteria evaluation as the archived report."""
-    criteria = evaluate_criteria(result, options)
     if criteria is None:
         return 0
     sys.stdout.flush()
@@ -133,8 +133,11 @@ def print_replay(
             if not options.as_json:
                 _show_text_history(tip, history_commits)
             print_comparisons(report, options)
-        return _criteria_exit_code(report, options)
+        return _criteria_exit_code(
+            evaluate_criteria(options, comparisons[0].trials, comparisons)
+        )
     score = scores[0]
+    criteria = evaluate_criteria(options, score.trials)
     if options.as_markdown:
         write_markdown(
             render_replay_markdown(
@@ -147,7 +150,7 @@ def print_replay(
                 policy_source=source,
             )
         )
-        return 0
+        return _criteria_exit_code(criteria)
     if options.as_json:
         report = asdict(score)
         if score.diagnostics is None:
@@ -204,6 +207,8 @@ def print_replay(
             del report["untracked_hidden"]
         if options.follow_renames:
             report["follow_renames"] = True
+        if criteria is not None:
+            report["criteria"] = asdict(criteria)
         print(
             json.dumps(
                 {"history_tip": tip, "shallow": shallow, "top": policy.top, **report},
@@ -250,4 +255,4 @@ def print_replay(
             print(
                 f"Hidden paths outside suggestion inclusions  {fraction(score.outside_inclusions_hidden, score.trials)}"
             )
-    return 0
+    return _criteria_exit_code(criteria)

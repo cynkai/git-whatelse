@@ -625,11 +625,11 @@ def make_parser() -> argparse.ArgumentParser:
         metavar="PATH",
         help="compare a JSON ranking policy in review or replay. Repeat for more policies.",
     )
-    comparison.add_argument(
+    replay.add_argument(
         "--min-trials",
         type=int,
         metavar="N",
-        help="require at least N evaluated trials for replay comparison criteria",
+        help="require at least N evaluated trials in replay mode",
     )
     comparison.add_argument(
         "--min-net-hits",
@@ -749,10 +749,8 @@ def validate_flags(parser: argparse.ArgumentParser, args: argparse.Namespace) ->
     if args.min_trials is not None:
         if args.min_trials < 1:
             parser.error("--min-trials requires a positive integer")
-        if not is_replay_comparison:
-            parser.error(
-                "--min-trials requires replay with --compare or --compare-policy"
-            )
+        if args.mode != "replay":
+            parser.error("--min-trials requires replay mode")
     if (
         args.min_net_hits is not None or args.max_lost_hits is not None
     ) and not is_replay_comparison:
