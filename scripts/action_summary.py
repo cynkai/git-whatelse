@@ -345,6 +345,16 @@ def explain_incomplete_checkout(base: str, *, head: str, use_config: bool) -> No
     """Add checkout guidance when the failed review lacks local Git data."""
     try:
         repo = Repository.discover()
+    except GitError:
+        print(
+            "git whatelse action: Could not find a Git worktree in the current directory. "
+            "Add actions/checkout as an earlier step with fetch-depth: 0. "
+            "If actions/checkout uses path, set this Action's working-directory "
+            "input to the same path.",
+            file=sys.stderr,
+        )
+        return
+    try:
         shallow = repo.shallow()
     except GitError:
         return
