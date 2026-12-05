@@ -5,9 +5,13 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
+from .analysis import Suggestion
 from .policy import Policy
 from .review import Review, ReviewSnapshot
+
+SuggestionTier = Literal["primary", "broader"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -25,6 +29,13 @@ class TriggerChange:
 
 
 @dataclass(frozen=True, slots=True)
+class TierChange:
+    path: str
+    before: SuggestionTier
+    after: SuggestionTier
+
+
+@dataclass(frozen=True, slots=True)
 class CandidateReview:
     comparison_policy: Path
     policy: Policy
@@ -33,6 +44,7 @@ class CandidateReview:
     removed: tuple[str, ...]
     rank_changes: tuple[RankChange, ...]
     trigger_changes: tuple[TriggerChange, ...] = ()
+    tier_changes: tuple[TierChange, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -40,6 +52,10 @@ class ReviewComparison:
     baseline_policy: Policy
     baseline: Review
     candidates: tuple[CandidateReview, ...]
+
+
+def _tier(suggestion: Suggestion) -> SuggestionTier:
+    return "broader" if suggestion.broader else "primary"
 
 
 def compare_review_policies(
@@ -51,14 +67,19 @@ def compare_review_policies(
 ) -> ReviewComparison:
     """Rank policy overlays and describe their changes from the shared baseline."""
     original = snapshot.review(baseline.settings(), focus_patterns=focus_patterns)
-    original_triggers = {item.path: item.trigger for item in original.suggestions}
-    before = {path: position for position, path in enumerate(original_triggers, 1)}
+    originals = {item.path: item for item in original.suggestions}
+    before = {path: position for position, path in enumerate(originals, 1)}
     results: list[CandidateReview] = []
     for comparison_policy, policy in candidates:
         review = snapshot.review(policy.settings(), focus_patterns=focus_patterns)
         after = {
             item.path: position for position, item in enumerate(review.suggestions, 1)
         }
+        retained = [
+            (originals[item.path], item)
+            for item in review.suggestions
+            if item.path in originals
+        ]
         results.append(
             CandidateReview(
                 comparison_policy=comparison_policy,
@@ -72,10 +93,14 @@ def compare_review_policies(
                     if path in before and before[path] != position
                 ),
                 trigger_changes=tuple(
-                    TriggerChange(item.path, original_triggers[item.path], item.trigger)
-                    for item in review.suggestions
-                    if item.path in original_triggers
-                    and original_triggers[item.path] != item.trigger
+                    TriggerChange(item.path, previous.trigger, item.trigger)
+                    for previous, item in retained
+                    if previous.trigger != item.trigger
+                ),
+                tier_changes=tuple(
+                    TierChange(item.path, _tier(previous), _tier(item))
+                    for previous, item in retained
+                    if previous.broader != item.broader
                 ),
             )
         )

@@ -41,6 +41,8 @@ def render_review_comparison_json(
             candidate["trigger_changes"] = [
                 asdict(change) for change in item.trigger_changes
             ]
+        if item.tier_changes:
+            candidate["tier_changes"] = [asdict(change) for change in item.tier_changes]
         candidates.append(candidate)
     report = {
         "scope": review.scope,
@@ -99,6 +101,14 @@ def _delta_lines(candidate: CandidateReview, quote: Callable[[str], str]) -> lis
             + ", ".join(
                 f"{quote(change.path)} {quote(change.before)} -> {quote(change.after)}"
                 for change in candidate.trigger_changes
+            )
+        )
+    if candidate.tier_changes:
+        lines.append(
+            "Tier changes "
+            + ", ".join(
+                f"{quote(change.path)} {change.before} -> {change.after}"
+                for change in candidate.tier_changes
             )
         )
     return lines or ["No path or rank changes."]
