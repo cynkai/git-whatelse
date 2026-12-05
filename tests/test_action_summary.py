@@ -651,6 +651,60 @@ class ActionSummaryTests(unittest.TestCase):
             self.assertEqual(output.read_bytes(), first_outputs * 2)
             self.assertIn("1 MiB", stderr.getvalue())
 
+    def test_action_output_budget_counts_utf16_and_preserves_existing_files(
+        self,
+    ) -> None:
+        sample = Suggestion("", "parser.py", 3, 4, 3, 10, 0.75, 2.5, ("a" * 40,))
+        paths = [f"tests/{'검' * 70}_{index:04}.py" for index in range(1199)]
+        empty_comparison = '{"changed":false,"candidates":[]}'
+        paths_json = json.dumps(paths, ensure_ascii=True, separators=(",", ":"))
+        spare = (
+            (512 * 1024)
+            - len(str(len(paths)))
+            - len(paths_json)
+            - len(empty_comparison)
+        )
+        paths[0] = f"{'a' * 100}/{'b' * (spare - 102)}/{paths[0]}"
+        review = Review(
+            "branch",
+            "b" * 40,
+            10,
+            False,
+            ["parser.py"],
+            [replace(sample, path=path) for path in paths],
+        )
+
+        with TemporaryDirectory() as temporary:
+            summary = Path(temporary) / "summary.md"
+            output = Path(temporary) / "output.txt"
+            with patch.dict(
+                os.environ,
+                {"GITHUB_STEP_SUMMARY": str(summary), "GITHUB_OUTPUT": str(output)},
+            ):
+                append_review("Rendered review\n", review)
+                original_summary = summary.read_bytes()
+                original_output = output.read_bytes()
+                values = [
+                    line.split("=", 1)[1]
+                    for line in original_output.decode("ascii").splitlines()
+                ]
+                self.assertEqual(
+                    sum(len(value.encode("utf-16-le")) for value in values), 1024 * 1024
+                )
+
+                oversized = replace(
+                    review,
+                    suggestions=[
+                        replace(sample, path=paths[0] + "x"),
+                        *review.suggestions[1:],
+                    ],
+                )
+                with self.assertRaises(ValueError):
+                    append_review("Oversized review\n", oversized)
+
+            self.assertEqual(summary.read_bytes(), original_summary)
+            self.assertEqual(output.read_bytes(), original_output)
+
     def test_action_compares_policies_in_order_and_keeps_baseline_outputs(self) -> None:
         with demo_repository() as root, TemporaryDirectory() as temporary:
             env = demo_environment()

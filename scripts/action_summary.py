@@ -22,7 +22,19 @@ from whatelse.review_comparison import CandidateReview, ReviewComparison
 from whatelse.review_markdown import code, normalize_repository_url
 
 MAX_STEP_SUMMARY_BYTES: Final = 1024 * 1024
+MAX_ACTION_OUTPUT_BYTES: Final = 1024 * 1024
 SUMMARY_PREVIEW_LIMIT: Final = 5
+
+
+class ActionOutputLimitError(ValueError):
+    """The review's Action outputs alone exceed GitHub's per-job budget."""
+
+    def __init__(self, size: int) -> None:
+        super().__init__(
+            f"This Action alone would emit {size:,} UTF-16 output bytes, exceeding "
+            "GitHub's 1 MiB job output limit. Lower top, compare fewer policies, "
+            "or split policy comparisons across jobs."
+        )
 
 
 def repository_url(server: str, repository: str) -> str:
@@ -74,16 +86,22 @@ def _append_outputs(
             for item in candidates
         ],
     }
-    records = (
-        f"suggestion-count={len(paths)}\n"
-        f"suggested-paths={json.dumps(paths, ensure_ascii=True, separators=(',', ':'))}\n"
-        f"policy-comparison={json.dumps(payload, ensure_ascii=True, separators=(',', ':'))}\n"
-    )
+    outputs = {
+        "suggestion-count": str(len(paths)),
+        "suggested-paths": json.dumps(paths, ensure_ascii=True, separators=(",", ":")),
+        "policy-comparison": json.dumps(
+            payload, ensure_ascii=True, separators=(",", ":")
+        ),
+    }
+    output_path = os.environ.get("GITHUB_OUTPUT")
+    if output_path is not None:
+        size = sum(len(value.encode("utf-16-le")) for value in outputs.values())
+        if size > MAX_ACTION_OUTPUT_BYTES:
+            raise ActionOutputLimitError(size)
     with ExitStack() as stack:
         summary = stack.enter_context(
             Path(os.environ["GITHUB_STEP_SUMMARY"]).open("ab")
         )
-        output_path = os.environ.get("GITHUB_OUTPUT")
         output = (
             stack.enter_context(Path(output_path).open("a", encoding="utf-8"))
             if output_path is not None
@@ -93,7 +111,9 @@ def _append_outputs(
             summary, markdown, review, candidates, has_outputs=output is not None
         )
         if output is not None:
-            output.write(records)
+            output.write(
+                "".join(f"{name}={value}\n" for name, value in outputs.items())
+            )
 
 
 def _append_step_summary(
