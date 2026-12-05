@@ -1,5 +1,6 @@
 """Opt-in replay rows keep their order and safely display stored diagnostics."""
 
+import math
 import unittest
 from dataclasses import replace
 
@@ -63,6 +64,22 @@ def render(score: Replay, selected: ReplayOptions) -> str:
 
 
 class ReplayMarkdownDetailsTests(unittest.TestCase):
+    def test_similarity_display_distinguishes_both_sides_of_the_threshold(self) -> None:
+        threshold = 0.075
+        for score in (
+            math.nextafter(threshold, 0),
+            threshold,
+            math.nextafter(threshold, 1),
+        ):
+            with self.subTest(score=score):
+                output = diagnosis_cell(
+                    "below_threshold" if score < threshold else "recommended",
+                    replace(evidence(), similarity=score),
+                    None,
+                )
+                shown = output.split("Similar-commit score ", 1)[1].split(" ", 1)[0]
+                self.assertEqual(float(shown), score)
+
     def test_trial_rows_preserve_order_paths_training_and_safe_links(self) -> None:
         hidden = "bad|[link](javascript:x)<details>\nnext"
         first = ReplayTrial(

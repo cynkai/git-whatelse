@@ -249,7 +249,7 @@ def print_explanation(
         )
     if result.similarity is not None:
         print(
-            f"  Similar-commit score {result.similarity:.3f}. "
+            f"  Similar-commit score {result.similarity}. "
             f"Broader suggestions need at least {BROADER_MIN_SIMILARITY}."
         )
     if result.matched_patterns:
@@ -862,6 +862,11 @@ def _run(
         return 2
     if args.json:
         report = asdict(result)
+        report.update(
+            settings=asdict(policy.settings()),
+            history_limit=policy.history,
+            follow_renames=policy.follow_renames,
+        )
         if result.previous_paths is None:
             del report["previous_paths"]
         if result.focus_paths is None:
