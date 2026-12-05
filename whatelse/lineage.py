@@ -99,10 +99,10 @@ def _project_history(
     previous_paths: dict[str, list[str]] = {}
     for changes in (current_diff,) if branch_deltas is None else branch_deltas:
         _rewind(active, changes, previous_paths)
-    # Paths removed by the review can still trigger a check under their base name.
-    # Preserve any identity already traced through a move and subsequent edit.
+    # Removed paths can trigger under their base names unless a current file
+    # occupies that name. Preserve any identity already traced through a move.
     for change in current_diff:
-        if change.kind == "D":
+        if change.kind == "D" and change.path not in tracked:
             active.setdefault(change.path, change.path)
 
     projected: list[Commit] = []

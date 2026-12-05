@@ -112,6 +112,85 @@ class ActionSummaryTests(unittest.TestCase):
             self.assertIn("4/5 commits (80%)", summary.read_text(encoding="utf-8"))
             self.assertIn("suggestion-count=1", output.read_text())
 
+    def test_require_full_history_rejects_shallow_checkout_with_a_known_base(
+        self,
+    ) -> None:
+        with demo_repository() as original, TemporaryDirectory() as temporary:
+            env = demo_environment()
+            base = subprocess.check_output(
+                ["git", "rev-parse", "HEAD"], cwd=original, env=env, text=True
+            ).strip()
+            subprocess.run(
+                ["git", "commit", "-qm", "Parser edit"],
+                cwd=original,
+                env=env,
+                check=True,
+            )
+            workspace = Path(temporary)
+            shallow = workspace / "shallow"
+            subprocess.run(
+                ["git", "clone", "--depth=2", original.as_uri(), str(shallow)],
+                env=env,
+                check=True,
+                capture_output=True,
+            )
+            merge_base = subprocess.check_output(
+                ["git", "merge-base", "HEAD", base], cwd=shallow, env=env, text=True
+            ).strip()
+            self.assertEqual(merge_base, base)
+            summary = workspace / "summary.md"
+            output = workspace / "output.txt"
+            env.update(
+                WHATELSE_BASE=base,
+                GITHUB_SERVER_URL="https://github.com",
+                GITHUB_REPOSITORY="example/project",
+                GITHUB_STEP_SUMMARY=str(summary),
+                GITHUB_OUTPUT=str(output),
+            )
+            for checkout, require_full, count, error in (
+                (shallow, "", 0, ""),
+                (shallow, "false", 0, ""),
+                (shallow, "true", 0, "Set fetch-depth: 0 on actions/checkout"),
+                (original, "true", 1, ""),
+                (
+                    original,
+                    "yes",
+                    0,
+                    "The require-full-history input must be true or false.",
+                ),
+            ):
+                with self.subTest(checkout=checkout.name, require_full=require_full):
+                    summary.write_text("existing summary\n", encoding="utf-8")
+                    output.write_text("existing-output=unchanged\n", encoding="utf-8")
+                    result = subprocess.run(
+                        [sys.executable, "-I", "-X", "utf8", str(SCRIPT)],
+                        cwd=checkout,
+                        env={**env, "WHATELSE_REQUIRE_FULL_HISTORY": require_full},
+                        check=False,
+                        capture_output=True,
+                        text=True,
+                    )
+                    if error:
+                        self.assertEqual(result.returncode, 2, result.stderr)
+                        self.assertIn(error, result.stderr)
+                        self.assertEqual(
+                            summary.read_text(encoding="utf-8"), "existing summary\n"
+                        )
+                        self.assertEqual(
+                            output.read_text(encoding="utf-8"),
+                            "existing-output=unchanged\n",
+                        )
+                    else:
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertIn(
+                            f"suggestion-count={count}",
+                            output.read_text(encoding="utf-8").splitlines(),
+                        )
+                        self.assertEqual(
+                            "Shallow clone." in summary.read_text(encoding="utf-8"),
+                            checkout == shallow,
+                        )
+
     def test_checkout_hint_is_absent_for_unrelated_input_errors(self) -> None:
         with demo_repository() as original, TemporaryDirectory() as temporary:
             env = demo_environment()

@@ -173,26 +173,19 @@ def print_replay(
             )
         )
         return 0
-    show_training = bool(
-        options.lookback is not None
-        or options.follow_renames
-        or options.focus_patterns
-        or options.hidden_path_patterns
-    )
-    show_sample = show_training or options.skip_trials > 0
     if options.as_json:
         report = asdict(score)
         if score.diagnostics is None:
             del report["diagnostics"]
         if not score.top_curve:
             del report["top_curve"]
-        if show_sample:
-            report.update(
-                lookback=options.lookback,
-                skip_trials=options.skip_trials,
-                requested_trials=options.trials,
-                history_commits=history_commits,
-            )
+        report.update(
+            requested_trials=options.trials,
+            history_limit=policy.history,
+            history_commits=history_commits,
+            lookback=options.lookback,
+            skip_trials=options.skip_trials,
+        )
         if options.focus_patterns:
             report["focus_patterns"] = list(options.focus_patterns)
         if options.focus_triggers:
@@ -209,9 +202,6 @@ def print_replay(
                     del trial["hidden_evidence"]
                 else:
                     include_similarity_threshold(trial["hidden_evidence"])
-                if not show_training:
-                    del trial["training_commits"]
-                    del trial["eligible_training_commits"]
                 if not policy.exclude_suggestions:
                     del trial["hidden_excluded"]
                 if not policy.include_suggestions:
@@ -261,7 +251,7 @@ def print_replay(
             )
         if options.skip_trials:
             print(f"Eligible-trial offset is {options.skip_trials}.")
-        if score.trials < options.trials and show_sample:
+        if score.trials < options.trials:
             print(
                 f"Ran {score.trials} of {options.trials} requested trials from {history_commits} history commits."
             )

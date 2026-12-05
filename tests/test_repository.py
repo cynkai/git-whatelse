@@ -706,6 +706,43 @@ class RepositoryTests(unittest.TestCase):
         self.assertEqual(after, before)
         self.assertEqual(index.read_bytes(), index_bytes)
 
+    def test_worktree_move_replacement_uses_only_incoming_file_history(self) -> None:
+        source, destination = "source", "destination"
+        current_check, retired_check = "current-check", "retired-check"
+        self.commit(source, destination, current_check, retired_check)
+        for _ in range(2):
+            self.commit(source, current_check)
+            self.commit(destination, retired_check)
+        self.commit("unrelated")
+        self.git("rm", "--", destination)
+        (self.root / source).rename(self.root / destination)
+        settings = Settings(min_support=2, min_confidence=0.5)
+
+        for source_staged in (False, True):
+            with self.subTest(source_staged=source_staged):
+                if source_staged:
+                    self.git("add", "-u", "--", source)
+
+                result = inspect_diff(
+                    self.repo,
+                    settings,
+                    10,
+                    None,
+                    worktree=True,
+                    follow_renames=True,
+                    focus_patterns=(destination,),
+                )
+
+                self.assertEqual(result.changed, [destination, source])
+                self.assertEqual(result.previous_paths, {destination: [source]})
+                self.assertEqual(
+                    [
+                        (item.path, item.trigger, item.confidence)
+                        for item in result.suggestions
+                    ],
+                    [(current_check, destination, 1.0)],
+                )
+
     def test_worktree_move_counts_staged_and_unstaged_sources_together(self) -> None:
         self.commit("staged", "unstaged")
         self.git("rm", "--", "staged")
