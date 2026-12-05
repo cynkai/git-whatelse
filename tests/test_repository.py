@@ -997,6 +997,39 @@ class RepositoryTests(unittest.TestCase):
                 )
                 self.assertEqual(index.read_bytes(), index_bytes)
 
+    def test_worktree_intent_to_add_starts_a_new_path_lifetime(self) -> None:
+        path, companion = "parser.py", "test_parser.py"
+        self.commit("README")
+        for _ in range(3):
+            self.commit(path, companion)
+            self.commit("README")
+        self.git("rm", "--", path)
+        self.commit()
+        (self.root / path).write_bytes(b"A new and unrelated implementation\n")
+        index = self.root / ".git" / "index"
+
+        for options in (None, ("--intent-to-add",), ()):
+            with self.subTest(options=options):
+                if options is not None:
+                    self.git("add", *options, "--", path)
+                index_bytes = index.read_bytes()
+
+                result = inspect_diff(
+                    self.repo,
+                    Settings(),
+                    20,
+                    None,
+                    worktree=True,
+                    follow_renames=True,
+                    focus_patterns=(path,),
+                )
+
+                self.assertEqual(result.changed, [path])
+                self.assertEqual(result.focus_paths, [path])
+                self.assertEqual(result.previous_paths, {})
+                self.assertEqual(result.suggestions, [])
+                self.assertEqual(index.read_bytes(), index_bytes)
+
     def test_worktree_move_counts_staged_and_untracked_destinations_together(
         self,
     ) -> None:
