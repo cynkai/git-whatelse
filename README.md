@@ -46,6 +46,7 @@ uv tool install --offline ./git_whatelse-0.38.0-py3-none-any.whl
 | `git whatelse --worktree` | Review staged, unstaged and untracked non-ignored paths together |
 | `git whatelse --worktree --focus 'src/**'` | Use changed source files as the starting points for recommendations |
 | `git whatelse --worktree --broader` | Fill unused slots with additional evidence-backed candidates |
+| `git whatelse --worktree --broader --broader-ranking similar-commits` | Choose those candidates by earlier commits that resemble the whole change |
 | `git whatelse --worktree --follow-renames` | Find evidence under earlier names and show suggestions under current paths |
 | `git whatelse --exclude-suggestion 'yarn.lock'` | Fill recommendation slots with other candidates |
 | `git whatelse --include-suggestion 'tests/**'` | Rank recommendations within the test directory |
@@ -90,7 +91,7 @@ Commit a `.whatelse.json` file at the repository root. Set the options your team
 
 Explicit command-line flags and Action inputs override the file. Omitted keys use the built-in values. Use `--no-broader` or `--no-follow-renames` to turn a feature off for one run. Use `--no-config` to start from the built-in settings. The equivalent Action input is `use-config: 'false'`.
 
-Local review and replay read the working-tree file so you can try new settings before committing. Replay uses the ranking thresholds and `broader`. Pass `--follow-renames` explicitly to enable rename-aware replay. The demo uses its own defaults. Branch review and the GitHub Action read the file committed at the target ref supplied as `--base`. Co-change evidence still comes from the merge base and earlier commits. The PR can propose changes to the settings for future reviews.
+Local review and replay read the working-tree file so you can try new settings before committing. Replay uses the ranking thresholds, `broader` and `broader-ranking`. Pass `--follow-renames` explicitly to enable rename-aware replay. The demo uses its own defaults. Branch review and the GitHub Action read the file committed at the target ref supplied as `--base`. Co-change evidence still comes from the merge base and earlier commits. The PR can propose changes to the settings for future reviews.
 
 Use `git whatelse config --json` to inspect the effective settings, or add `--base origin/main` to see what a branch review would use. The file must be a UTF-8 JSON object up to 64 KiB and may start with a UTF-8 byte-order mark. The same encoding is accepted in proposed policy files. Unknown keys, duplicate keys and invalid values produce an error naming the source.
 
@@ -143,6 +144,8 @@ The default review looks back up to 500 first-parent commits. It requires at lea
 - Shallow clones have less evidence, and a young repository may produce no suggestions. A common edit pattern is a reason to look at a file. The reviewer decides whether it needs a change.
 
 Use `--broader` to fill open slots after the default recommendations. Additional candidates need at least two joint changes, 20% confidence and the same lift threshold. `--min-support` and `--min-confidence` control the first pass. The CLI labels these extra results `[broader]`; JSON sets their `broader` field to true.
+
+Add `--broader-ranking similar-commits` to choose the extra candidates by the whole change instead of one pair at a time. Each earlier commit that touched a changed path counts once. Commits sharing more of the changed paths count more, and large commits count less. A candidate's score is its weighted share of those commits. The score replaces the 20% confidence floor and sets the order of the extra results. Default recommendations stay the same. On the held-out benchmark it recovered 204 of 420 hidden files instead of 186, with 758 suggestions instead of 754. Share it with `"broader-ranking": "similar-commits"` in `.whatelse.json`. `git whatelse explain PATH --broader --broader-ranking similar-commits` shows a candidate's score. [Method and per-repository results](docs/benchmark.md#rank-broader-suggestions-by-similar-commits)
 
 For an early review before staging, `--worktree` combines the index and working tree. It skips Git clean filters and can report extra changes for filtered paths. It includes submodule checkout changes. To review edits inside a submodule, run the command from that submodule.
 
@@ -258,7 +261,7 @@ Add `--tracked-only` to use a candidate pool closer to a live review. Both co-ch
 
 Add `--follow-renames` to evaluate exact moves. This implies `--tracked-only` and uses the same held-out commits and hidden paths. Each training window is projected onto the paths in that trial's first parent, using only moves in its earlier training records. A move-only record supplies path history, while its other edits can contribute to scoring. Detailed JSON reports the number of eligible projected commits. [Replay a PyPA Packaging move](docs/benchmark.md#evaluate-exact-renames)
 
-On a separate benchmark with 420 trials across seven public repositories, `--broader` recovered 186 hidden files in the top three, up from 119 with the default. It displayed 754 candidates across those trials, up from 274. [Results, pinned revisions and reproduction](docs/benchmark.md)
+On a separate benchmark with 420 trials across seven public repositories, `--broader` recovered 186 hidden files in the top three, up from 119 with the default. It displayed 754 candidates across those trials, up from 274. Ranking the broader candidates by similar earlier commits recovered 204 with 758 candidates. [Results, pinned revisions and reproduction](docs/benchmark.md)
 
 Reproduce the first table in a fresh checkout with the CLI installed.
 
@@ -372,7 +375,7 @@ git whatelse replay --compare-policy top-five.json --compare-policy confidence-5
 
 The baseline uses the effective settings from `.whatelse.json` and your command-line flags. With `--revision`, the baseline reads its policy from the pinned commit. The candidate JSON file is read from disk, with relative paths interpreted from the command's working directory. It overrides only the keys you list, including ones set by flags. `--no-config` skips the repository policy and still reads the explicit candidate file.
 
-The candidate can set `top`, `min-support`, `min-confidence`, `min-lift`, `broader`, `exclude-suggestions` and `include-suggestions`. Set `"broader": false` to disable broader suggestions or use an empty path array to clear the corresponding filter. Every policy uses the same historical sample and path-tracking options, with its own `top` limit. Use either `--compare-policy` or `--compare` on a run.
+The candidate can set `top`, `min-support`, `min-confidence`, `min-lift`, `broader`, `broader-ranking`, `exclude-suggestions` and `include-suggestions`. Set `"broader": false` to disable broader suggestions or use an empty path array to clear the corresponding filter. Every policy uses the same historical sample and path-tracking options, with its own `top` limit. Use either `--compare-policy` or `--compare` on a run.
 
 Repeat `--compare-policy` to evaluate several files in one run. Each file is applied independently to the shared baseline. With two or more files, JSON contains a `candidates` array in command-line order. Add `--details --json` for each policy's paired predictions. [Policy comparison benchmark](docs/benchmark.md#compare-a-proposed-ranking-policy)
 
@@ -455,7 +458,7 @@ jobs:
         id: whatelse
 ```
 
-Set `broader: 'true'` under the action's `with` block to include broader suggestions or `follow-renames: 'true'` to trace file moves. Use the target branch's [shared policy](#share-settings-with-your-team) for the whole team, or pass `history`, `top`, `min-support`, `min-confidence`, `min-lift` and `max-files` for a workflow override. For a manual workflow, set `base` to a locally available ref or commit.
+Set `broader: 'true'` under the action's `with` block to include broader suggestions, adding `broader-ranking: 'similar-commits'` to rank them by similar earlier commits, or `follow-renames: 'true'` to trace file moves. Use the target branch's [shared policy](#share-settings-with-your-team) for the whole team, or pass `history`, `top`, `min-support`, `min-confidence`, `min-lift` and `max-files` for a workflow override. For a manual workflow, set `base` to a locally available ref or commit.
 
 Set `focus: '["src/**", "packages/ui/**"]'` under `with` to focus the Action on the changed paths matching either pattern. Use a JSON array of repository-relative patterns.
 

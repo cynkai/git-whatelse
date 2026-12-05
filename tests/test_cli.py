@@ -1818,6 +1818,206 @@ class CliTests(unittest.TestCase):
             score["frequency_hits"],
         )
 
+    def test_broader_ranking_orders_and_reports_review_explain_and_replay(
+        self,
+    ) -> None:
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+
+            def stage(*paths: str) -> None:
+                for name in paths:
+                    with (root / name).open("a", encoding="utf-8") as stream:
+                        stream.write(f"change {name}\n")
+                git(root, "add", "-A")
+
+            git(root, "init", "-q", "-b", "main", "--template=")
+            # The root commit is not eligible history, so it stays neutral.
+            for paths in (
+                ("README",),
+                ("a", "pairwise"),
+                ("a", "pairwise"),
+                ("a", "b", "shared"),
+                ("a", "b", "shared"),
+                *(("b",),) * 3,
+                *(("noise",),) * 4,
+            ):
+                stage(*paths)
+                git(root, "commit", "-qm", "Record edits")
+            stage("a", "b")
+            pair_args = ("--broader", "--top", "2")
+            similar_args = (*pair_args, "--broader-ranking", "similar-commits")
+            explain_args = ("explain", "shared", "--broader")
+            replay_args = ("replay", "--broader", "--json")
+            pair = cli(root, *pair_args, "--json")
+            similar = cli(root, *similar_args, "--json")
+            pair_text = cli(root, *pair_args)
+            similar_text = cli(root, *similar_args)
+            pair_explained = cli(root, *explain_args, "--json")
+            similar_explained = cli(
+                root, *explain_args, "--broader-ranking", "similar-commits", "--json"
+            )
+            explained_text = cli(
+                root, *explain_args, "--broader-ranking", "similar-commits"
+            )
+            pair_replay = cli(root, *replay_args)
+            similar_replay = cli(
+                root, *replay_args, "--broader-ranking", "similar-commits"
+            )
+            compared = cli(
+                root,
+                "replay",
+                "--compare",
+                "broader",
+                "--broader-ranking",
+                "similar-commits",
+                "--json",
+            )
+            compared_text = cli(
+                root,
+                "replay",
+                "--compare",
+                "broader",
+                "--broader-ranking",
+                "similar-commits",
+            )
+            invalid = cli(root, "--broader-ranking", "lift")
+            (root / "similar.json").write_text(
+                '{"broader-ranking": "similar-commits"}', encoding="utf-8"
+            )
+            reviewed_policy = cli(root, *pair_args, "--compare-policy", "similar.json")
+            replay_markdown = cli(
+                root,
+                "replay",
+                "--broader",
+                "--broader-ranking",
+                "similar-commits",
+                "--markdown",
+            )
+            compared_markdown = cli(
+                root,
+                "replay",
+                "--compare",
+                "broader",
+                "--broader-ranking",
+                "similar-commits",
+                "--markdown",
+            )
+
+        results = (
+            pair,
+            similar,
+            pair_text,
+            similar_text,
+            pair_explained,
+            similar_explained,
+            explained_text,
+            pair_replay,
+            similar_replay,
+            compared,
+            compared_text,
+            reviewed_policy,
+            replay_markdown,
+            compared_markdown,
+        )
+        for result in results:
+            self.assertEqual(result.returncode, 0, result.stderr)
+        pair_report = json.loads(pair.stdout)
+        similar_report = json.loads(similar.stdout)
+        self.assertEqual(
+            [row["path"] for row in pair_report["suggestions"]],
+            ["pairwise", "shared"],
+        )
+        self.assertEqual(
+            [row["path"] for row in similar_report["suggestions"]],
+            ["shared", "pairwise"],
+        )
+        self.assertTrue(all(row["broader"] for row in similar_report["suggestions"]))
+        self.assertNotIn("broader_ranking", pair_report)
+        self.assertEqual(similar_report["broader_ranking"], "similar-commits")
+        note = "Broader suggestions are ranked by similar earlier commits."
+        self.assertNotIn(note, pair_text.stdout)
+        self.assertIn(note, similar_text.stdout)
+        self.assertLess(
+            similar_text.stdout.index("  shared [broader]"),
+            similar_text.stdout.index("  pairwise [broader]"),
+        )
+
+        pair_explanation = json.loads(pair_explained.stdout)
+        explanation = json.loads(similar_explained.stdout)
+        self.assertNotIn("similarity", pair_explanation)
+        self.assertNotIn("broader_min_similarity", pair_explanation)
+        self.assertNotIn("broader_ranking", pair_explanation["settings"])
+        self.assertEqual(explanation["settings"]["broader_ranking"], "similar-commits")
+        self.assertEqual(explanation["status"], "recommended")
+        self.assertEqual(explanation["broader_min_similarity"], 0.075)
+        self.assertGreaterEqual(explanation["similarity"], 0.075)
+        self.assertIn(
+            f"Similar-commit score {explanation['similarity']:.3f}. "
+            "Broader suggestions need at least 0.075.",
+            explained_text.stdout,
+        )
+
+        self.assertNotIn("broader_ranking", json.loads(pair_replay.stdout))
+        self.assertEqual(
+            json.loads(similar_replay.stdout)["broader_ranking"], "similar-commits"
+        )
+        comparison = json.loads(compared.stdout)
+        self.assertEqual(comparison["broader_ranking"], "similar-commits")
+        self.assertTrue(comparison["variant_profile"]["broader"])
+        self.assertIn(note, compared_text.stdout)
+        self.assertEqual(invalid.returncode, 2)
+        self.assertIn("invalid choice: 'lift'", invalid.stderr)
+        self.assertIn(
+            "Broader suggestions on, ranked by similar earlier commits.",
+            reviewed_policy.stdout,
+        )
+        self.assertIn(
+            "Broader suggestions enabled, ranked by similar earlier commits.",
+            replay_markdown.stdout,
+        )
+        self.assertIn(
+            "Broader suggestions on (ranked by similar earlier commits)",
+            compared_markdown.stdout,
+        )
+
+    def test_broader_ranking_policy_reaches_config_and_flags_override_it(
+        self,
+    ) -> None:
+        with demo_repository() as root:
+            default = cli(root, "config", "--json")
+            default_text = cli(root, "config")
+            (root / ".whatelse.json").write_text(
+                '{"broader": true, "broader-ranking": "similar-commits"}',
+                encoding="utf-8",
+            )
+            configured = cli(root, "config", "--json")
+            overridden = cli(
+                root, "config", "--broader-ranking", "pair-confidence", "--json"
+            )
+            review = cli(root, "--json")
+            (root / ".whatelse.json").write_text(
+                '{"broader-ranking": "lift"}', encoding="utf-8"
+            )
+            invalid = cli(root, "config")
+
+        for result in (default, default_text, configured, overridden, review):
+            self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("broader-ranking", json.loads(default.stdout)["settings"])
+        self.assertNotIn("broader-ranking", default_text.stdout)
+        self.assertEqual(
+            json.loads(configured.stdout)["settings"]["broader-ranking"],
+            "similar-commits",
+        )
+        self.assertNotIn("broader-ranking", json.loads(overridden.stdout)["settings"])
+        self.assertEqual(
+            json.loads(review.stdout)["broader_ranking"], "similar-commits"
+        )
+        self.assertEqual(invalid.returncode, 2)
+        self.assertIn(
+            "broader-ranking must be 'pair-confidence' or 'similar-commits'.",
+            invalid.stderr,
+        )
+
     def test_broader_suggestion_is_labelled(self) -> None:
         with TemporaryDirectory() as temporary:
             result = cli(Path(temporary), "demo", "--broader", "--min-support", "5")

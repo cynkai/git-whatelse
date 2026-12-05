@@ -4,12 +4,21 @@ from __future__ import annotations
 
 import hashlib
 from collections import Counter, defaultdict, deque
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from heapq import nsmallest
 from typing import Final, Literal
 
 from .path_patterns import PathPatterns
+
+BroaderRanking = Literal["pair-confidence", "similar-commits"]
+BROADER_RANKINGS: Final[tuple[BroaderRanking, ...]] = (
+    "pair-confidence",
+    "similar-commits",
+)
+# Chosen on the 420 development trials in docs/benchmark.md before the
+# 420 held-out trials were scored with it.
+BROADER_MIN_SIMILARITY: Final = 0.075
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,6 +45,7 @@ class Settings:
     broader: bool = False
     exclude_suggestions: tuple[str, ...] = ()
     include_suggestions: tuple[str, ...] = ()
+    broader_ranking: BroaderRanking = "pair-confidence"
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,6 +97,7 @@ class Explanation:
     failed_thresholds: tuple[str, ...] = ()
     matched_patterns: tuple[str, ...] = ()
     trigger_details: tuple[TriggerExplanation, ...] | None = None
+    similarity: float | None = None
 
 
 ReplayStatus = Literal[
@@ -197,10 +208,30 @@ def _broader_order(suggestion: Suggestion) -> tuple[float, int, float, str, str]
     )
 
 
+def _similar_order(
+    similarity: Mapping[str, float],
+) -> Callable[[Suggestion], tuple[float, int, float, str, str]]:
+    """Order broader candidates by their score across the whole change."""
+
+    def key(suggestion: Suggestion) -> tuple[float, int, float, str, str]:
+        return (
+            -similarity[suggestion.path],
+            -suggestion.together,
+            -suggestion.lift,
+            suggestion.path,
+            suggestion.trigger,
+        )
+
+    return key
+
+
 @dataclass(frozen=True, slots=True)
 class _Qualifying:
     primary: dict[str, Suggestion]
     broader: dict[str, Suggestion]
+    broader_key: Callable[[Suggestion], tuple[float, int, float, str, str]] = (
+        _broader_order
+    )
 
     def position(self, path: str) -> tuple[Suggestion, int] | None:
         """Locate one candidate in the full ordering without sorting it again."""
@@ -213,12 +244,12 @@ class _Qualifying:
         broader = self.broader.get(path)
         if broader is None:
             return None
-        key = _broader_order(broader)
+        key = self.broader_key(broader)
         position = (
             1
             + len(self.primary)
             + sum(
-                _broader_order(item) < key
+                self.broader_key(item) < key
                 for candidate, item in self.broader.items()
                 if candidate not in self.primary
             )
@@ -237,7 +268,7 @@ class _Qualifying:
                         for path, item in self.broader.items()
                         if path not in self.primary
                     ),
-                    key=_broader_order,
+                    key=self.broader_key,
                 )
             )
         return result
@@ -311,6 +342,45 @@ class _History:
             key=lambda path: (-len(self.by_path[path]), path),
         )
 
+    def similarity(self, changed: set[str], triggers: set[str]) -> dict[str, float]:
+        """Score candidates by how often they changed in commits like this one.
+
+        Every eligible commit that touched a trigger counts once, with weight
+        overlap squared over its edit count: commits sharing more triggers
+        count more and bulk commits count less. A candidate's score is its
+        weighted share of those commits. One extra weighted commit at the
+        candidate's overall change rate tempers small samples.
+        """
+        weights: defaultdict[str, float] = defaultdict(float)
+        total = 0.0
+        seen: set[str] = set()
+        # Sorted triggers and the indexed commit order fix the summation order.
+        for trigger in sorted(triggers):
+            for commit in self.by_path.get(trigger, ()):
+                if commit.oid in seen:
+                    continue
+                seen.add(commit.oid)
+                overlap = len(commit.paths & triggers)
+                weight = overlap * overlap / commit.edit_count
+                total += weight
+                for path in commit.paths - changed:
+                    weights[path] += weight
+        return {
+            path: (weight + len(self.by_path[path]) / self.total) / (total + 1)
+            for path, weight in weights.items()
+        }
+
+    def _broader_similarity(
+        self, changed: set[str], triggers: set[str] | None
+    ) -> dict[str, float] | None:
+        """Return similar-commit scores only when they decide broader results."""
+        if not (
+            self.settings.broader
+            and self.settings.broader_ranking == "similar-commits"
+        ):
+            return None
+        return self.similarity(changed, changed if triggers is None else triggers)
+
     def _scored_pairs(
         self,
         changed: set[str],
@@ -318,8 +388,13 @@ class _History:
         *,
         triggers: set[str] | None = None,
         include_failed: bool = False,
+        similarity: Mapping[str, float] | None = None,
     ) -> Iterator[Suggestion]:
-        """Score observed pairs with the same counts and evidence for each mode."""
+        """Score observed pairs with the same counts and evidence for each mode.
+
+        With similarity scores, a broader pair needs its candidate's score
+        instead of 20% pair confidence.
+        """
         support_floor = 1 if include_failed else self.settings.min_support
         if self.settings.broader:
             support_floor = min(2, support_floor)
@@ -356,7 +431,11 @@ class _History:
                     and self.settings.broader
                     and enough_lift
                     and together >= 2
-                    and confidence >= 0.20
+                    and (
+                        confidence >= 0.20
+                        if similarity is None
+                        else similarity.get(path, 0.0) >= BROADER_MIN_SIMILARITY
+                    )
                 )
                 if not (primary or broader or include_failed):
                     continue
@@ -401,16 +480,22 @@ class _History:
         *,
         triggers: set[str] | None = None,
     ) -> _Qualifying:
+        similarity = self._broader_similarity(changed, triggers)
+        broader_key = (
+            _broader_order if similarity is None else _similar_order(similarity)
+        )
         best: dict[str, Suggestion] = {}
         additional: dict[str, Suggestion] = {}
-        for suggestion in self._scored_pairs(changed, candidates, triggers=triggers):
+        for suggestion in self._scored_pairs(
+            changed, candidates, triggers=triggers, similarity=similarity
+        ):
             group, order = (
-                (additional, _broader_order) if suggestion.broader else (best, _order)
+                (additional, broader_key) if suggestion.broader else (best, _order)
             )
             path = suggestion.path
             if path not in group or order(suggestion) < order(group[path]):
                 group[path] = suggestion
-        return _Qualifying(best, additional)
+        return _Qualifying(best, additional, broader_key)
 
     def suggestions(
         self,
@@ -466,7 +551,11 @@ class _History:
             )
         closest = self._closest_pair(
             self._scored_pairs(
-                visible, {hidden}, triggers=triggers, include_failed=True
+                visible,
+                {hidden},
+                triggers=triggers,
+                include_failed=True,
+                similarity=self._broader_similarity(visible, triggers),
             )
         )
         if closest is None:
@@ -489,12 +578,18 @@ class _History:
         triggers: set[str] | None = None,
         include_triggers: bool = False,
     ) -> Explanation:
+        similarity = self._broader_similarity(changed, triggers)
+        score = None if similarity is None else similarity.get(path)
         pairs: tuple[Suggestion, ...] | None = None
         trigger_details: tuple[TriggerExplanation, ...] | None = None
         if include_triggers:
             pairs = tuple(
                 self._scored_pairs(
-                    changed, {path}, triggers=triggers, include_failed=True
+                    changed,
+                    {path},
+                    triggers=triggers,
+                    include_failed=True,
+                    similarity=similarity,
                 )
             )
             by_trigger = {pair.trigger: pair for pair in pairs}
@@ -508,26 +603,42 @@ class _History:
         ):
             if suggestion.path == path:
                 return Explanation(
-                    "recommended", suggestion, position, trigger_details=trigger_details
+                    "recommended",
+                    suggestion,
+                    position,
+                    trigger_details=trigger_details,
+                    similarity=score,
                 )
         winner = qualifying.primary.get(path) or qualifying.broader.get(path)
         if winner is not None:
-            return Explanation("outside_top", winner, trigger_details=trigger_details)
+            return Explanation(
+                "outside_top",
+                winner,
+                trigger_details=trigger_details,
+                similarity=score,
+            )
 
         closest = self._closest_pair(
             pairs
             if pairs is not None
             else self._scored_pairs(
-                changed, {path}, triggers=triggers, include_failed=True
+                changed,
+                {path},
+                triggers=triggers,
+                include_failed=True,
+                similarity=similarity,
             ),
         )
         if closest is None:
-            return Explanation("no_cochanges", trigger_details=trigger_details)
+            return Explanation(
+                "no_cochanges", trigger_details=trigger_details, similarity=score
+            )
         return Explanation(
             "below_threshold",
             closest,
             failed_thresholds=self._failed_thresholds(closest),
             trigger_details=trigger_details,
+            similarity=score,
         )
 
     def _trigger_explanation(
@@ -571,7 +682,8 @@ def rank(
 
     Prefer higher confidence, support, then lift. Break ties by candidate path,
     then trigger path, in ascending lexical order. With broader ranking, fill
-    unused slots with weaker associations ordered by adjusted confidence.
+    unused slots with weaker associations ordered by adjusted confidence, or
+    by similar-commit scores when settings select that broader ranking.
     Inclusions and exclusions limit output without affecting scoring history.
     Triggers select which changed paths score pairs. All changed paths stay out of the suggestions.
     """

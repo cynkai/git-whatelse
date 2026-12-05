@@ -39,6 +39,8 @@ git whatelse replay --trials 30      # 과거 커밋에서 추천 적중률 확�
 
 `--broader`는 기본 추천 뒤에 남은 자리만 채웁니다. 추가 후보는 공동 변경 2회와 동반 수정 비율 20% 이상이어야 하며 같은 리프트 기준을 통과해야 합니다. 공개 저장소 7개의 커밋 420개를 평가했을 때 상위 3개 적중은 119회에서 186회로, 전체 표시 후보는 274개에서 754개로 늘었습니다. [벤치마크와 재현 방법](docs/benchmark.md)
 
+`--broader-ranking similar-commits`를 함께 쓰면 추가 후보를 파일 한 쌍이 아니라 변경 전체와 비슷한 과거 커밋으로 고릅니다. 바뀐 경로를 더 많이 공유한 커밋은 크게, 경로가 많은 대형 커밋은 작게 반영합니다. 이 점수가 20% 비율 기준을 대신하고 추가 후보의 순서를 정하며, 기본 추천은 그대로입니다. 같은 420회 평가에서 적중은 186회에서 204회로 늘었고 표시 후보는 754개에서 758개였습니다. 팀 정책에서는 `"broader-ranking": "similar-commits"`, Action에서는 `broader-ranking: 'similar-commits'` 입력을 사용합니다. `git whatelse explain PATH --broader --broader-ranking similar-commits`로 후보의 점수를 볼 수 있습니다. [점수 계산과 저장소별 결과](docs/benchmark.md#rank-broader-suggestions-by-similar-commits)
+
 PR에서는 작업 요약에서 근거 커밋을 바로 열 수 있고, Action 입력으로 로컬과 같은 기준을 설정할 수 있습니다. [GitHub Actions 설정](README.md#use-in-a-pull-request)
 
 병합 큐를 사용하면 워크플로에 `merge_group` 이벤트를 추가하고 해당 그룹의 헤드 SHA를 체크아웃합니다. Action은 이벤트의 기준 SHA로 그룹 전체의 변경을 검토합니다. `base`를 직접 지정하면 해당 값을 사용합니다. [병합 큐 설정 예시](README.md#review-a-merge-queue)
@@ -188,6 +190,6 @@ git whatelse replay --compare-policy top-five.json --compare-policy confidence-5
   --broader --tracked-only --lookback 150 --trials 60
 ```
 
-`--compare-policy`는 저장소 정책과 명령줄 옵션을 적용한 기준 설정에 후보 JSON 파일의 항목만 덮어씁니다. 후보 파일은 명령을 실행한 디렉터리를 기준으로 읽습니다. `--revision`을 지정하면 기준 정책은 해당 커밋에서 가져옵니다. 후보 파일은 `top`, `min-support`, `min-confidence`, `min-lift`, `broader`, `exclude-suggestions`, `include-suggestions`를 바꿀 수 있습니다.
+`--compare-policy`는 저장소 정책과 명령줄 옵션을 적용한 기준 설정에 후보 JSON 파일의 항목만 덮어씁니다. 후보 파일은 명령을 실행한 디렉터리를 기준으로 읽습니다. `--revision`을 지정하면 기준 정책은 해당 커밋에서 가져옵니다. 후보 파일은 `top`, `min-support`, `min-confidence`, `min-lift`, `broader`, `broader-ranking`, `exclude-suggestions`, `include-suggestions`를 바꿀 수 있습니다.
 
 `--compare-policy`를 반복하면 후보마다 같은 기준과 평가 표본으로 비교합니다. 후보가 둘 이상이면 JSON의 `candidates` 배열에 입력 순서대로 적용 설정과 적중 증감을 표시합니다. `--details --json`으로 평가 회차별 추천 목록을 확인할 수 있습니다. [정책 비교 재현과 결과](docs/benchmark.md#compare-a-proposed-ranking-policy)
