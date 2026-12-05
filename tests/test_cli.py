@@ -703,24 +703,35 @@ class CliTests(unittest.TestCase):
             sampled = cli(root, *args, "--follow-renames")
             scoped = cli(root, *args, "--follow-renames", "--focus-triggers")
             paired = cli(root, *args, "--compare", "follow-renames", "--focus-triggers")
+            axis_args = (*args, "--follow-renames", "--compare", "focus-triggers")
+            focus_pair = cli(root, *axis_args)
+            focus_gate = cli(root, *axis_args, "--max-lost-hits", "0")
             git(root, "switch", "--detach", "--quiet", "HEAD^1")
             stage(*visible)
             review = cli(root, "review", "--follow-renames", *settings)
 
-        for result in (sampled, scoped, paired, review):
+        for result in (sampled, scoped, paired, focus_pair, review):
             self.assertEqual(result.returncode, 0, result.stderr)
         before = json.loads(sampled.stdout)
         after = json.loads(scoped.stdout)
         comparison = json.loads(paired.stdout)
+        scope_comparison = json.loads(focus_pair.stdout)
         self.assertNotIn("focus_triggers", before)
         self.assertTrue(after["focus_triggers"])
         self.assertTrue(comparison["focus_triggers"])
-        ordinary, focused_trial, pair = (
-            report["details"][0] for report in (before, after, comparison)
+        self.assertNotIn("focus_triggers", comparison["baseline_profile"])
+        self.assertNotIn("focus_triggers", scope_comparison)
+        self.assertEqual(scope_comparison["compare"], "focus-triggers")
+        self.assertFalse(scope_comparison["baseline_profile"]["focus_triggers"])
+        self.assertTrue(scope_comparison["variant_profile"]["focus_triggers"])
+        ordinary, focused_trial, pair, scope_trial = (
+            report["details"][0]
+            for report in (before, after, comparison, scope_comparison)
         )
         for key in ("oid", "hidden", "visible", "training_commits"):
             self.assertEqual(ordinary[key], focused_trial[key])
             self.assertEqual(focused_trial[key], pair[key])
+            self.assertEqual(focused_trial[key], scope_trial[key])
         self.assertEqual(ordinary["suggestions"], [hidden, companion])
         self.assertEqual(focused_trial["suggestions"], [companion])
         self.assertEqual(focused_trial["frequency"], ordinary["frequency"])
@@ -738,6 +749,35 @@ class CliTests(unittest.TestCase):
             [item["path"] for item in json.loads(review.stdout)["suggestions"]],
             focused_trial["suggestions"],
         )
+        self.assertEqual(scope_trial["baseline_suggestions"], ordinary["suggestions"])
+        self.assertEqual(
+            scope_trial["variant_suggestions"], focused_trial["suggestions"]
+        )
+        self.assertEqual(scope_trial["baseline_frequency"], ordinary["frequency"])
+        self.assertEqual(scope_trial["variant_frequency"], ordinary["frequency"])
+        self.assertEqual(scope_trial["outcome"], "lost")
+        self.assertEqual(scope_comparison["lost"], 1)
+        self.assertEqual(
+            scope_trial["variant_hidden_evidence"], focused_trial["hidden_evidence"]
+        )
+        self.assertEqual(focus_gate.returncode, 1, focus_gate.stderr)
+        self.assertEqual(focus_gate.stdout, focus_pair.stdout)
+
+    def test_replay_compare_focus_triggers_requires_only_the_focus_patterns(
+        self,
+    ) -> None:
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            args = ("replay", "--compare", "focus-triggers", "--json")
+            missing = cli(root, *args)
+            conflicting = cli(root, *args, "--focus", "src/**", "--focus-triggers")
+
+        for result in (missing, conflicting):
+            self.assertEqual(result.returncode, 2)
+            self.assertEqual(result.stdout, "")
+            self.assertIn("--compare focus-triggers", result.stderr)
+        self.assertIn("requires --focus", missing.stderr)
+        self.assertIn("omit --focus-triggers", conflicting.stderr)
 
     def test_replay_hidden_path_selects_holdouts_and_reports_the_sample(self) -> None:
         with demo_repository() as root:

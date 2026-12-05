@@ -175,6 +175,8 @@ def _variant_label(options: ReplayOptions) -> str:
             return "Variant using tracked paths only"
         case "follow-renames":
             return "Variant following exact renames"
+        case "focus-triggers":
+            return "Variant scoring focus-matched visible paths"
         case None:
             return "Variant"
 
@@ -318,7 +320,12 @@ def render_replay_comparison_markdown(
     )
     if len(policy_labels) >= 2:
         lines.extend(_overview_lines(result, policy_labels))
-    lines.extend(["", "#### Baseline", ""])
+    baseline_label = (
+        "Baseline scoring all visible paths"
+        if options.compare == "focus-triggers"
+        else "Baseline"
+    )
+    lines.extend(["", f"#### {baseline_label}", ""])
     lines.extend(_settings_lines(result.policies[0], result.profiles[0]))
     lines.extend(_metrics_lines(first.baseline, first.trials))
     if first.baseline_diagnostics is not None:

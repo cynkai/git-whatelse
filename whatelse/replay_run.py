@@ -11,7 +11,7 @@ from .rename_replay import _raw_commit, replay_with_renames
 from .replay_comparison import ReplayComparisonError
 from .repository import Repository
 
-ReplayAxis = Literal["broader", "tracked-only", "follow-renames"]
+ReplayAxis = Literal["broader", "tracked-only", "follow-renames", "focus-triggers"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -19,6 +19,7 @@ class ReplayProfile:
     broader: bool
     tracked_only: bool
     follow_renames: bool
+    focus_triggers: bool = False
 
 
 def comparison_profiles(
@@ -42,6 +43,11 @@ def comparison_profiles(
                 replace(active, tracked_only=True, follow_renames=False),
                 replace(active, tracked_only=True, follow_renames=True),
             )
+        case "focus-triggers":
+            return (
+                replace(active, focus_triggers=False),
+                replace(active, focus_triggers=True),
+            )
 
 
 def run_replays(
@@ -56,7 +62,6 @@ def run_replays(
     details: bool,
     variant_policies: tuple[Policy, ...] = (),
     focus_patterns: tuple[str, ...] = (),
-    focus_triggers: bool = False,
     hidden_path_patterns: tuple[str, ...] = (),
     diagnose: bool = False,
     diagnostic_evidence: bool = True,
@@ -112,7 +117,7 @@ def run_replays(
                 lookback=lookback,
                 skip_trials=skip_trials,
                 focus_patterns=focus_patterns,
-                focus_triggers=focus_triggers,
+                focus_triggers=profile.focus_triggers,
                 hidden_path_patterns=hidden_path_patterns,
                 diagnose=diagnose,
                 diagnostic_evidence=diagnostic_evidence,
@@ -128,7 +133,7 @@ def run_replays(
                 lookback=lookback,
                 skip_trials=skip_trials,
                 focus_patterns=focus_patterns,
-                focus_triggers=focus_triggers,
+                focus_triggers=profile.focus_triggers,
                 hidden_path_patterns=hidden_path_patterns,
                 diagnose=diagnose,
                 diagnostic_evidence=diagnostic_evidence,
