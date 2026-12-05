@@ -154,7 +154,12 @@ class Repository:
         # commands run at the discovered root so all paths are repository-relative.
         overrides = {
             name: str((location.root / value).absolute())
-            for name in ("GIT_DIR", "GIT_WORK_TREE")
+            for name in (
+                "GIT_DIR",
+                "GIT_WORK_TREE",
+                "GIT_COMMON_DIR",
+                "GIT_OBJECT_DIRECTORY",
+            )
             if (value := environment.get(name)) and not Path(value).is_absolute()
         }
         if overrides:
