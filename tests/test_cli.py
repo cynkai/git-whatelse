@@ -418,6 +418,48 @@ class CliTests(unittest.TestCase):
         self.assertEqual(rows["notes.md"]["trigger_commits"], 5)
         self.assertEqual(rows["src/parser.py"]["status"], "primary")
 
+    def test_explain_all_triggers_reports_broader_gates_for_a_nonwinning_pair(
+        self,
+    ) -> None:
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            git(root, "init", "--template=", "--initial-branch=main")
+            for paths in (
+                ("README",),
+                *(("strong", "companion"),) * 3,
+                ("weak", "companion"),
+                *(("noise",),) * 4,
+            ):
+                for path in paths:
+                    with (root / path).open("ab") as stream:
+                        stream.write(b"edit\n")
+                git(root, "add", "--", *paths)
+                git(root, "commit", "-qm", "Record edits")
+            for path in ("strong", "weak"):
+                (root / path).write_bytes(b"staged change\n")
+            git(root, "add", "--", "strong", "weak")
+            options = ("explain", "companion", "--no-config", "--all-triggers")
+            broader = cli(root, *options, "--broader", "--json")
+            strict = cli(root, *options, "--json")
+            text = cli(root, *options, "--broader")
+
+        for result in (broader, strict, text):
+            self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(broader.stdout)
+        self.assertEqual(report["status"], "recommended")
+        self.assertEqual(report["suggestion"]["trigger"], "strong")
+        self.assertNotIn("failed_broader_thresholds", report)
+        strong, weak = report["trigger_details"]
+        self.assertNotIn("failed_broader_thresholds", strong)
+        self.assertEqual(weak["trigger"], "weak")
+        self.assertEqual(weak["status"], "below_threshold")
+        self.assertEqual(weak["failed_broader_thresholds"], ["min-support"])
+        self.assertNotIn(
+            "failed_broader_thresholds", json.loads(strict.stdout)["trigger_details"][1]
+        )
+        weak_text = text.stdout.split("weak [below threshold]", 1)[1]
+        self.assertIn("Broader thresholds missed  min-support", weak_text)
+
     def test_explain_literal_path_and_inactive_scope(self) -> None:
         with demo_repository() as root:
             strange_path = "-note[1]"

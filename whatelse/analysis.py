@@ -87,6 +87,7 @@ class TriggerExplanation:
     trigger_commits: int
     suggestion: Suggestion | None = None
     failed_thresholds: tuple[str, ...] = ()
+    failed_broader_thresholds: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -643,7 +644,7 @@ class _History:
             )
             by_trigger = {pair.trigger: pair for pair in pairs}
             trigger_details = tuple(
-                self._trigger_explanation(trigger, by_trigger.get(trigger))
+                self._trigger_explanation(trigger, by_trigger.get(trigger), score)
                 for trigger in sorted(changed if triggers is None else triggers)
             )
         qualified = qualifying.position(path)
@@ -693,7 +694,7 @@ class _History:
         )
 
     def _trigger_explanation(
-        self, trigger: str, suggestion: Suggestion | None
+        self, trigger: str, suggestion: Suggestion | None, similarity: float | None
     ) -> TriggerExplanation:
         if suggestion is None:
             commits = self.by_path.get(trigger)
@@ -701,6 +702,11 @@ class _History:
                 trigger, "no_cochanges", 0 if commits is None else len(commits)
             )
         failed = self._failed_thresholds(suggestion)
+        failed_broader = (
+            self._failed_broader_thresholds(suggestion, similarity)
+            if failed and not suggestion.broader
+            else ()
+        )
         return TriggerExplanation(
             trigger,
             "broader"
@@ -711,6 +717,7 @@ class _History:
             suggestion.trigger_commits,
             suggestion,
             failed,
+            failed_broader,
         )
 
 

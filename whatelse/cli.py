@@ -140,6 +140,11 @@ def show_trigger_details(details: tuple[TriggerExplanation, ...]) -> None:
             print(
                 "    Primary thresholds missed  " + ", ".join(detail.failed_thresholds)
             )
+        if detail.failed_broader_thresholds:
+            print(
+                "    Broader thresholds missed  "
+                + ", ".join(detail.failed_broader_thresholds)
+            )
 
 
 def print_explanation(
@@ -174,6 +179,15 @@ def print_explanation(
             del report_settings["include_suggestions"]
         if settings.broader_ranking == "pair-confidence":
             del report_settings["broader_ranking"]
+        report_outcome = asdict(result)
+        if not all_triggers:
+            del report_outcome["trigger_details"]
+        else:
+            trigger_rows = report_outcome["trigger_details"] or []
+            for row in trigger_rows:
+                if not row["failed_broader_thresholds"]:
+                    del row["failed_broader_thresholds"]
+            report_outcome["trigger_details"] = trigger_rows
         report = {
             "path": path,
             "scope": snapshot.scope,
@@ -182,12 +196,8 @@ def print_explanation(
             "eligible_commits": eligible,
             "changed": sorted(snapshot.changed),
             "settings": report_settings,
-            **asdict(result),
+            **report_outcome,
         }
-        if not all_triggers:
-            del report["trigger_details"]
-        elif result.trigger_details is None:
-            report["trigger_details"] = []
         if result.qualified_rank is None:
             del report["qualified_rank"]
         if result.candidate_commits is None:

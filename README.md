@@ -211,7 +211,7 @@ git whatelse explain --base origin/main tests/test_parser.py --json
 git whatelse explain tests/test_parser.py --worktree --all-triggers
 ```
 
-Add `--all-triggers` to inspect one row per changed path in the selected review scope. Each row shows whether the pair passed the primary thresholds, qualified through `--broader`, fell below the thresholds, or had no joint changes. The row includes counts and evidence commits when available. It also lists failed primary thresholds for broader or below-threshold pairs. Combine it with `--focus` to inspect only selected changed paths.
+Add `--all-triggers` to inspect one row per changed path in the selected review scope. Each row shows whether the pair passed the primary thresholds, qualified through `--broader`, fell below the thresholds, or had no joint changes. The row includes counts and evidence commits when available. It lists failed primary thresholds for broader or below-threshold pairs. With `--broader` enabled, a below-threshold row also lists any broader thresholds it missed, even if another changed path earns the recommendation. In JSON, affected `trigger_details` rows include `failed_broader_thresholds`. Combine `--all-triggers` with `--focus` to inspect only selected changed paths.
 
 With `--json`, the optional `trigger_details` array is in path order. A path outside the candidate pool, already changed, or excluded from suggestions has an empty array. The `rank` field gives the position in the displayed shortlist. For `outside_top`, `qualified_rank` gives the position before the result limit, with primary candidates ahead of broader candidates.
 

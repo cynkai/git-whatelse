@@ -187,7 +187,7 @@ Markdown 비교 보고서에서 `--detail-outcome changed`를 지정하면 공�
 
 `--broader`를 켜고도 후보가 기준에 미달하면 표시된 조합이 추가 추천 기준 중 어느 항목을 통과하지 못했는지 확인할 수 있습니다. JSON은 이를 `failed_broader_thresholds`에 기록합니다.
 
-`--all-triggers`를 더하면 변경 경로마다 후보와 함께 바뀐 횟수, 통과한 기준, 미달한 기본 기준, 근거 커밋을 확인할 수 있습니다. `--focus`를 함께 사용하면 지정한 변경 경로의 근거만 표시합니다. JSON 보고서에는 `trigger_details` 배열이 추가됩니다.
+`--all-triggers`를 더하면 변경 경로마다 후보와 함께 바뀐 횟수, 통과한 기준, 미달한 기본 기준, 근거 커밋을 확인할 수 있습니다. `--broader`를 켜면 다른 변경 경로를 근거로 후보가 추천되더라도 해당 행에서 미달한 추가 추천 기준을 확인할 수 있습니다. JSON의 `trigger_details` 배열은 해당 행에 `failed_broader_thresholds`를 표시합니다. `--focus`를 함께 사용하면 지정한 변경 경로의 근거만 표시합니다.
 
 JSON의 `rank`는 표시된 추천 목록의 순위입니다. 추천 기준을 통과했지만 `--top` 한도를 넘긴 파일은 `qualified_rank`에서 한도를 적용하기 전 전체 순위를 확인할 수 있습니다.
 

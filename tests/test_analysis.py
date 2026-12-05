@@ -492,6 +492,10 @@ class ExplanationTests(unittest.TestCase):
         )
         self.assertIsNone(detailed.trigger_details[0].suggestion)
         self.assertIsNone(detailed.trigger_details[-1].suggestion)
+        self.assertEqual(
+            [row.failed_broader_thresholds for row in detailed.trigger_details],
+            [(), (), ("min-support",), (), ()],
+        )
         for row in detailed.trigger_details[1:4]:
             individual = explain(
                 history,
@@ -519,6 +523,9 @@ class ExplanationTests(unittest.TestCase):
         self.assertEqual(
             strict.trigger_details[1].failed_thresholds,
             ("min-support", "min-confidence"),
+        )
+        self.assertTrue(
+            all(not row.failed_broader_thresholds for row in strict.trigger_details)
         )
         self.assertEqual(replace(strict, trigger_details=None), original)
 
