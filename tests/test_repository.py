@@ -126,6 +126,21 @@ class RepositoryTests(unittest.TestCase):
         self.assertEqual((self.root / ".git/index").read_bytes(), index)
         self.assertEqual(policy.read_bytes(), b'{"top": 4}')
 
+        for name in (
+            "GIT_GLOB_PATHSPECS",
+            "GIT_ICASE_PATHSPECS",
+            "GIT_NOGLOB_PATHSPECS",
+            "GIT_LITERAL_PATHSPECS",
+        ):
+            with self.subTest(pathspec_setting=name):
+                environment = {**os.environ, name: "1"}
+                configured = Repository.discover(self.root / "subdir", env=environment)
+                self.assertEqual(
+                    configured.branch_policy("main"), (target, b'{"top": 3}')
+                )
+                self.assertEqual(environment[name], "1")
+        self.assertEqual((self.root / ".git/index").read_bytes(), index)
+
     def test_policy_missing_empty_and_deleted_are_distinct(self) -> None:
         absent = self.commit("root")
         self.assertIsNone(self.repo.local_policy())
