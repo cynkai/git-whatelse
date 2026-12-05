@@ -256,6 +256,73 @@ class RepositoryTests(unittest.TestCase):
         self.assertEqual(repo.staged(), {"shared", "pending", "topic-only"})
         self.assertEqual(repo.tracked(), {"renamed", "pending"})
 
+    def test_branch_review_keeps_the_original_head_during_ref_changes(self) -> None:
+        self.commit("README")
+        for _ in range(3):
+            self.commit("trigger", "companion")
+            self.commit("noise")
+        self.git("switch", "-qc", "topic")
+        self.git("mv", "trigger", "renamed")
+        self.commit()
+        self.git("switch", "-qc", "alternate", "main^")
+        self.git("rm", "-q", "companion")
+        self.commit("noise")
+        self.git("switch", "-q", "topic")
+        run_git = Repository._git
+
+        for follow_renames in (False, True):
+            with self.subTest(follow_renames=follow_renames):
+                expected = inspect_diff(
+                    self.repo, Settings(), 20, "main", follow_renames=follow_renames
+                )
+                self.assertEqual(expected.changed, ["renamed", "trigger"])
+                self.assertEqual(
+                    [(item.path, item.trigger) for item in expected.suggestions],
+                    [("companion", "renamed" if follow_renames else "trigger")],
+                )
+
+                for switch_after in (
+                    ("rev-parse", "--verify", "--quiet", "HEAD^{commit}"),
+                    ("merge-base",),
+                    ("diff", "--name-only"),
+                ):
+                    with self.subTest(switch_after=switch_after):
+
+                        def switch_head(
+                            repo: Repository,
+                            *args: str,
+                            allow_missing: bool = False,
+                            input_data: bytes | None = None,
+                            literal_paths: bool = False,
+                            switch_point: tuple[str, ...] = switch_after,
+                        ) -> subprocess.CompletedProcess[bytes]:
+                            result = run_git(
+                                repo,
+                                *args,
+                                allow_missing=allow_missing,
+                                input_data=input_data,
+                                literal_paths=literal_paths,
+                            )
+                            if args[: len(switch_point)] == switch_point:
+                                self.git("symbolic-ref", "HEAD", "refs/heads/alternate")
+                            return result
+
+                        try:
+                            with patch.object(Repository, "_git", switch_head):
+                                actual = inspect_diff(
+                                    self.repo,
+                                    Settings(),
+                                    20,
+                                    "main",
+                                    follow_renames=follow_renames,
+                                )
+                            self.assertEqual(
+                                self.git("branch", "--show-current"), "alternate"
+                            )
+                            self.assertEqual(actual, expected)
+                        finally:
+                            self.git("symbolic-ref", "HEAD", "refs/heads/topic")
+
     @unittest.skipIf(os.name == "nt", "NTFS forbids newline and tab in file names")
     def test_path_framing_survives_git_settings_empty_commits_and_newlines(
         self,

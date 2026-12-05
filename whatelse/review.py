@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from .analysis import Commit, Settings, Suggestion, rank
 from .lineage import project_history
 from .path_patterns import PathPatterns
-from .repository import Repository
+from .repository import GitError, Repository
 
 
 @dataclass(frozen=True, slots=True)
@@ -85,6 +85,7 @@ def collect_review(
     follow_renames: bool = False,
 ) -> ReviewSnapshot:
     worktree_snapshot = None
+    head_oid = None
     if base is None:
         tip = repo.head()
         if worktree:
@@ -95,15 +96,29 @@ def collect_review(
         candidates = repo.tracked()
         scope = "worktree" if worktree else "staged"
     else:
-        tip = repo.merge_base(base)
-        changed = repo.branch_changes(tip)
-        candidates = repo.head_paths()
+        head_oid = repo.head()
+        tip = repo.merge_base(base, head_oid=head_oid)
+        if head_oid is None:
+            # If an unborn HEAD became valid during merge-base, reject the changed snapshot.
+            raise GitError(
+                "HEAD did not point to a commit when the branch review began."
+            )
+        changed = repo.branch_changes(tip, head_oid=head_oid)
+        candidates = repo.head_paths(head_oid=head_oid)
         scope = "branch"
 
     previous_paths: dict[str, list[str]] | None = {} if follow_renames else None
     if follow_renames and tip:
-        delta = repo.staged_changes() if base is None else repo.branch_path_changes(tip)
-        bridge = repo.branch_rename_deltas(tip, limit) if base is not None else None
+        delta = (
+            repo.staged_changes()
+            if base is None
+            else repo.branch_path_changes(tip, head_oid=head_oid)
+        )
+        bridge = (
+            repo.branch_rename_deltas(tip, limit, head_oid=head_oid)
+            if base is not None
+            else None
+        )
         if worktree_snapshot is not None:
             staged_deletions = {change.path for change in delta if change.kind == "D"}
             staged_additions = {change.path for change in delta if change.kind == "A"}
