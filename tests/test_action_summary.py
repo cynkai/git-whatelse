@@ -34,6 +34,94 @@ SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "action_summary.py"
 
 
 class ActionSummaryTests(unittest.TestCase):
+    def test_missing_checkout_preserves_action_files_and_explains_setup(self) -> None:
+        with TemporaryDirectory() as temporary:
+            workspace = Path(temporary)
+            summary = workspace / "summary.md"
+            output = workspace / "output.txt"
+            summary.write_text("existing summary\n", encoding="utf-8")
+            output.write_text("existing output\n", encoding="utf-8")
+            env = demo_environment()
+            env.update(
+                WHATELSE_BASE="HEAD",
+                WHATELSE_WORKING_DIRECTORY="",
+                GITHUB_WORKSPACE=str(workspace),
+                GITHUB_SERVER_URL="https://github.com",
+                GITHUB_REPOSITORY="example/project",
+                GITHUB_STEP_SUMMARY=str(summary),
+                GITHUB_OUTPUT=str(output),
+            )
+
+            for overrides in (
+                {},
+                {"WHATELSE_REQUIRE_FULL_HISTORY": "true"},
+                {"WHATELSE_COMPARE_POLICIES": '["policy.json"]'},
+            ):
+                with self.subTest(overrides=overrides):
+                    result = subprocess.run(
+                        [sys.executable, "-I", "-X", "utf8", str(SCRIPT)],
+                        cwd=workspace,
+                        env={**env, **overrides},
+                        check=False,
+                        capture_output=True,
+                        text=True,
+                    )
+
+                    self.assertEqual(result.returncode, 2)
+                    self.assertIn("not a git repository", result.stderr)
+                    self.assertIn("actions/checkout", result.stderr)
+                    self.assertIn("fetch-depth: 0", result.stderr)
+                    self.assertIn("working-directory", result.stderr)
+                    self.assertEqual(summary.read_text(), "existing summary\n")
+                    self.assertEqual(output.read_text(), "existing output\n")
+
+    def test_nested_checkout_requires_working_directory_from_workspace(self) -> None:
+        with demo_repository() as original, TemporaryDirectory() as temporary:
+            workspace = Path(temporary)
+            env = demo_environment()
+            subprocess.run(
+                ["git", "clone", original.as_uri(), str(workspace / "app source")],
+                env=env,
+                check=True,
+                capture_output=True,
+            )
+            summary = workspace / "summary.md"
+            output = workspace / "output.txt"
+            env.update(
+                WHATELSE_BASE="HEAD~1",
+                GITHUB_WORKSPACE=str(workspace),
+                GITHUB_SERVER_URL="https://github.com",
+                GITHUB_REPOSITORY="example/project",
+                GITHUB_STEP_SUMMARY=str(summary),
+                GITHUB_OUTPUT=str(output),
+            )
+            for directory in ("", "app source"):
+                with self.subTest(working_directory=directory):
+                    result = subprocess.run(
+                        [sys.executable, "-I", "-X", "utf8", str(SCRIPT)],
+                        cwd=workspace,
+                        env={**env, "WHATELSE_WORKING_DIRECTORY": directory},
+                        check=False,
+                        capture_output=True,
+                        text=True,
+                    )
+
+                    self.assertEqual(result.returncode, 0 if directory else 2)
+                    if directory:
+                        records = dict(
+                            line.split("=", 1)
+                            for line in output.read_text().splitlines()
+                        )
+                        self.assertFalse(
+                            json.loads(records["review-provenance"])["shallow"]
+                        )
+                        self.assertIn("### Git Whatelse", summary.read_text())
+                        self.assertNotIn("working-directory", result.stderr)
+                    else:
+                        self.assertIn("working-directory", result.stderr)
+                        self.assertFalse(summary.exists())
+                        self.assertFalse(output.exists())
+
     def test_missing_head_in_shallow_checkout_explains_full_history_fix(self) -> None:
         with demo_repository() as original, TemporaryDirectory() as temporary:
             env = demo_environment()

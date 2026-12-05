@@ -1,5 +1,5 @@
 name: Git Whatelse
-description: Find companion tests, docs, and other files for pull requests using Git history.
+description: Review pull requests for missed tests, docs, and changelogs using Git history.
 author: cynkai
 branding:
   icon: git-pull-request
