@@ -13,8 +13,8 @@ from .review_comparison import CandidateReview, ReviewComparison
 from .review_markdown import (
     code,
     commit_reference,
-    history_tip_line,
     normalize_repository_url,
+    review_revision_lines,
     suggestion_lines,
 )
 
@@ -63,6 +63,8 @@ def render_review_comparison_json(
     if review.focus_paths is not None:
         report["focus_patterns"] = list(review.focus_patterns)
         report["focus_paths"] = review.focus_paths
+    if review.reviewed_head is not None:
+        report["reviewed_head"] = review.reviewed_head
     if policy_source is not None:
         report["policy_source"] = policy_source
     return json.dumps(report, indent=2) + "\n"
@@ -129,7 +131,9 @@ def _context_lines(
             f"{len(review.changed)} {quote(review.scope)} changed paths with "
             f"{review.eligible_commits} eligible historical commits."
         ),
-        history_tip_line(review.scope, review.history_tip, format_tip),
+        *review_revision_lines(
+            review.scope, review.history_tip, review.reviewed_head, format_tip
+        ),
     ]
     if not review.changed:
         lines.append("No changed paths.")

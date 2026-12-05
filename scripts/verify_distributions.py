@@ -7,12 +7,15 @@ import json
 import os
 import subprocess
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from email.parser import BytesParser
 from hashlib import sha256
 from importlib.metadata import distribution
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from zipfile import ZipFile
+from zipfile import BadZipFile, ZipFile
+from zlib import error as ZlibError
 
 
 class DistributionVerificationError(ValueError):
@@ -22,6 +25,23 @@ class DistributionVerificationError(ValueError):
 def _require(condition: bool, message: str) -> None:
     if not condition:
         raise DistributionVerificationError(message)
+
+
+@contextmanager
+def _verified_archive(path: Path) -> Iterator[ZipFile]:
+    """Check every member before using or installing a distribution."""
+    try:
+        with ZipFile(path) as archive:
+            damaged_entry = archive.testzip()
+            _require(
+                damaged_entry is None,
+                f"Invalid archive {path.name}: corrupt entry {damaged_entry!r}.",
+            )
+            yield archive
+    except (BadZipFile, EOFError, ZlibError) as error:
+        raise DistributionVerificationError(
+            f"Invalid archive {path.name}: {error}"
+        ) from error
 
 
 def _require_matching_modules(wheel: ZipFile, standalone: ZipFile) -> None:
@@ -77,7 +97,7 @@ def verify(directory: Path, release_tag: str | None) -> None:
             "Downloaded files do not match SHA256SUMS.",
         )
 
-    with ZipFile(wheel) as archive:
+    with _verified_archive(wheel) as archive:
         (metadata_name,) = (
             name for name in archive.namelist() if name.endswith(".dist-info/METADATA")
         )
@@ -97,7 +117,7 @@ def verify(directory: Path, release_tag: str | None) -> None:
                 release_tag == f"v{wheel_version}",
                 f"Release tag {release_tag!r} does not match wheel version {wheel_version!r}.",
             )
-        with ZipFile(standalone) as standalone_archive:
+        with _verified_archive(standalone) as standalone_archive:
             _require_matching_modules(archive, standalone_archive)
 
     subprocess.check_call(

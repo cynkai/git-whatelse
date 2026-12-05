@@ -25,6 +25,54 @@ def _write_wheel_fixture(wheel: Path) -> None:
 
 
 class VerifyDistributionsTests(unittest.TestCase):
+    def test_rejects_corrupt_archives_before_installing(self) -> None:
+        for artifact in ("wheel", "standalone"):
+            for damage in ("truncated", "license_crc"):
+                with (
+                    self.subTest(artifact=artifact, damage=damage),
+                    TemporaryDirectory() as temporary,
+                ):
+                    directory = Path(temporary)
+                    wheel = directory / "git_whatelse-0.1.0-py3-none-any.whl"
+                    standalone = directory / "git-whatelse.pyz"
+                    _write_wheel_fixture(wheel)
+                    with ZipFile(standalone, "w") as archive:
+                        archive.writestr("LICENSE", "license fixture")
+                        archive.writestr(
+                            "whatelse/replay_markdown.py", "heading = 'Replay'\n"
+                        )
+                    damaged = wheel if artifact == "wheel" else standalone
+                    original = damaged.read_bytes()
+                    damaged.write_bytes(
+                        original[:-22]
+                        if damage == "truncated"
+                        else original.replace(b"license fixture", b"licensE fixture")
+                    )
+
+                    with (
+                        patch(
+                            "scripts.verify_distributions.subprocess.check_call",
+                            side_effect=AssertionError(
+                                "Installer ran before archive integrity verification"
+                            ),
+                        ),
+                        self.assertRaisesRegex(
+                            DistributionVerificationError, damaged.name
+                        ),
+                    ):
+                        verify(directory, release_tag=None)
+
+                    result = subprocess.run(
+                        [sys.executable, "-O", str(VERIFIER), str(directory)],
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                    )
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertIn(damaged.name, result.stderr)
+                    self.assertNotIn("Traceback", result.stderr)
+                    self.assertEqual(result.stdout, "")
+
     def test_reports_incomplete_or_ambiguous_artifact_downloads(self) -> None:
         with TemporaryDirectory() as temporary:
             directory = Path(temporary)

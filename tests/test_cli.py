@@ -302,6 +302,67 @@ class CliTests(unittest.TestCase):
         self.assertEqual(unavailable["settings"]["min_confidence"], 0.9)
         self.assertNotIn("qualified_rank", unavailable)
 
+    def test_branch_review_can_pin_another_head_without_changing_the_checkout(
+        self,
+    ) -> None:
+        with demo_repository() as root:
+            merge_base = git(root, "rev-parse", "HEAD")
+            git(root, "switch", "-qc", "topic")
+            git(root, "commit", "-qm", "Edit parser")
+            reviewed = git(root, "rev-parse", "HEAD")
+            git(root, "tag", "-am", "Review snapshot", "review-snapshot")
+            git(root, "switch", "-q", "main")
+            (root / ".whatelse.json").write_text('{"top": 1}', encoding="utf-8")
+            git(root, "add", ".whatelse.json")
+            git(root, "commit", "-qm", "Set target policy")
+            base_tip = git(root, "rev-parse", "HEAD")
+            git(root, "switch", "-q", "topic")
+            expected = cli(root, "--base", "main", "--json")
+            git(root, "switch", "-q", "main")
+            (root / "README.md").write_text("Pending work\n", encoding="utf-8")
+            git(root, "add", "README.md")
+            index = root / ".git" / "index"
+            starting_index = index.read_bytes()
+            (root / "candidate.json").write_text("{}", encoding="utf-8")
+            args = ("--base", "main", "--head", "review-snapshot")
+            url = "https://github.com/example/project"
+            review = cli(
+                root / "src",
+                *args,
+                "--json",
+                extra_env={"GIT_CEILING_DIRECTORIES": str(root.parent.resolve())},
+            )
+            explanation = cli(root, "explain", "tests/test_parser.py", *args, "--json")
+            comparison = cli(
+                root, *args, "--compare-policy", "candidate.json", "--json"
+            )
+            markdown = cli(root, *args, "--markdown", "--repository-url", url)
+            invalid = cli(root, "--base", "main", "--head", "missing-head", "--json")
+            self.assertEqual(index.read_bytes(), starting_index)
+            self.assertEqual(git(root, "rev-parse", "HEAD"), base_tip)
+            self.assertEqual(
+                (root / "README.md").read_text(encoding="utf-8"), "Pending work\n"
+            )
+
+        for result in (expected, review, explanation, comparison, markdown):
+            self.assertEqual(result.returncode, 0, result.stderr)
+        expected_report = json.loads(expected.stdout)
+        report = json.loads(review.stdout)
+        self.assertEqual(report.pop("reviewed_head"), reviewed)
+        self.assertEqual(report, expected_report)
+        self.assertEqual(report["changed"], ["src/parser.py"])
+        self.assertEqual(report["history_tip"], merge_base)
+        self.assertEqual(report["policy_source"], f"{base_tip}:.whatelse.json")
+        self.assertEqual(json.loads(explanation.stdout)["reviewed_head"], reviewed)
+        self.assertEqual(json.loads(comparison.stdout)["reviewed_head"], reviewed)
+        self.assertIn(
+            f"Reviewed head [{reviewed[:12]}]({url}/commit/{reviewed}).",
+            markdown.stdout,
+        )
+        self.assertEqual(invalid.returncode, 2)
+        self.assertEqual(invalid.stdout, "")
+        self.assertIn("missing-head", invalid.stderr)
+
     def test_explain_distinguishes_close_numeric_thresholds_in_text(self) -> None:
         with demo_repository() as root:
             result = cli(
@@ -2463,6 +2524,12 @@ class CliTests(unittest.TestCase):
             root = Path(temporary)
             for args, diagnostic in (
                 ((), "git whatelse:"),
+                (("--head", "topic"), "--head requires --base"),
+                (("--worktree", "--head", "topic"), "--head requires --base"),
+                (
+                    ("config", "--base", "main", "--head", "topic"),
+                    "--head requires --base",
+                ),
                 (("replay", "--min-trials", "1"), "--min-trials"),
                 (("review", "--min-trials", "1"), "--min-trials"),
                 (

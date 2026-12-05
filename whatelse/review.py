@@ -22,6 +22,7 @@ class Review:
     previous_paths: dict[str, list[str]] | None = None
     focus_patterns: tuple[str, ...] = ()
     focus_paths: list[str] | None = None
+    reviewed_head: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -33,6 +34,7 @@ class ReviewSnapshot:
     candidates: set[str]
     history: list[Commit]
     previous_paths: dict[str, list[str]] | None
+    reviewed_head: str | None = None
 
     def eligible_count(self, max_files: int) -> int:
         return sum(0 < commit.edit_count <= max_files for commit in self.history)
@@ -74,6 +76,7 @@ class ReviewSnapshot:
             self.aliases_for(displayed),
             focus_patterns=focus_patterns,
             focus_paths=None if focused is None else sorted(focused),
+            reviewed_head=self.reviewed_head,
         )
 
 
@@ -89,9 +92,15 @@ def collect_review(
     limit: int,
     base: str | None,
     *,
+    head: str | None = None,
     worktree: bool = False,
     follow_renames: bool = False,
 ) -> ReviewSnapshot:
+    if head is not None and (base is None or worktree):
+        raise GitError(
+            "An explicit review head requires a committed branch comparison."
+        )
+    reviewed_head = None if head is None else repo.resolve_revision(head)
     worktree_snapshot = None
     head_oid = None
     delta: tuple[PathChange, ...] = ()
@@ -108,7 +117,7 @@ def collect_review(
         candidates = repo.tracked()
         scope = "worktree" if worktree else "staged"
     else:
-        head_oid = repo.head()
+        head_oid = reviewed_head if reviewed_head is not None else repo.head()
         tip = repo.merge_base(base, head_oid=head_oid)
         if head_oid is None:
             # If an unborn HEAD became valid during merge-base, reject the changed snapshot.
@@ -161,7 +170,14 @@ def collect_review(
         history = repo.history(tip, limit) if tip else []
 
     return ReviewSnapshot(
-        scope, tip, repo.shallow(), changed, candidates, history, previous_paths
+        scope,
+        tip,
+        repo.shallow(),
+        changed,
+        candidates,
+        history,
+        previous_paths,
+        reviewed_head=reviewed_head,
     )
 
 
@@ -171,11 +187,12 @@ def inspect_diff(
     limit: int,
     base: str | None,
     *,
+    head: str | None = None,
     worktree: bool = False,
     follow_renames: bool = False,
     focus_patterns: tuple[str, ...] = (),
 ) -> Review:
     snapshot = collect_review(
-        repo, limit, base, worktree=worktree, follow_renames=follow_renames
+        repo, limit, base, head=head, worktree=worktree, follow_renames=follow_renames
     )
     return snapshot.review(settings, focus_patterns=focus_patterns)

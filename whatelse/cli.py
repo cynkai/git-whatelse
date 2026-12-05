@@ -46,9 +46,9 @@ from .review_markdown import (
     MarkdownError,
     code,
     commit_reference,
-    history_tip_line,
     normalize_repository_url,
     render_review_markdown,
+    review_revision_lines,
     write_markdown,
 )
 
@@ -103,7 +103,10 @@ def show_review(result: Review) -> None:
         f"{len(result.changed)} {result.scope} {noun} | "
         f"{result.eligible_commits} eligible historical commits"
     )
-    print(history_tip_line(result.scope, result.history_tip))
+    for line in review_revision_lines(
+        result.scope, result.history_tip, result.reviewed_head
+    ):
+        print(line)
     if result.focus_paths is not None:
         print(
             _review_focus_line(
@@ -279,6 +282,8 @@ def print_explanation(
             report["broader_min_similarity"] = BROADER_MIN_SIMILARITY
         if source:
             report["policy_source"] = source
+        if snapshot.reviewed_head is not None:
+            report["reviewed_head"] = snapshot.reviewed_head
         if aliases is not None:
             report["previous_paths"] = aliases
         if focus_paths is not None:
@@ -322,8 +327,11 @@ def print_explanation(
     lines = [
         f"{quote(path)} | {messages[result.status]}.",
         f"{snapshot.scope.capitalize()} review | {eligible} eligible historical commits",
-        history_tip_line(
-            snapshot.scope, snapshot.history_tip, reference if as_markdown else str
+        *review_revision_lines(
+            snapshot.scope,
+            snapshot.history_tip,
+            snapshot.reviewed_head,
+            reference if as_markdown else str,
         ),
     ]
     if settings.broader:
@@ -442,6 +450,11 @@ def make_parser() -> argparse.ArgumentParser:
         "--worktree",
         action="store_true",
         help="review staged, unstaged and untracked non-ignored files",
+    )
+    review_scope.add_argument(
+        "--head",
+        metavar="REF",
+        help="review this commit with --base without switching the checkout",
     )
     ranking.add_argument(
         "--follow-renames",
@@ -666,6 +679,10 @@ def validate_flags(parser: argparse.ArgumentParser, args: argparse.Namespace) ->
         parser.error("PATH only applies to explain mode")
     if args.base is not None and args.mode not in ("review", "config", "explain"):
         parser.error("--base applies to review mode, explain and config")
+    if args.head is not None and (
+        args.base is None or args.mode not in ("review", "explain")
+    ):
+        parser.error("--head requires --base in review or explain mode")
     if args.worktree and args.mode not in ("review", "explain"):
         parser.error("--worktree applies to review mode and explain")
     if args.markdown and args.mode not in ("review", "demo", "replay", "explain"):
@@ -937,6 +954,7 @@ def _run(
                     repo,
                     policy.history,
                     loaded.base,
+                    head=args.head,
                     worktree=args.worktree,
                     follow_renames=policy.follow_renames,
                 )
@@ -962,6 +980,7 @@ def _run(
                     repo,
                     policy.history,
                     loaded.base,
+                    head=args.head,
                     worktree=args.worktree,
                     follow_renames=policy.follow_renames,
                 )
@@ -989,6 +1008,7 @@ def _run(
                 policy.settings(),
                 policy.history,
                 loaded.base,
+                head=args.head,
                 worktree=args.worktree,
                 follow_renames=policy.follow_renames,
                 focus_patterns=focus_patterns,
@@ -1016,6 +1036,8 @@ def _run(
         )
         if result.previous_paths is None:
             del report["previous_paths"]
+        if result.reviewed_head is None:
+            del report["reviewed_head"]
         if result.focus_paths is None:
             del report["focus_paths"]
             del report["focus_patterns"]

@@ -1376,6 +1376,44 @@ class ActionSummaryTests(unittest.TestCase):
             self.assertTrue(result.stderr)
             self.assertEqual(summary.read_text(encoding="utf-8"), "existing\n")
 
+    @unittest.skipIf(os.name == "nt", "POSIX file-size limits are required")
+    def test_summary_flush_failure_preserves_existing_action_outputs(self) -> None:
+        import resource
+        import signal
+
+        def limit_file_size() -> None:
+            signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+            resource.setrlimit(resource.RLIMIT_FSIZE, (4096, 4096))
+
+        with demo_repository() as root, TemporaryDirectory() as temporary:
+            summary = Path(temporary) / "summary.md"
+            output = Path(temporary) / "output.txt"
+            summary.write_bytes(b"." * 4096)
+            output.write_bytes(b"existing=value\n")
+            env = demo_environment()
+            env.update(
+                WHATELSE_BASE="HEAD",
+                GITHUB_SERVER_URL="https://github.com",
+                GITHUB_REPOSITORY="example/project",
+                GITHUB_STEP_SUMMARY=str(summary),
+                GITHUB_OUTPUT=str(output),
+            )
+
+            result = subprocess.run(
+                [sys.executable, "-I", str(SCRIPT)],
+                cwd=root,
+                env=env,
+                check=False,
+                capture_output=True,
+                text=True,
+                preexec_fn=limit_file_size,
+            )
+
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertTrue(result.stderr)
+            self.assertEqual(output.read_bytes(), b"existing=value\n")
+            self.assertEqual(summary.read_bytes(), b"." * 4096)
+
     def test_action_inherits_clears_and_overrides_inclusions(self) -> None:
         with demo_repository() as root, TemporaryDirectory() as temporary:
             env = demo_environment()

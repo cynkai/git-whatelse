@@ -11,7 +11,7 @@
 Download the single-file CLI and run the built-in example. You need Python 3.10+ and Git 2.31+. The demo creates its own temporary repository and cleans it up when it finishes.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.54.0/git-whatelse.pyz
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.55.0/git-whatelse.pyz
 python3 git-whatelse.pyz demo
 ```
 
@@ -30,14 +30,14 @@ On your own repository, the evidence IDs open with `git show <id>`. The CLI read
 Install the Git subcommand with [uv](https://docs.astral.sh/uv/) or `pipx`. Git finds the installed `git-whatelse` executable on your PATH.
 
 ```sh
-uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.54.0'
+uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.55.0'
 ```
 
 For installation without an index, download the wheel from the release and install it locally. The release also provides `SHA256SUMS` for checking the wheel and the standalone executable.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.54.0/git_whatelse-0.54.0-py3-none-any.whl
-uv tool install --offline ./git_whatelse-0.54.0-py3-none-any.whl
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.55.0/git_whatelse-0.55.0-py3-none-any.whl
+uv tool install --offline ./git_whatelse-0.55.0-py3-none-any.whl
 ```
 
 | From a working tree | What you get |
@@ -51,6 +51,7 @@ uv tool install --offline ./git_whatelse-0.54.0-py3-none-any.whl
 | `git whatelse --exclude-suggestion 'yarn.lock'` | Fill recommendation slots with other candidates |
 | `git whatelse --include-suggestion 'tests/**'` | Rank recommendations within the test directory |
 | `git whatelse --base origin/main` | Review of committed changes since the merge base, using history up to that base |
+| `git whatelse --base origin/main --head origin/topic` | Review another committed branch without switching checkouts |
 | `git whatelse --base origin/main --compare-policy candidate.json` | See which suggestions a proposed policy changes on this branch |
 | `git whatelse --json` | Paths, counts, scores and full evidence IDs |
 | `git whatelse --markdown` | Copy a review summary into a pull request or a document |
@@ -344,7 +345,7 @@ JSON includes totals in `diagnostics` and, with `--details`, each trial's `hidde
 
 With `--diagnose --details --json`, a trial that reaches pair scoring also includes `hidden_evidence` if a joint edit exists. Its `rank` is the file's one-based position among qualified candidates before the top-K limit, with primary candidates followed by broader candidates. If no pair qualifies under the enabled ranking rules, the rank is `null` and the report shows the closest pair, chosen by the fewest failed primary thresholds and then the usual primary order.
 
-The evidence includes the trigger path, joint-edit counts, confidence, lift and up to three earlier commit IDs. `failed_primary_thresholds` lists the primary criteria the pair missed, including for candidates that qualified through broader ranking. When broader ranking is enabled and the closest pair still fails, `failed_broader_thresholds` identifies its failed broader criteria. With similar-commit broader ranking, the evidence also shows the path's `similarity` score and `broader_min_similarity`. Text explanations and Markdown reports preserve the score's precision so values near the minimum remain distinguishable. Comparisons show evidence under `baseline_hidden_evidence` and `variant_hidden_evidence`. [Click examples](docs/benchmark.md#explain-the-two-gained-hits)
+The evidence includes the trigger path, joint-edit counts, confidence, lift and up to three earlier commit IDs. `failed_primary_thresholds` lists the primary criteria the pair missed, including for candidates that qualified through broader ranking. When broader ranking is enabled and the closest pair still fails, `failed_broader_thresholds` identifies its failed broader criteria. With similar-commit broader ranking, the evidence also shows the path's `similarity` score and `broader_min_similarity`. Text explanations and Markdown reports preserve the score's precision so values near the minimum remain distinguishable. Diagnosed Markdown rows label qualified files as primary or broader, including those outside the display limit. Comparisons show evidence under `baseline_hidden_evidence` and `variant_hidden_evidence`. [Click examples](docs/benchmark.md#explain-the-two-gained-hits)
 
 ## Compare recommendation limits
 
@@ -415,6 +416,8 @@ git whatelse --base origin/main --markdown \
 
 The report identifies the commit used to start the history scan. For a branch review, this is the merge base. For staged and working-tree reviews, it is the recorded HEAD. Use the HTTPS web URL of a GitHub or GitHub Enterprise repository to link this commit and the supporting evidence. A `github.com` HTTPS clone URL ending in `.git` also works. Omit `--repository-url` to print full commit IDs you can look up locally. The command writes UTF-8 Markdown to standard output, ready to paste into a pull request or review note. Run `git whatelse demo --markdown` for an example.
 
+Use `--base REF --head REF` in a review, policy comparison or `explain` to inspect a local branch, remote-tracking ref, tag or commit without checking it out. The base ref supplies the policy, and evidence starts at the two commits' merge base. Reports identify the resolved head separately as `reviewed_head` in JSON or **Reviewed head** in text and Markdown.
+
 ## Share a replay report as Markdown
 
 ```sh
@@ -459,7 +462,7 @@ Add the hook to `.pre-commit-config.yaml` to print the review before every commi
 ```yaml
 repos:
   - repo: https://github.com/cynkai/git-whatelse
-    rev: v0.54.0
+    rev: v0.55.0
     hooks:
       - id: git-whatelse
 ```
@@ -497,7 +500,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: cynkai/git-whatelse@v0.54.0
+      - uses: cynkai/git-whatelse@v0.55.0
         id: whatelse
 ```
 
@@ -523,7 +526,7 @@ In the checkout step, set `ref: ${{ github.event.pull_request.head.sha || github
 If the checkout step sets `path: source`, set `working-directory: source` on Git Whatelse. Use the checkout root relative to the workflow workspace. Focus patterns, candidate policy paths and suggested paths are relative to the selected repository. [GitHub checkout path examples](https://github.com/actions/checkout#checkout-multiple-repos-side-by-side)
 
 ```yaml
-      - uses: cynkai/git-whatelse@v0.54.0
+      - uses: cynkai/git-whatelse@v0.55.0
         with:
           working-directory: source
 ```
@@ -535,7 +538,7 @@ For a checkout of another repository, also supply `base` from that checkout and 
 Save a proposed policy such as `{"include-suggestions":["tests/**"]}` in `.github/whatelse-tests.json` in the checkout and pass its path to the Action.
 
 ```yaml
-      - uses: cynkai/git-whatelse@v0.54.0
+      - uses: cynkai/git-whatelse@v0.55.0
         id: whatelse
         with:
           compare-policies: '[".github/whatelse-tests.json"]'
