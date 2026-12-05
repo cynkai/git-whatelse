@@ -50,6 +50,7 @@ def verify(directory: Path, release_tag: str | None) -> None:
             "--disable-pip-version-check",
             "--no-index",
             "--no-deps",
+            "--force-reinstall",
             str(wheel),
         ]
     )
