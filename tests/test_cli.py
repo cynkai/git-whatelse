@@ -295,6 +295,27 @@ class CliTests(unittest.TestCase):
             comparison_markdown.stdout,
         )
 
+    def test_review_json_modes_record_the_effective_history_settings(self) -> None:
+        with demo_repository() as root:
+            (root / ".whatelse.json").write_text(
+                '{"history":17,"follow-renames":true}', encoding="utf-8"
+            )
+            (root / "candidate.json").write_text('{"top":2}', encoding="utf-8")
+            commands = (
+                (),
+                ("explain", "tests/test_parser.py"),
+                ("--compare-policy", "candidate.json"),
+            )
+
+            for command in commands:
+                with self.subTest(command=command):
+                    result = cli(root, *command, "--history", "23", "--json")
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    report = json.loads(result.stdout)
+                    self.assertEqual(report["history_limit"], 23)
+                    self.assertTrue(report["follow_renames"])
+                    self.assertEqual(report["tool_version"], __version__)
+
     def test_explain_reports_thresholds_and_matches_review(self) -> None:
         with demo_repository() as root:
             review = cli(root, "--json")
@@ -721,6 +742,49 @@ class CliTests(unittest.TestCase):
         score = json.loads(result.stdout)
         self.assertEqual((score["trials"], score["covered"], score["hits"]), (4, 1, 1))
         self.assertNotIn("details", score)
+
+    def test_single_replay_minimum_checks_the_sample_after_skipping(self) -> None:
+        with demo_repository() as root:
+            args = ("replay", "--skip-trials", "3", "--details", "--json")
+            ordinary = cli(root, *args)
+            passed = cli(root, *args, "--min-trials", "1")
+            insufficient = cli(root, *args, "--min-trials", "2")
+
+        self.assertEqual(ordinary.returncode, 0, ordinary.stderr)
+        expected = json.loads(ordinary.stdout)
+        self.assertNotIn("criteria", expected)
+        self.assertEqual(expected["trials"], 1)
+        for result, minimum, status in ((passed, 1, 0), (insufficient, 2, 1)):
+            with self.subTest(minimum=minimum):
+                self.assertEqual(result.returncode, status, result.stderr)
+                report = json.loads(result.stdout)
+                criteria = report.pop("criteria")
+                self.assertEqual(report, expected)
+                self.assertEqual(criteria["min_trials"], minimum)
+                self.assertIsNone(criteria["min_net_hits"])
+                self.assertIsNone(criteria["max_lost_hits"])
+                self.assertIs(criteria["evaluated"], status == 0)
+                self.assertIs(criteria["passed"], status == 0)
+                self.assertEqual(criteria["failures"], result.stderr.splitlines())
+
+    def test_single_replay_minimum_keeps_markdown_when_no_trials_match(self) -> None:
+        with demo_repository() as root:
+            result = cli(
+                root,
+                "replay",
+                "--hidden-path",
+                "unmatched/**",
+                "--min-trials",
+                "1",
+                "--markdown",
+            )
+
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("0 of 30 requested trials", result.stdout)
+        self.assertIn("#### Acceptance criteria", result.stdout)
+        self.assertIn("Minimum trials 1", result.stdout)
+        self.assertIn("no trials selected", result.stderr)
+        self.assertIn(result.stderr.strip(), html.unescape(result.stdout))
 
     def test_replay_markdown_shares_pinned_single_and_policy_reports(self) -> None:
         with demo_repository() as root:
@@ -2606,7 +2670,7 @@ class CliTests(unittest.TestCase):
                     ("config", "--base", "main", "--head", "topic"),
                     "--head requires --base",
                 ),
-                (("replay", "--min-trials", "1"), "--min-trials"),
+                (("replay", "--min-trials", "1"), "git whatelse:"),
                 (("review", "--min-trials", "1"), "--min-trials"),
                 (
                     ("replay", "--compare", "broader", "--min-trials", "0"),

@@ -72,7 +72,9 @@ class ReplayCriteria:
 
 
 def evaluate_criteria(
-    result: PolicyComparisons, options: ReplayOptions
+    options: ReplayOptions,
+    trials: int,
+    comparisons: tuple[ReplayComparison, ...] = (),
 ) -> ReplayCriteria | None:
     """Evaluate shared sample sufficiency before any candidate hit limits."""
     if all(
@@ -80,7 +82,6 @@ def evaluate_criteria(
         for limit in (options.min_net_hits, options.max_lost_hits, options.min_trials)
     ):
         return None
-    trials = result.comparisons[0].trials
     failures: list[str] = []
     evaluated = True
     if not trials:
@@ -95,13 +96,13 @@ def evaluate_criteria(
             "git whatelse: replay criteria could not be evaluated "
             f"(selected {trials} {noun}, below minimum {options.min_trials})."
         )
-    else:
+    elif comparisons:
         labels = (
             tuple(ascii(str(path)) for path in options.compare_policies)
             if options.compare_policies
             else (f"--compare {options.compare}",)
         )
-        for comparison, label in zip(result.comparisons, labels, strict=True):
+        for comparison, label in zip(comparisons, labels, strict=True):
             reasons: list[str] = []
             net_hits = comparison.gained - comparison.lost
             if options.min_net_hits is not None and net_hits < options.min_net_hits:
@@ -361,7 +362,7 @@ def print_comparisons(result: PolicyComparisons, options: ReplayOptions) -> None
             report["focus_triggers"] = True
         if options.hidden_path_patterns:
             report["hidden_path_patterns"] = list(options.hidden_path_patterns)
-        criteria = evaluate_criteria(result, options)
+        criteria = evaluate_criteria(options, comparison.trials, result.comparisons)
         if criteria is not None:
             report["criteria"] = asdict(criteria)
         print(json.dumps(report, indent=2))

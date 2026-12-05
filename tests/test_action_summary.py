@@ -85,12 +85,14 @@ class ActionSummaryTests(unittest.TestCase):
                     ["git", *args], cwd=root, env=env, text=True
                 ).strip()
 
-            base = git("rev-parse", "HEAD")
+            history_tip = git("rev-parse", "HEAD")
             git("switch", "-qc", "topic")
             git("commit", "-qm", "Edit parser")
             reviewed = git("rev-parse", "HEAD")
             git("tag", "-am", "Review snapshot", "review-snapshot")
             git("switch", "-q", "main")
+            git("commit", "-qm", "Advance the base", "--allow-empty")
+            base = git("rev-parse", "HEAD")
             (root / "README.md").write_text("Pending work\n", encoding="utf-8")
             git("add", "README.md")
             index = root / ".git" / "index"
@@ -137,6 +139,15 @@ class ActionSummaryTests(unittest.TestCase):
                         )
                         self.assertEqual(
                             records["suggestion-count"], str(len(expected))
+                        )
+                        self.assertEqual(
+                            json.loads(records["review-provenance"]),
+                            {
+                                "review_base": base,
+                                "reviewed_head": reviewed if head else base,
+                                "history_tip": history_tip if head else base,
+                                "shallow": False,
+                            },
                         )
                         self.assertEqual(reviewed in summary.read_text(), bool(head))
                     self.assertEqual(git("rev-parse", "HEAD"), base)
@@ -251,6 +262,9 @@ class ActionSummaryTests(unittest.TestCase):
                 env=env,
                 check=True,
             )
+            head = subprocess.check_output(
+                ["git", "rev-parse", "HEAD"], cwd=original, env=env, text=True
+            ).strip()
             workspace = Path(temporary)
             shallow = workspace / "shallow"
             subprocess.run(
@@ -307,9 +321,19 @@ class ActionSummaryTests(unittest.TestCase):
                         )
                     else:
                         self.assertEqual(result.returncode, 0, result.stderr)
-                        self.assertIn(
-                            f"suggestion-count={count}",
-                            output.read_text(encoding="utf-8").splitlines(),
+                        records = dict(
+                            line.split("=", 1)
+                            for line in output.read_text(encoding="utf-8").splitlines()
+                        )
+                        self.assertEqual(records["suggestion-count"], str(count))
+                        self.assertEqual(
+                            json.loads(records["review-provenance"]),
+                            {
+                                "review_base": base,
+                                "reviewed_head": head,
+                                "history_tip": merge_base,
+                                "shallow": checkout == shallow,
+                            },
                         )
                         self.assertEqual(
                             "Shallow clone." in summary.read_text(encoding="utf-8"),
@@ -807,7 +831,7 @@ class ActionSummaryTests(unittest.TestCase):
                         summary.read_text(encoding="utf-8"), "Rendered comparison\n"
                     )
                     records = output.read_text(encoding="ascii").splitlines()
-                    self.assertEqual(len(records), 3)
+                    self.assertEqual(len(records), 4)
                     self.assertEqual(
                         records[:2],
                         [
@@ -894,7 +918,7 @@ class ActionSummaryTests(unittest.TestCase):
                     )
 
                 records = output.read_text(encoding="ascii").splitlines()
-                self.assertEqual(len(records), 3)
+                self.assertEqual(len(records), 4)
                 self.assertEqual(records[0], "suggestion-count=1")
                 self.assertEqual(
                     json.loads(records[1].removeprefix("suggested-paths=")),
@@ -997,6 +1021,18 @@ class ActionSummaryTests(unittest.TestCase):
             self.assertIn(review.reviewed_head, stderr.getvalue())
             self.assertIn(review.review_base, stderr.getvalue())
             self.assertEqual(output.read_bytes(), expected_outputs)
+            records = dict(
+                line.split("=", 1) for line in output.read_text().splitlines()
+            )
+            self.assertEqual(
+                json.loads(records["review-provenance"]),
+                {
+                    "review_base": review.review_base,
+                    "reviewed_head": review.reviewed_head,
+                    "history_tip": review.history_tip,
+                    "shallow": True,
+                },
+            )
 
     def test_notice_only_summary_preserves_history_tip(self) -> None:
         # Given a long suggestion that cannot fit beside the truncation notice.
@@ -1082,17 +1118,23 @@ class ActionSummaryTests(unittest.TestCase):
         sample = Suggestion("", "parser.py", 3, 4, 3, 10, 0.75, 2.5, ("a" * 40,))
         paths = [f"tests/{'검' * 70}_{index:04}.py" for index in range(1199)]
         empty_comparison = '{"changed":false,"candidates":[]}'
+        tip = "b" * 40
+        provenance = (
+            f'{{"review_base":null,"reviewed_head":null,"history_tip":"{tip}",'
+            '"shallow":false}'
+        )
         paths_json = json.dumps(paths, ensure_ascii=True, separators=(",", ":"))
         spare = (
             (512 * 1024)
             - len(str(len(paths)))
             - len(paths_json)
             - len(empty_comparison)
+            - len(provenance)
         )
         paths[0] = f"{'a' * 100}/{'b' * (spare - 102)}/{paths[0]}"
         review = Review(
             "branch",
-            "b" * 40,
+            tip,
             10,
             False,
             ["parser.py"],
@@ -1164,9 +1206,12 @@ class ActionSummaryTests(unittest.TestCase):
                 text=True,
             )
             self.assertEqual(baseline.returncode, 0, baseline.stderr)
-            paths = [
-                item["path"] for item in json.loads(baseline.stdout)["suggestions"]
-            ]
+            baseline_report = json.loads(baseline.stdout)
+            paths = [item["path"] for item in baseline_report["suggestions"]]
+            provenance = {
+                field: baseline_report[field]
+                for field in ("review_base", "reviewed_head", "history_tip", "shallow")
+            }
             self.assertEqual(paths, ["tests/test_parser.py"])
             for value in (None, "", "[]", json.dumps(names[:1]), json.dumps(names)):
                 with self.subTest(value=value):
@@ -1221,7 +1266,8 @@ class ActionSummaryTests(unittest.TestCase):
                     self.assertEqual(
                         output.read_text(encoding="utf-8"),
                         f"suggestion-count={len(paths)}\nsuggested-paths={json.dumps(paths, separators=(',', ':'))}\n"
-                        f"policy-comparison={json.dumps(payload, separators=(',', ':'))}\n",
+                        f"policy-comparison={json.dumps(payload, separators=(',', ':'))}\n"
+                        f"review-provenance={json.dumps(provenance, separators=(',', ':'))}\n",
                     )
                     if value == json.dumps(names):
                         titles = [
@@ -1412,8 +1458,12 @@ class ActionSummaryTests(unittest.TestCase):
                             "Existing summary\n### Git Whatelse\n"
                         )
                     )
+                    *records, provenance = output.read_text(
+                        encoding="utf-8"
+                    ).splitlines(keepends=True)
+                    self.assertTrue(provenance.startswith("review-provenance="))
                     self.assertEqual(
-                        output.read_text(encoding="utf-8"),
+                        "".join(records),
                         "existing=value\n"
                         f"suggestion-count={len(paths)}\n"
                         f"suggested-paths={json.dumps(paths, separators=(',', ':'))}\n"
@@ -1473,7 +1523,8 @@ class ActionSummaryTests(unittest.TestCase):
 
             self.assertEqual(result.returncode, 0, result.stderr)
             content = output.read_text(encoding="ascii")
-            self.assertEqual(len(content.splitlines()), 3)
+            *records, provenance = content.splitlines(keepends=True)
+            self.assertTrue(provenance.startswith("review-provenance="))
             payload = {
                 "changed": False,
                 "candidates": [
@@ -1487,7 +1538,7 @@ class ActionSummaryTests(unittest.TestCase):
                 ],
             }
             self.assertEqual(
-                content,
+                "".join(records),
                 f"suggestion-count=1\nsuggested-paths={json.dumps([name], ensure_ascii=True, separators=(',', ':'))}\n"
                 f"policy-comparison={json.dumps(payload, ensure_ascii=True, separators=(',', ':'))}\n",
             )
@@ -2331,7 +2382,10 @@ class ActionSummaryTests(unittest.TestCase):
             self.assertTrue(content.startswith("Existing section\n### Git Whatelse\n"))
             self.assertIn(code("tests/검사.py"), content)
             self.assertIn("4/5 commits (80%)", content)
-            count, paths, comparison = output.read_text(encoding="ascii").splitlines()
+            count, paths, comparison, provenance = output.read_text(
+                encoding="ascii"
+            ).splitlines()
+            self.assertTrue(provenance.startswith("review-provenance="))
             self.assertEqual(count, "suggestion-count=1")
             self.assertEqual(
                 json.loads(paths.removeprefix("suggested-paths=")), ["tests/검사.py"]

@@ -11,7 +11,7 @@
 Download the single-file CLI and run the built-in example. You need Python 3.10+ and Git 2.31+. The demo creates its own temporary repository and cleans it up when it finishes.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.57.0/git-whatelse.pyz
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.58.0/git-whatelse.pyz
 python3 git-whatelse.pyz demo
 ```
 
@@ -30,14 +30,14 @@ On your own repository, the evidence IDs open with `git show <id>`. The CLI read
 Install the Git subcommand with [uv](https://docs.astral.sh/uv/) or `pipx`. Git finds the installed `git-whatelse` executable on your PATH.
 
 ```sh
-uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.57.0'
+uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.58.0'
 ```
 
 For installation without an index, download the wheel from the release and install it locally. The release also provides `SHA256SUMS` for checking the wheel and the standalone executable.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.57.0/git_whatelse-0.57.0-py3-none-any.whl
-uv tool install --offline ./git_whatelse-0.57.0-py3-none-any.whl
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.58.0/git_whatelse-0.58.0-py3-none-any.whl
+uv tool install --offline ./git_whatelse-0.58.0-py3-none-any.whl
 ```
 
 | From a working tree | What you get |
@@ -420,6 +420,8 @@ The report identifies the commit used to start the history scan. For a branch re
 
 Use `--base REF --head REF` in a review, policy comparison or `explain` to inspect a local branch, remote-tracking ref, tag or commit without checking it out. The base ref supplies the policy, and evidence starts at the two commits' merge base. JSON records the resolved commits as `review_base`, `reviewed_head` and `history_tip`. Text and Markdown show the reviewed head and history tip, and identify the comparison base when it differs from the history tip.
 
+Review, policy comparison and `explain` JSON include `tool_version`, the effective `history_limit`, and `follow_renames`. The history limit is the maximum number of commits to scan. `eligible_commits` is the number that contributed to the scoring window.
+
 When Git finds multiple best merge bases, the review lists the candidates and asks you to select an ancestor with `--base <chosen-ancestor>`. The selected ancestor also supplies the policy.
 
 Committed reviews also run directly in a bare clone, for example `git -C project.git whatelse --base main --head topic`. Use `config --base REF` to inspect its committed policy or `replay --revision REF` to evaluate its history.
@@ -455,11 +457,11 @@ git whatelse replay --revision REF --lookback 150 --trials 30 \
   --json > whatelse-replay.json
 ```
 
-`--min-trials` requires a minimum number of evaluated trials after skipping and filtering. Use it on its own or with the hit limits. `--min-net-hits` sets the minimum for gained hits minus lost hits and accepts negative values. `--max-lost-hits` limits how many baseline hits a candidate can lose, even when it gains hits in other trials. Use these options with `--compare` or `--compare-policy`.
+`--min-trials` requires a minimum number of evaluated trials after skipping and filtering. You can use it with a single replay, for example `git whatelse replay --trials 30 --min-trials 30 --json > whatelse-replay.json`. For comparisons, `--min-net-hits` sets the minimum for gained hits minus lost hits and accepts negative values. `--max-lost-hits` limits how many baseline hits a candidate can lose, even when it gains hits in other trials. The hit limits require `--compare` or `--compare-policy`.
 
 When a limit is supplied, JSON includes `criteria` with the configured limits, `evaluated`, `passed`, and `failures` matching standard error. An empty or insufficient sample sets both booleans to false and skips candidate hit checks. Markdown includes the same verdict and limits. Reports without limits retain their existing format.
 
-The command writes the report to standard output and checks the sample size before checking candidate hit limits. A missed limit or an empty sample exits with status 1 and explains the result on standard error. Successful comparisons exit with status 0. Invalid input or Git errors use status 2. [Click CI check example](docs/benchmark.md#check-candidate-performance-in-ci)
+The command writes the report to standard output and checks the sample size before checking candidate hit limits. When you set a limit, a missed limit or an empty sample exits with status 1 and explains the result on standard error. A run that meets the configured limits exits with status 0. Invalid input or Git errors use status 2. [Click CI check example](docs/benchmark.md#check-candidate-performance-in-ci)
 
 ## Check each commit
 
@@ -468,7 +470,7 @@ Add the hook to `.pre-commit-config.yaml` to print the review before every commi
 ```yaml
 repos:
   - repo: https://github.com/cynkai/git-whatelse
-    rev: v0.57.0
+    rev: v0.58.0
     hooks:
       - id: git-whatelse
 ```
@@ -506,7 +508,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: cynkai/git-whatelse@v0.57.0
+      - uses: cynkai/git-whatelse@v0.58.0
         id: whatelse
 ```
 
@@ -534,7 +536,7 @@ If the checkout step sets `path: source`, set `working-directory: source` on Git
 Set the optional `head` input to review a locally available commit or ref while keeping the runner checkout in place. The Action uses the checkout's HEAD when the input is omitted.
 
 ```yaml
-      - uses: cynkai/git-whatelse@v0.57.0
+      - uses: cynkai/git-whatelse@v0.58.0
         with:
           working-directory: source
 ```
@@ -546,7 +548,7 @@ For a checkout of another repository, also supply `base` from that checkout and 
 Save a proposed policy such as `{"include-suggestions":["tests/**"]}` in `.github/whatelse-tests.json` in the checkout and pass its path to the Action.
 
 ```yaml
-      - uses: cynkai/git-whatelse@v0.57.0
+      - uses: cynkai/git-whatelse@v0.58.0
         id: whatelse
         with:
           compare-policies: '[".github/whatelse-tests.json"]'
@@ -563,6 +565,9 @@ The Action exposes review results as step outputs.
 | `suggestion-count` | Number of suggestions as a string. |
 | `suggested-paths` | JSON array of repository-relative paths in recommendation order. |
 | `policy-comparison` | JSON object with `changed` and `candidates`. |
+| `review-provenance` | JSON object with full commit IDs in `review_base`, `reviewed_head`, and `history_tip` (the merge base), and a `shallow` boolean. |
+
+Use `fromJSON(steps.whatelse.outputs['review-provenance']).reviewed_head` in a later workflow step to read the exact reviewed commit, including when `head` was omitted. The same object identifies the base that supplies the policy and whether the checkout was shallow.
 
 If the full Markdown report would exceed GitHub's 1 MiB step summary limit, the Action shows a preview of the top-ranked paths and candidate changes. Step outputs still contain all ranked paths and candidate differences. Lower `top` or split `compare-policies` across steps to see the full evidence. [GitHub step summary limits](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands#step-isolation-and-limits)
 

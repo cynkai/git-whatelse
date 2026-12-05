@@ -6,6 +6,7 @@ import json
 from collections.abc import Callable
 from dataclasses import asdict
 
+from . import __version__
 from .analysis import BROADER_RANKING_LABELS
 from .policy import Policy
 from .review import Review
@@ -52,8 +53,11 @@ def render_review_comparison_json(
             candidate["tier_changes"] = [asdict(change) for change in item.tier_changes]
         candidates.append(candidate)
     report = {
+        "tool_version": __version__,
         "scope": review.scope,
         "history_tip": review.history_tip,
+        "history_limit": comparison.baseline_policy.history,
+        "follow_renames": comparison.baseline_policy.follow_renames,
         "eligible_commits": review.eligible_commits,
         "shallow": review.shallow,
         "changed": review.changed,

@@ -102,11 +102,20 @@ def _append_outputs(
         ),
         "candidates": candidate_outputs,
     }
+    provenance = {
+        "review_base": review.review_base,
+        "reviewed_head": review.reviewed_head,
+        "history_tip": review.history_tip,
+        "shallow": review.shallow,
+    }
     outputs = {
         "suggestion-count": str(len(paths)),
         "suggested-paths": json.dumps(paths, ensure_ascii=True, separators=(",", ":")),
         "policy-comparison": json.dumps(
             payload, ensure_ascii=True, separators=(",", ":")
+        ),
+        "review-provenance": json.dumps(
+            provenance, ensure_ascii=True, separators=(",", ":")
         ),
     }
     output_path = os.environ.get("GITHUB_OUTPUT")
@@ -181,9 +190,7 @@ def _append_step_summary(
     heading = "\n\n### Git Whatelse\n\n" if existing_bytes else "### Git Whatelse\n\n"
     notice_markdown = heading + notice + "\n"
     if has_outputs:
-        notice_markdown += (
-            "\nStep outputs retain the ranked paths and policy differences.\n"
-        )
+        notice_markdown += "\nStep outputs retain the ranked paths, policy differences, and review provenance.\n"
     suggestion_count = len(review.suggestions)
     noun = "suggestion" if suggestion_count == 1 else "suggestions"
     lines = [notice_markdown, f"Baseline ranked {suggestion_count} {noun}.", ""]

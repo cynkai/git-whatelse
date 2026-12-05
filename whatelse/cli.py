@@ -222,7 +222,7 @@ def _trigger_detail_lines(
 
 def print_explanation(
     snapshot: ReviewSnapshot,
-    settings: Settings,
+    policy: Policy,
     path: str,
     source: str | None,
     *,
@@ -232,6 +232,7 @@ def print_explanation(
     focus_patterns: tuple[str, ...] = (),
     all_triggers: bool = False,
 ) -> None:
+    settings = policy.settings()
     focus_paths = snapshot.focused_paths(focus_patterns)
     result = explain(
         snapshot.history,
@@ -264,9 +265,12 @@ def print_explanation(
                     del row["failed_broader_thresholds"]
             report_outcome["trigger_details"] = trigger_rows
         report = {
+            "tool_version": __version__,
             "path": path,
             "scope": snapshot.scope,
             "history_tip": snapshot.history_tip,
+            "history_limit": policy.history,
+            "follow_renames": policy.follow_renames,
             "shallow": snapshot.shallow,
             "eligible_commits": eligible,
             "changed": sorted(snapshot.changed),
@@ -621,11 +625,11 @@ def make_parser() -> argparse.ArgumentParser:
         metavar="PATH",
         help="compare a JSON ranking policy in review or replay. Repeat for more policies.",
     )
-    comparison.add_argument(
+    replay.add_argument(
         "--min-trials",
         type=int,
         metavar="N",
-        help="require at least N evaluated trials for replay comparison criteria",
+        help="require at least N evaluated trials in replay mode",
     )
     comparison.add_argument(
         "--min-net-hits",
@@ -745,10 +749,8 @@ def validate_flags(parser: argparse.ArgumentParser, args: argparse.Namespace) ->
     if args.min_trials is not None:
         if args.min_trials < 1:
             parser.error("--min-trials requires a positive integer")
-        if not is_replay_comparison:
-            parser.error(
-                "--min-trials requires replay with --compare or --compare-policy"
-            )
+        if args.mode != "replay":
+            parser.error("--min-trials requires replay mode")
     if (
         args.min_net_hits is not None or args.max_lost_hits is not None
     ) and not is_replay_comparison:
@@ -966,7 +968,7 @@ def _run(
                 )
                 print_explanation(
                     snapshot,
-                    policy.settings(),
+                    policy,
                     args.path,
                     source,
                     as_json=args.json,
@@ -1036,6 +1038,7 @@ def _run(
     if args.json:
         report = asdict(result)
         report.update(
+            tool_version=__version__,
             settings=asdict(policy.settings()),
             history_limit=policy.history,
             follow_renames=policy.follow_renames,
