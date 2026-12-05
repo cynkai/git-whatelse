@@ -274,6 +274,24 @@ class CliTests(unittest.TestCase):
         self.assertEqual(unavailable["settings"]["min_confidence"], 0.9)
         self.assertNotIn("qualified_rank", unavailable)
 
+    def test_explain_distinguishes_close_numeric_thresholds_in_text(self) -> None:
+        with demo_repository() as root:
+            result = cli(
+                root,
+                "explain",
+                "tests/test_parser.py",
+                "--min-confidence",
+                "0.8001",
+                "--min-lift",
+                "2.0001",
+                "--all-triggers",
+            )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("no changed path meets all enabled thresholds", result.stdout)
+        self.assertIn("80.01% confidence, 2.0001x lift", result.stdout)
+        self.assertEqual(result.stdout.count("(80%), 2.0x baseline"), 2)
+
     def test_explain_distinguishes_an_unseen_candidate_from_a_separate_edit(
         self,
     ) -> None:
