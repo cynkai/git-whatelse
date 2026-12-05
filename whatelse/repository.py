@@ -83,6 +83,7 @@ class WorktreeSnapshot:
     changed: set[str]
     unstaged_deleted: set[str]
     untracked: set[str]
+    intent_to_add: set[str] = field(default_factory=set)
 
 
 @dataclass(frozen=True, slots=True)
@@ -250,6 +251,7 @@ class Repository:
         changed: set[str] = set()
         deleted: set[str] = set()
         untracked: set[str] = set()
+        intent_to_add: set[str] = set()
         conflicts = {b"DD", b"UD", b"DU", b"AU", b"UA", b"AA", b"UU"}
         for record in raw.split(b"\0"):
             if not record:
@@ -260,15 +262,24 @@ class Repository:
             changed.add(path)
             if status == b"??":
                 untracked.add(path)
+            elif status == b" A":
+                intent_to_add.add(path)
             elif status[1:2] == b"D" and status not in conflicts:
                 deleted.add(path)
-        return WorktreeSnapshot(changed, deleted, untracked)
+        return WorktreeSnapshot(changed, deleted, untracked, intent_to_add)
 
     def worktree_moves(
-        self, snapshot: WorktreeSnapshot, *, staged_deletions: set[str] | None = None
+        self,
+        snapshot: WorktreeSnapshot,
+        *,
+        staged_deletions: set[str] | None = None,
+        staged_additions: set[str] | None = None,
     ) -> tuple[PathChange, ...]:
-        """Match missing tracked files to untracked files using regular Git blobs."""
-        if not snapshot.untracked:
+        """Match missing tracked files to added worktree paths by exact content."""
+        destinations = snapshot.untracked.union(
+            snapshot.intent_to_add, staged_additions or ()
+        )
+        if not destinations:
             return ()
         blobs = self._staged_deleted_blobs(staged_deletions) if staged_deletions else {}
         raw = (
@@ -322,7 +333,7 @@ class Repository:
             for path, oid in blobs.items()
             if oid in sizes
         }
-        return find_worktree_moves(self.root, deleted_blobs, snapshot.untracked)
+        return find_worktree_moves(self.root, deleted_blobs, destinations)
 
     def _staged_deleted_blobs(self, paths: set[str]) -> dict[str, bytes]:
         """Read HEAD blobs for staged deletions whose old files are gone."""
