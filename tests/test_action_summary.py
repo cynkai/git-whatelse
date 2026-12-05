@@ -858,11 +858,51 @@ class ActionSummaryTests(unittest.TestCase):
             self.assertTrue(preview.startswith("Existing summary\n"))
             self.assertIn("1 MiB", preview)
             self.assertIn("Shallow clone.", preview)
+            self.assertIn(review.history_tip, preview)
             self.assertIn(code(suggestion.path), preview)
             self.assertIn(code(candidate.comparison_policy.as_posix()), preview)
             self.assertIn("0 added, 1 removed, 0 reordered", preview)
             self.assertIn("1 MiB", stderr.getvalue())
+            self.assertIn(review.history_tip, stderr.getvalue())
             self.assertEqual(output.read_bytes(), expected_outputs)
+
+    def test_notice_only_summary_preserves_history_tip(self) -> None:
+        # Given a long suggestion that cannot fit beside the truncation notice.
+        suggestion = Suggestion(
+            "tests/" + "x" * 400 + ".py",
+            "parser.py",
+            3,
+            4,
+            3,
+            10,
+            0.75,
+            2.5,
+            ("a" * 40,),
+        )
+        tip = "b" * 64
+        review = Review("branch", tip, 10, False, ["parser.py"], [suggestion])
+        with TemporaryDirectory() as temporary:
+            summary = Path(temporary) / "summary.md"
+            output = Path(temporary) / "output.txt"
+            prefix = b"x" * (1024 * 1024 - 400)
+            summary.write_bytes(prefix)
+            with (
+                patch.dict(
+                    os.environ,
+                    {"GITHUB_STEP_SUMMARY": str(summary), "GITHUB_OUTPUT": str(output)},
+                ),
+                redirect_stderr(StringIO()),
+            ):
+                # When the full report exceeds the remaining byte budget.
+                append_review("x" * 1000, review)
+
+            # Then the notice keeps the full history anchor within the budget.
+            content = summary.read_bytes()
+            self.assertTrue(content.startswith(prefix))
+            self.assertLessEqual(len(content), 1024 * 1024)
+            notice = content[len(prefix) :].decode("utf-8")
+            self.assertIn(tip, notice)
+            self.assertNotIn(suggestion.path, notice)
 
     def test_summary_accepts_exact_byte_limit_and_keeps_existing_content(self) -> None:
         review = Review("branch", "b" * 40, 10, True, [], [])
@@ -888,6 +928,7 @@ class ActionSummaryTests(unittest.TestCase):
             self.assertEqual(output.read_bytes(), first_outputs * 2)
             self.assertIn("1 MiB", stderr.getvalue())
             self.assertIn("Shallow clone.", stderr.getvalue())
+            self.assertIn(review.history_tip, stderr.getvalue())
 
     def test_action_output_budget_counts_utf16_and_preserves_existing_files(
         self,
