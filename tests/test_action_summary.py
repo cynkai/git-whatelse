@@ -143,6 +143,90 @@ class ActionSummaryTests(unittest.TestCase):
                     self.assertNotIn("fetch-depth", result.stderr)
                     self.assertNotIn("Traceback", result.stderr)
 
+    def test_filtered_checkout_explains_missing_base_policy(self) -> None:
+        with demo_repository() as original, TemporaryDirectory() as temporary:
+            env = demo_environment()
+            workspace = Path(temporary)
+            summary = workspace / "summary.md"
+            output = workspace / "output.txt"
+
+            def git_at(checkout: Path, *args: str) -> str:
+                return subprocess.check_output(
+                    ["git", *args], cwd=checkout, env=env, text=True
+                ).strip()
+
+            policy = original / ".whatelse.json"
+            policy.write_text('{"min-support": 1}', encoding="utf-8")
+            git_at(original, "add", ".whatelse.json")
+            git_at(original, "commit", "-qm", "Record the base policy")
+            base = git_at(original, "rev-parse", "HEAD")
+            blob = git_at(original, "rev-parse", f"{base}:.whatelse.json")
+            policy.write_text('{"top": 5}', encoding="utf-8")
+            (original / "src" / "parser.py").write_text(
+                "parser edit\n", encoding="utf-8"
+            )
+            git_at(original, "commit", "-qam", "Edit parser and policy")
+            git_at(original, "config", "uploadpack.allowFilter", "true")
+            git_at(original, "config", "uploadpack.allowAnySHA1InWant", "true")
+            partial = workspace / "partial"
+            git_at(
+                workspace,
+                "clone",
+                "--quiet",
+                "--filter=blob:none",
+                original.as_uri(),
+                str(partial),
+            )
+            self.assertEqual(
+                git_at(partial, "rev-parse", "--is-shallow-repository"), "false"
+            )
+
+            def run_action(
+                checkout: Path, **overrides: str
+            ) -> subprocess.CompletedProcess[str]:
+                return subprocess.run(
+                    [sys.executable, "-I", "-X", "utf8", str(SCRIPT)],
+                    cwd=checkout,
+                    env={
+                        **env,
+                        "WHATELSE_BASE": base,
+                        "GITHUB_SERVER_URL": "https://github.com",
+                        "GITHUB_REPOSITORY": "example/project",
+                        "GITHUB_STEP_SUMMARY": str(summary),
+                        "GITHUB_OUTPUT": str(output),
+                        **overrides,
+                    },
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                )
+
+            rejected = run_action(partial)
+            self.assertEqual(rejected.returncode, 2)
+            self.assertIn(f".whatelse.json at {base}", rejected.stderr)
+            self.assertIn("without filter or sparse-checkout", rejected.stderr)
+            self.assertIn("use-config: 'false'", rejected.stderr)
+            self.assertNotIn("fetch-depth", rejected.stderr)
+            self.assertFalse(summary.exists())
+            self.assertFalse(output.exists())
+
+            unknown_base = run_action(partial, WHATELSE_BASE="missing-ref")
+            self.assertEqual(unknown_base.returncode, 2)
+            self.assertNotIn("without filter or sparse-checkout", unknown_base.stderr)
+            disabled = run_action(partial, WHATELSE_USE_CONFIG="false")
+            self.assertEqual(disabled.returncode, 0, disabled.stderr)
+            complete = run_action(original)
+            self.assertEqual(complete.returncode, 0, complete.stderr)
+
+            # Removing the loose object here simulates a damaged ordinary
+            # checkout without changing the filtered clone's configuration.
+            (original / ".git" / "objects" / blob[:2] / blob[2:]).unlink()
+            damaged = run_action(original)
+            self.assertEqual(damaged.returncode, 2)
+            self.assertIn("Policy blob is missing", damaged.stderr)
+            self.assertNotIn("without filter or sparse-checkout", damaged.stderr)
+            self.assertNotIn("partial clone", damaged.stderr)
+
     def test_nested_checkout_reads_its_policy_and_returns_action_outputs(self) -> None:
         with demo_repository() as original, TemporaryDirectory() as temporary:
             env = demo_environment()

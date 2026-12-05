@@ -19,6 +19,10 @@ class GitError(Exception):
     """A repository could not be read or a revision could not be resolved."""
 
 
+class PartialClonePolicyError(GitError):
+    """The target policy blob is absent in a partial clone."""
+
+
 POLICY_PATH: Final = ".whatelse.json"
 POLICY_MAX_BYTES: Final = 64 * 1024
 
@@ -193,11 +197,27 @@ class Repository:
             or fields[1] != b"blob"
         ):
             raise GitError(f"{POLICY_PATH} at {revision} must be a regular file.")
-        oid = fields[2].decode("ascii")
-        size = int(self._git("cat-file", "-s", oid).stdout)
+        oid = fields[2]
+        object_size = self._git(
+            "cat-file", "--batch-check=%(objectsize)", input_data=oid + b"\n"
+        ).stdout.strip()
+        if object_size == oid + b" missing":
+            label = f"{POLICY_PATH} at {revision}"
+            if self.partial_clone():
+                raise PartialClonePolicyError(
+                    f"{label}: Policy blob is missing from this partial clone. "
+                    "Use an unfiltered clone or pass --no-config to skip shared policy."
+                )
+            raise GitError(
+                f"{label}: Policy blob is missing from the local object database. "
+                "Restore the object or use a complete checkout."
+            )
+        if not object_size.isdigit():
+            raise GitError(f"Could not read the size of {POLICY_PATH} at {revision}.")
+        size = int(object_size)
         if size > POLICY_MAX_BYTES:
             raise GitError(f"{POLICY_PATH} exceeds the 65536-byte size limit.")
-        data = self._git("cat-file", "blob", oid).stdout
+        data = self._git("cat-file", "blob", oid.decode("ascii")).stdout
         if len(data) != size:
             raise GitError(f"{POLICY_PATH} changed while it was being read.")
         return revision, data
@@ -206,6 +226,24 @@ class Repository:
         return (
             self._git("rev-parse", "--is-shallow-repository").stdout.strip() == b"true"
         )
+
+    def partial_clone(self) -> bool:
+        """Check the local promisor configuration without fetching objects."""
+        legacy = self._git(
+            "config", "--local", "--get", "extensions.partialClone", allow_missing=True
+        ).stdout.strip()
+        if legacy:
+            return True
+        remotes = self._git(
+            "config",
+            "--local",
+            "--null",
+            "--type=bool",
+            "--get-regexp",
+            r"^remote\..+\.promisor$",
+            allow_missing=True,
+        ).stdout
+        return any(entry.endswith(b"\ntrue") for entry in remotes.split(b"\0"))
 
     def staged(self) -> set[str]:
         return _paths(self._git("diff", "--cached", *_DIFF_OPTIONS, "--").stdout)
