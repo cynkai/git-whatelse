@@ -92,6 +92,8 @@ class ReviewMarkdownTests(unittest.TestCase):
     def test_normalize_url_accepts_https_repository_and_optional_port(self) -> None:
         for supplied, expected in (
             ("https://github.com/owner/repo", "https://github.com/owner/repo"),
+            ("https://github.com/owner/repo.git/", "https://github.com/owner/repo"),
+            ("HTTPS://GitHub.com/owner/repo.GIT", "https://GitHub.com/owner/repo"),
             (
                 "HTTPS://git.example.test:8443/a.b/repo_1/",
                 "https://git.example.test:8443/a.b/repo_1",
@@ -100,6 +102,7 @@ class ReviewMarkdownTests(unittest.TestCase):
         ):
             with self.subTest(supplied=supplied):
                 self.assertEqual(normalize_repository_url(supplied), expected)
+                self.assertEqual(normalize_repository_url(expected), expected)
 
     def test_url_rejects_ambiguous_and_injectable_values(self) -> None:
         for url in (
@@ -113,6 +116,9 @@ class ReviewMarkdownTests(unittest.TestCase):
             "https://github.com/owner/../repo",
             "https://github.com/../repo",
             "https://github.com/owner/.",
+            "https://github.com/owner/.git",
+            "https://github.com/owner/...git",
+            "https://github.com/owner/repo.git.git",
             "https://github.com/owner/repo/extra",
             "https://github.com/owner/repo//",
             "https://github.com/owner/%72epo",

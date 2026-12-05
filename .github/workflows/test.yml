@@ -25,6 +25,27 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: ${{ matrix.python }}
+      - name: Run the composite Action on Windows
+        uses: ./
+        id: windows_composite
+        if: runner.os == 'Windows'
+        with:
+          base: HEAD
+          use-config: 'false'
+      - name: Check the Windows composite outputs
+        if: runner.os == 'Windows'
+        shell: python
+        env:
+          WHATELSE_SUGGESTION_COUNT: ${{ steps.windows_composite.outputs['suggestion-count'] }}
+          WHATELSE_SUGGESTED_PATHS: ${{ steps.windows_composite.outputs['suggested-paths'] }}
+          WHATELSE_POLICY_COMPARISON: ${{ steps.windows_composite.outputs['policy-comparison'] }}
+        run: |
+          import json
+          import os
+
+          assert os.environ["WHATELSE_SUGGESTION_COUNT"] == "0"
+          assert json.loads(os.environ["WHATELSE_SUGGESTED_PATHS"]) == []
+          assert json.loads(os.environ["WHATELSE_POLICY_COMPARISON"]) == {"changed": False, "candidates": []}
       - run: python -m unittest discover -s tests -v
       - name: Build the wheel and standalone executable
         shell: bash

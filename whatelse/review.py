@@ -131,6 +131,8 @@ def collect_review(
             else None
         )
         if worktree_snapshot is not None:
+            # Intent-to-add paths acquire lineage only through a recognized move.
+            candidates.difference_update(worktree_snapshot.intent_to_add)
             delta = repo.staged_changes()
             staged_deletions = {change.path for change in delta if change.kind == "D"}
             staged_additions = {change.path for change in delta if change.kind == "A"}
