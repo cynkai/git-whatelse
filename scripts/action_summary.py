@@ -19,7 +19,7 @@ from whatelse.cli import main as cli_main
 from whatelse.repository import GitError, PartialClonePolicyError, Repository
 from whatelse.review import Review
 from whatelse.review_comparison import CandidateReview, ReviewComparison
-from whatelse.review_markdown import code, normalize_repository_url
+from whatelse.review_markdown import code, history_tip_line, normalize_repository_url
 
 MAX_STEP_SUMMARY_BYTES: Final = 1024 * 1024
 MAX_ACTION_OUTPUT_BYTES: Final = 1024 * 1024
@@ -159,6 +159,7 @@ def _append_step_summary(
     )
     if review.shallow:
         notice += " Shallow clone. The available history limits the evidence."
+    notice += " " + history_tip_line(review.scope, review.history_tip)
     print(f"git whatelse action: {notice}", file=sys.stderr)
     heading = "\n\n### Git Whatelse\n\n" if existing_bytes else "### Git Whatelse\n\n"
     notice_markdown = heading + notice + "\n"
