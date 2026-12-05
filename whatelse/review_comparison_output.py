@@ -14,6 +14,7 @@ from .review_comparison import CandidateReview, ReviewComparison
 from .review_markdown import (
     code,
     commit_reference,
+    empty_suggestions_line,
     normalize_repository_url,
     review_revision_lines,
     suggestion_lines,
@@ -172,7 +173,7 @@ def _text_suggestions(review: Review) -> list[str]:
         f"{item.together}/{item.trigger_commits} commits ({item.confidence:.0%}), "
         f"{item.lift:.2f}x baseline." + (" Broader suggestion." if item.broader else "")
         for position, item in enumerate(review.suggestions, 1)
-    ] or ["No companion files matched the review settings."]
+    ] or [empty_suggestions_line(review)]
 
 
 def render_review_comparison_text(
@@ -226,7 +227,7 @@ def render_review_comparison_markdown(
     )
     lines.extend(suggestion_lines(comparison.baseline.suggestions, url, numbered=True))
     if not comparison.baseline.suggestions:
-        lines.append("No companion files matched the review settings.")
+        lines.append(empty_suggestions_line(comparison.baseline))
     lines.extend(_previous_lines(comparison.baseline, code))
     for candidate in comparison.candidates:
         lines.extend(
@@ -246,7 +247,7 @@ def render_review_comparison_markdown(
                     suggestion_lines(candidate.review.suggestions, url, numbered=True)
                 )
             else:
-                lines.append("No companion files matched the review settings.")
+                lines.append(empty_suggestions_line(candidate.review))
         if candidate.review.previous_paths != comparison.baseline.previous_paths:
             lines.extend(_previous_lines(candidate.review, code))
     return "\n".join(lines).rstrip() + "\n"

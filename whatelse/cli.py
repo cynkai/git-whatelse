@@ -46,6 +46,7 @@ from .review_markdown import (
     MarkdownError,
     code,
     commit_reference,
+    empty_suggestions_line,
     normalize_repository_url,
     render_review_markdown,
     review_revision_lines,
@@ -130,7 +131,7 @@ def show_review(result: Review) -> None:
     elif result.focus_paths == []:
         print("No changed paths match the focus patterns.")
     elif not result.suggestions:
-        print("No companion files matched the review settings.")
+        print(empty_suggestions_line(result))
     else:
         print()
         for suggestion in result.suggestions:

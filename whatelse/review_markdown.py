@@ -108,6 +108,18 @@ def review_revision_lines(
     return lines
 
 
+def empty_suggestions_line(review: Review) -> str:
+    """Distinguish a missing evidence window from a review with no matches."""
+    if review.changed and review.focus_paths != [] and review.eligible_commits == 0:
+        if review.history_tip is None:
+            return "No commits yet. Companion suggestions need evidence from earlier commits."
+        return (
+            "No commits in the review window qualified as historical evidence. "
+            "Check the history window and maximum files per commit."
+        )
+    return "No companion files matched the review settings."
+
+
 def suggestion_lines(
     suggestions: Sequence[Suggestion], url: str | None, *, numbered: bool = False
 ) -> list[str]:
@@ -197,7 +209,7 @@ def render_review_markdown(
     elif review.focus_patterns and not review.focus_paths:
         lines.append("No changed paths match the focus patterns.")
     elif not review.suggestions:
-        lines.append("No companion files matched the review settings.")
+        lines.append(empty_suggestions_line(review))
     lines.extend(suggestion_lines(review.suggestions, url))
     if review.shallow:
         lines.append("Shallow clone. The available history limits the evidence.")

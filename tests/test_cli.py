@@ -2731,6 +2731,35 @@ class CliTests(unittest.TestCase):
         for human in (text, markdown):
             self.assertEqual(human.returncode, 0, human.stderr)
             self.assertIn("History tip unavailable.", human.stdout)
+            self.assertIn("No commits yet.", human.stdout)
+
+    def test_empty_eligible_history_is_distinct_from_unmatched_companions(self) -> None:
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            git(root, "init", "-q", "--template=", "-b", "main")
+            (root / "parser.py").write_bytes(b"parser\n")
+            (root / "test_parser.py").write_bytes(b"test\n")
+            git(root, "add", "--", "parser.py", "test_parser.py")
+            git(root, "commit", "-qm", "Initial import")
+            (root / "parser.py").write_bytes(b"parser revision\n")
+            (root / "test_parser.py").write_bytes(b"test revision\n")
+            git(root, "commit", "-qam", "Update parser and test")
+            (root / "parser.py").write_bytes(b"updated parser\n")
+            (root / ".git" / "candidate.json").write_text("{}", encoding="utf-8")
+
+            for output in ((), ("--markdown",)):
+                for comparison in ((), ("--compare-policy", ".git/candidate.json")):
+                    with self.subTest(output=output, comparison=comparison):
+                        result = cli(
+                            root, "--worktree", "--max-files", "1", *output, *comparison
+                        )
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertIn("qualified as historical evidence", result.stdout)
+                        self.assertNotIn("No companion files matched", result.stdout)
+            ordinary = cli(root, "--worktree")
+
+        self.assertEqual(ordinary.returncode, 0, ordinary.stderr)
+        self.assertIn("No companion files matched", ordinary.stdout)
 
     def test_errors_and_version_from_outside_a_repository(self) -> None:
         with TemporaryDirectory() as temporary:
