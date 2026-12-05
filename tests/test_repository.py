@@ -5,8 +5,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from whatelse.analysis import Settings
 from whatelse.git_changes import PathChange
 from whatelse.repository import GitError, Repository, WorktreeSnapshot
+from whatelse.review import inspect_diff
 
 
 class RepositoryTests(unittest.TestCase):
@@ -607,6 +609,90 @@ class RepositoryTests(unittest.TestCase):
         ):
             with patch.object(Repository, "_git", side_effect=AssertionError("read")):
                 self.assertEqual(self.repo.worktree_moves(snapshot), ())
+
+    def test_worktree_review_keeps_move_when_only_deletion_is_staged(self) -> None:
+        old, new, companion = "src/old", "src/new", "tests/companion"
+        self.commit(old, companion)
+        self.commit(old, companion)
+        self.commit("unrelated")
+        (self.root / old).rename(self.root / new)
+        settings = Settings(min_support=1, min_lift=1.0)
+        before = inspect_diff(
+            self.repo,
+            settings,
+            10,
+            None,
+            worktree=True,
+            follow_renames=True,
+            focus_patterns=(new,),
+        )
+        self.assertEqual(
+            [(item.path, item.trigger) for item in before.suggestions],
+            [(companion, new)],
+        )
+        self.git("add", "-u")
+        index = self.root / ".git" / "index"
+        index_bytes = index.read_bytes()
+
+        after = inspect_diff(
+            self.repo,
+            settings,
+            10,
+            None,
+            worktree=True,
+            follow_renames=True,
+            focus_patterns=(new,),
+        )
+
+        self.assertEqual(after, before)
+        self.assertEqual(index.read_bytes(), index_bytes)
+
+    def test_worktree_move_counts_staged_and_unstaged_sources_together(self) -> None:
+        self.commit("staged", "unstaged")
+        self.git("rm", "--", "staged")
+        (self.root / "unstaged").rename(self.root / "destination")
+
+        result = inspect_diff(
+            self.repo, Settings(), 10, None, worktree=True, follow_renames=True
+        )
+
+        self.assertEqual(result.previous_paths, {})
+
+    def test_worktree_move_skips_staged_deletion_still_present_and_ignored(
+        self,
+    ) -> None:
+        self.commit("kept")
+        (self.root / ".git" / "info" / "exclude").write_bytes(b"/kept\n")
+        self.git("rm", "--cached", "--", "kept")
+        (self.root / "copy").write_bytes((self.root / "kept").read_bytes())
+
+        result = inspect_diff(
+            self.repo, Settings(), 10, None, worktree=True, follow_renames=True
+        )
+
+        self.assertEqual(result.previous_paths, {})
+
+    def test_worktree_move_follows_staged_deletions_through_type_changes(self) -> None:
+        old_file = self.root / "file-to-dir"
+        old_child = self.root / "dir-to-file" / "old"
+        self.commit("file-to-dir", "dir-to-file/old")
+        self.commit("file-to-dir")
+        file_bytes, child_bytes = old_file.read_bytes(), old_child.read_bytes()
+        self.git("rm", "--", "file-to-dir", "dir-to-file/old")
+        old_file.mkdir()
+        (old_file / "new").write_bytes(file_bytes)
+        if old_child.parent.is_dir():
+            old_child.parent.rmdir()
+        old_child.parent.write_bytes(child_bytes)
+
+        result = inspect_diff(
+            self.repo, Settings(), 10, None, worktree=True, follow_renames=True
+        )
+
+        self.assertEqual(
+            result.previous_paths,
+            {"dir-to-file": ["dir-to-file/old"], "file-to-dir/new": ["file-to-dir"]},
+        )
 
     def test_worktree_snapshot_excludes_all_unmerged_deletion_candidates(self) -> None:
         self.commit("seed")
