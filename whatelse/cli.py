@@ -316,7 +316,13 @@ def make_parser() -> argparse.ArgumentParser:
         metavar="PATH",
         help="literal repository-relative path for explain",
     )
-    scope = parser.add_mutually_exclusive_group()
+    review_scope = parser.add_argument_group("Review scope")
+    path_filters = parser.add_argument_group("Path filters")
+    ranking = parser.add_argument_group("Ranking")
+    replay = parser.add_argument_group("Replay")
+    comparison = parser.add_argument_group("Comparison")
+    reports = parser.add_argument_group("Output")
+    scope = review_scope.add_mutually_exclusive_group()
     scope.add_argument(
         "--base",
         metavar="REF",
@@ -327,12 +333,12 @@ def make_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="review staged, unstaged and untracked non-ignored files",
     )
-    parser.add_argument(
+    ranking.add_argument(
         "--follow-renames",
         action=argparse.BooleanOptionalAction,
         help="use earlier paths across exact Git renames in review or replay",
     )
-    output = parser.add_mutually_exclusive_group()
+    output = reports.add_mutually_exclusive_group()
     output.add_argument(
         "--json", action="store_true", help="emit a machine-readable report"
     )
@@ -341,28 +347,28 @@ def make_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="emit a Markdown review or replay summary",
     )
-    parser.add_argument(
+    reports.add_argument(
         "--repository-url",
         metavar="URL",
         help="HTTPS repository web URL used for commit links in Markdown",
     )
-    parser.add_argument(
+    ranking.add_argument(
         "--broader",
         action=argparse.BooleanOptionalAction,
         help="fill open slots with weaker but historically supported suggestions",
     )
-    parser.add_argument(
+    ranking.add_argument(
         "--broader-ranking",
         choices=BROADER_RANKINGS,
         help="select and order broader suggestions by their strongest pair "
         "(pair-confidence, default) or by similar earlier commits (similar-commits)",
     )
-    parser.add_argument(
+    ranking.add_argument(
         "--no-config",
         action="store_true",
         help="ignore .whatelse.json and use built-in defaults plus explicit flags",
     )
-    exclude = parser.add_mutually_exclusive_group()
+    exclude = path_filters.add_mutually_exclusive_group()
     exclude.add_argument(
         "--exclude-suggestion",
         dest="exclude_suggestions",
@@ -377,7 +383,7 @@ def make_parser() -> argparse.ArgumentParser:
         const=(),
         help="run without the policy's suggestion exclusions",
     )
-    include = parser.add_mutually_exclusive_group()
+    include = path_filters.add_mutually_exclusive_group()
     include.add_argument(
         "--include-suggestion",
         dest="include_suggestions",
@@ -392,88 +398,88 @@ def make_parser() -> argparse.ArgumentParser:
         const=(),
         help="run without the policy's suggestion allowlist",
     )
-    parser.add_argument(
+    ranking.add_argument(
         "--history",
         type=int,
         metavar="N",
         help="inspect up to N first-parent commits (default 500)",
     )
-    parser.add_argument(
+    ranking.add_argument(
         "--top",
         type=int,
         metavar="K",
         help="maximum number of suggestions (default 3)",
     )
-    parser.add_argument(
+    ranking.add_argument(
         "--min-support", type=int, help="minimum joint commits (default 3)"
     )
-    parser.add_argument(
+    ranking.add_argument(
         "--min-confidence",
         type=float,
         help="minimum fraction of trigger changes accompanied by a file (default 0.6)",
     )
-    parser.add_argument(
+    ranking.add_argument(
         "--min-lift",
         type=float,
         help="minimum multiple of a file's baseline frequency (default 1.2)",
     )
-    parser.add_argument(
+    ranking.add_argument(
         "--max-files",
         type=int,
         help="ignore historical commits touching more paths (default 25)",
     )
-    parser.add_argument(
+    replay.add_argument(
         "--trials",
         type=int,
         default=None,
         help="multi-file commits to evaluate in replay mode (default 30)",
     )
-    parser.add_argument(
+    replay.add_argument(
         "--revision",
         metavar="REF",
         help="pin replay history and repository policy to a commit, tag or branch",
     )
-    parser.add_argument(
+    replay.add_argument(
         "--lookback",
         type=int,
         metavar="N",
         help="replay using exactly N earlier first-parent commits per trial",
     )
-    parser.add_argument(
+    replay.add_argument(
         "--skip-trials",
         type=int,
         metavar="N",
         help="skip the newest N eligible trials before running replay",
     )
-    parser.add_argument(
+    comparison.add_argument(
         "--group-trials",
         type=int,
         metavar="N",
         help="summarize consecutive groups of N eligible trials in replay comparisons",
     )
-    parser.add_argument(
+    path_filters.add_argument(
         "--focus",
         action="append",
         metavar="PATTERN",
         help="focus review triggers or select replay trials by visible path. Repeat for more patterns.",
     )
-    parser.add_argument(
+    replay.add_argument(
         "--focus-triggers",
         action="store_true",
         help="use only visible paths matching --focus to score replay co-changes",
     )
-    parser.add_argument(
+    replay.add_argument(
         "--hidden-path",
         action="append",
         metavar="PATTERN",
         help="select replay trials by their hidden path. Repeat for more patterns.",
     )
-    parser.add_argument(
+    replay.add_argument(
         "--tracked-only",
         action="store_true",
         help="only suggest paths tracked in the first parent of each replayed commit",
     )
-    compare = parser.add_mutually_exclusive_group()
+    compare = comparison.add_mutually_exclusive_group()
     compare.add_argument(
         "--compare",
         choices=("broader", "tracked-only", "follow-renames", "focus-triggers"),
@@ -486,47 +492,47 @@ def make_parser() -> argparse.ArgumentParser:
         metavar="PATH",
         help="compare a JSON ranking policy in review or replay. Repeat for more policies.",
     )
-    parser.add_argument(
+    comparison.add_argument(
         "--min-trials",
         type=int,
         metavar="N",
         help="require at least N evaluated trials for replay comparison criteria",
     )
-    parser.add_argument(
+    comparison.add_argument(
         "--min-net-hits",
         type=int,
         metavar="N",
         help="require at least N net co-change hits gained for each replay candidate",
     )
-    parser.add_argument(
+    comparison.add_argument(
         "--max-lost-hits",
         type=int,
         metavar="N",
         help="allow at most N co-change hits lost for each replay candidate",
     )
-    parser.add_argument(
+    reports.add_argument(
         "--details",
         action="store_true",
         help="include hidden paths and per-commit predictions in replay reports",
     )
-    parser.add_argument(
+    reports.add_argument(
         "--detail-outcome",
         choices=("changed", "gained", "lost", "reranked"),
         help="filter Markdown comparison details by co-change hits or shortlist position",
     )
-    parser.add_argument(
+    reports.add_argument(
         "--diagnose",
         action="store_true",
         help="report why replay recovered or missed each hidden file",
     )
-    parser.add_argument(
+    replay.add_argument(
         "--top-curve",
         action="append",
         type=int,
         metavar="K",
         help="measure replay recovery and list length at this limit. Repeat for more limits.",
     )
-    parser.add_argument(
+    reports.add_argument(
         "--all-triggers",
         action="store_true",
         help="show evidence for every scoped changed path in explain mode",
