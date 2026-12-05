@@ -220,7 +220,9 @@ class ActionSummaryTests(unittest.TestCase):
 
             # Removing the loose object here simulates a damaged ordinary
             # checkout without changing the filtered clone's configuration.
-            (original / ".git" / "objects" / blob[:2] / blob[2:]).unlink()
+            policy_object = original / ".git" / "objects" / blob[:2] / blob[2:]
+            policy_object.chmod(0o600)
+            policy_object.unlink()
             damaged = run_action(original)
             self.assertEqual(damaged.returncode, 2)
             self.assertIn("Policy blob is missing", damaged.stderr)
