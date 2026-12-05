@@ -15,7 +15,9 @@ from pathlib import Path
 
 from . import __version__
 from .analysis import (
+    BROADER_MIN_CONFIDENCE,
     BROADER_MIN_SIMILARITY,
+    BROADER_MIN_SUPPORT,
     BROADER_RANKINGS,
     Settings,
     TriggerExplanation,
@@ -190,6 +192,8 @@ def print_explanation(
             del report["qualified_rank"]
         if result.candidate_commits is None:
             del report["candidate_commits"]
+        if not result.failed_broader_thresholds:
+            del report["failed_broader_thresholds"]
         if result.similarity is None:
             del report["similarity"]
         else:
@@ -254,6 +258,17 @@ def print_explanation(
             f"  Primary minimums: {settings.min_support} joint edits, "
             f"{settings.min_confidence:.1%} confidence, {settings.min_lift:.2f}x lift."
         )
+    if result.failed_broader_thresholds:
+        limits = {
+            "min-support": f"{BROADER_MIN_SUPPORT} joint edits",
+            "min-confidence": f"{BROADER_MIN_CONFIDENCE:.0%} confidence",
+            "min-similarity": f"{BROADER_MIN_SIMILARITY} similarity",
+            "min-lift": f"{settings.min_lift}x lift",
+        }
+        missed = ", ".join(
+            f"{name} ({limits[name]})" for name in result.failed_broader_thresholds
+        )
+        print(f"  Shown pair missed broader settings  {missed}")
     if result.similarity is not None:
         print(
             f"  Similar-commit score {result.similarity}. "

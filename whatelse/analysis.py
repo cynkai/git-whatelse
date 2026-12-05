@@ -16,6 +16,8 @@ BROADER_RANKINGS: Final[tuple[BroaderRanking, ...]] = (
     "pair-confidence",
     "similar-commits",
 )
+BROADER_MIN_SUPPORT: Final = 2
+BROADER_MIN_CONFIDENCE: Final = 0.20
 # Chosen on the 420 development trials in docs/benchmark.md before the
 # 420 held-out trials were scored with it.
 BROADER_MIN_SIMILARITY: Final = 0.075
@@ -100,6 +102,7 @@ class Explanation:
     similarity: float | None = None
     qualified_rank: int | None = None
     candidate_commits: int | None = None
+    failed_broader_thresholds: tuple[str, ...] = ()
 
 
 ReplayStatus = Literal[
@@ -133,6 +136,7 @@ class ReplayEvidence:
     rank: int | None
     failed_primary_thresholds: tuple[str, ...]
     similarity: float | None = None
+    failed_broader_thresholds: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -400,7 +404,7 @@ class _History:
         """
         support_floor = 1 if include_failed else self.settings.min_support
         if self.settings.broader:
-            support_floor = min(2, support_floor)
+            support_floor = min(BROADER_MIN_SUPPORT, support_floor)
         for trigger in changed if triggers is None else triggers:
             commits = self.by_path.get(trigger)
             if commits is None or len(commits) < support_floor:
@@ -432,12 +436,13 @@ class _History:
                 broader = (
                     not primary
                     and self.settings.broader
-                    and enough_lift
-                    and together >= 2
-                    and (
-                        confidence >= 0.20
-                        if similarity is None
-                        else similarity.get(path, 0.0) >= BROADER_MIN_SIMILARITY
+                    and all(
+                        self._broader_gates(
+                            together,
+                            confidence,
+                            enough_lift,
+                            None if similarity is None else similarity.get(path, 0.0),
+                        )
                     )
                 )
                 if not (primary or broader or include_failed):
@@ -462,6 +467,38 @@ class _History:
             together >= self.settings.min_support,
             confidence >= self.settings.min_confidence,
             lift >= self.settings.min_lift,
+        )
+
+    @staticmethod
+    def _broader_gates(
+        together: int, confidence: float, enough_lift: bool, similarity: float | None
+    ) -> tuple[bool, bool, bool]:
+        return (
+            together >= BROADER_MIN_SUPPORT,
+            confidence >= BROADER_MIN_CONFIDENCE
+            if similarity is None
+            else similarity >= BROADER_MIN_SIMILARITY,
+            enough_lift,
+        )
+
+    def _failed_broader_thresholds(
+        self, suggestion: Suggestion, similarity: float | None
+    ) -> tuple[str, ...]:
+        if not self.settings.broader:
+            return ()
+        gates = self._broader_gates(
+            suggestion.together,
+            suggestion.confidence,
+            suggestion.lift >= self.settings.min_lift,
+            similarity,
+        )
+        names = (
+            "min-support",
+            "min-confidence" if similarity is None else "min-similarity",
+            "min-lift",
+        )
+        return tuple(
+            name for name, passed in zip(names, gates, strict=True) if not passed
         )
 
     def _failed_thresholds(self, suggestion: Suggestion) -> tuple[str, ...]:
@@ -565,7 +602,13 @@ class _History:
         )
         if closest is None:
             return None
-        return ReplayEvidence(closest, None, self._failed_thresholds(closest), score)
+        return ReplayEvidence(
+            closest,
+            None,
+            self._failed_thresholds(closest),
+            score,
+            self._failed_broader_thresholds(closest, score),
+        )
 
     def _closest_pair(self, pairs: Iterable[Suggestion]) -> Suggestion | None:
         return min(
@@ -646,6 +689,7 @@ class _History:
             failed_thresholds=self._failed_thresholds(closest),
             trigger_details=trigger_details,
             similarity=score,
+            failed_broader_thresholds=self._failed_broader_thresholds(closest, score),
         )
 
     def _trigger_explanation(
