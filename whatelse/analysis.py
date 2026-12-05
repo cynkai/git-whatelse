@@ -16,8 +16,15 @@ BROADER_RANKINGS: Final[tuple[BroaderRanking, ...]] = (
     "pair-confidence",
     "similar-commits",
 )
+DEFAULT_BROADER_RANKING: Final[BroaderRanking] = "similar-commits"
+# Reports name a broader ranking only when it is not the default.
+BROADER_RANKING_LABELS: Final[dict[BroaderRanking, str]] = {
+    "pair-confidence": "pair confidence",
+    "similar-commits": "similar earlier commits",
+}
 # Chosen on the 420 development trials in docs/benchmark.md before the
-# 420 held-out trials were scored with it.
+# 420 held-out trials were scored with it, then checked on 600 trials from
+# five repositories that played no part in choosing it.
 BROADER_MIN_SIMILARITY: Final = 0.075
 
 
@@ -45,7 +52,7 @@ class Settings:
     broader: bool = False
     exclude_suggestions: tuple[str, ...] = ()
     include_suggestions: tuple[str, ...] = ()
-    broader_ranking: BroaderRanking = "pair-confidence"
+    broader_ranking: BroaderRanking = DEFAULT_BROADER_RANKING
 
 
 @dataclass(frozen=True, slots=True)
@@ -682,8 +689,8 @@ def rank(
 
     Prefer higher confidence, support, then lift. Break ties by candidate path,
     then trigger path, in ascending lexical order. With broader ranking, fill
-    unused slots with weaker associations ordered by adjusted confidence, or
-    by similar-commit scores when settings select that broader ranking.
+    unused slots with weaker associations ordered by similar-commit scores, or
+    by adjusted pair confidence when settings select that broader ranking.
     Inclusions and exclusions limit output without affecting scoring history.
     Triggers select which changed paths score pairs. All changed paths stay out of the suggestions.
     """

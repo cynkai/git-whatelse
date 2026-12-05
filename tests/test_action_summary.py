@@ -1496,13 +1496,13 @@ class ActionSummaryTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             content = summary.read_text(encoding="utf-8")
             self.assertIn("Broader suggestion.", content)
-            note = "Broader suggestions are ranked by similar earlier commits."
+            note = "Broader suggestions are ranked by pair confidence."
             self.assertNotIn(note, content)
 
             broader = {"WHATELSE_BROADER": "true", "WHATELSE_MIN_SUPPORT": "5"}
             for ranking, noted in (
-                ("similar-commits", True),
-                ("pair-confidence", False),
+                ("pair-confidence", True),
+                ("similar-commits", False),
                 ("", False),
             ):
                 with self.subTest(ranking=ranking):

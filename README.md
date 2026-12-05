@@ -45,8 +45,8 @@ uv tool install --offline ./git_whatelse-0.39.0-py3-none-any.whl
 | `git whatelse` | Companion files for the staged diff |
 | `git whatelse --worktree` | Review staged, unstaged and untracked non-ignored paths together |
 | `git whatelse --worktree --focus 'src/**'` | Use changed source files as the starting points for recommendations |
-| `git whatelse --worktree --broader` | Fill unused slots with additional evidence-backed candidates |
-| `git whatelse --worktree --broader --broader-ranking similar-commits` | Choose those candidates by earlier commits that resemble the whole change |
+| `git whatelse --worktree --broader` | Fill unused slots with candidates from earlier commits that resemble the whole change |
+| `git whatelse --worktree --broader --broader-ranking pair-confidence` | Choose those candidates by their strongest pair with one changed path |
 | `git whatelse --worktree --follow-renames` | Find evidence under earlier names and show suggestions under current paths |
 | `git whatelse --exclude-suggestion 'yarn.lock'` | Fill recommendation slots with other candidates |
 | `git whatelse --include-suggestion 'tests/**'` | Rank recommendations within the test directory |
@@ -125,7 +125,7 @@ With an allowlist, a candidate qualifies for ranking when it matches any supplie
 
 Add an `include-suggestions` array to `.whatelse.json` or pass the array to the GitHub Action input of the same name. Repeated CLI flags replace the policy list. Use `--clear-inclusions` or an empty Action array to clear it for one run. Replay uses the same held-out trials and marks hidden files outside the list with `hidden_outside_inclusions` in detailed JSON. They remain in the hit-rate denominator.
 
-In a clean checkout of the pinned Click revision, edit `src/click/testing.py` and compare these runs. The tests-only list is `tests/test_testing.py`, `tests/test_termui.py` and `tests/test_arguments.py` in order. [Pinned Click revision](https://github.com/pallets/click/commit/08b803cf32ceb2ae6a772c62d5da42757a897d44)
+In a clean checkout of the pinned Click revision, edit `src/click/testing.py` and compare these runs. The tests-only list is `tests/test_testing.py`, `tests/test_termui.py` and `tests/test_stream_lifecycle.py` in order. [Pinned Click revision](https://github.com/pallets/click/commit/08b803cf32ceb2ae6a772c62d5da42757a897d44)
 
 ```sh
 printf '\n# Suggestion filter trial\n' >> src/click/testing.py
@@ -143,9 +143,9 @@ The default review looks back up to 500 first-parent commits. It requires at lea
 - A suggestion must still be tracked in the index for staged or working-tree review, or present in HEAD for branch review. Paths already in the reviewed diff are excluded.
 - Shallow clones have less evidence, and a young repository may produce no suggestions. A common edit pattern is a reason to look at a file. The reviewer decides whether it needs a change.
 
-Use `--broader` to fill open slots after the default recommendations. Additional candidates need at least two joint changes, 20% confidence and the same lift threshold. `--min-support` and `--min-confidence` control the first pass. The CLI labels these extra results `[broader]`; JSON sets their `broader` field to true.
+Use `--broader` to fill open slots after the default recommendations. Additional candidates need at least two joint changes with a changed path and the same lift threshold. They are chosen by the whole change instead of one pair at a time. Each earlier commit that touched a changed path counts once. Commits sharing more of the changed paths count more, and large commits count less. A candidate's score is its weighted share of those commits. Extra candidates need a score of at least 0.075 and appear in score order. `--min-support` and `--min-confidence` control the first pass. The CLI labels these extra results `[broader]`; JSON sets their `broader` field to true. `git whatelse explain PATH --broader` shows a candidate's score.
 
-Add `--broader-ranking similar-commits` to choose the extra candidates by the whole change instead of one pair at a time. Each earlier commit that touched a changed path counts once. Commits sharing more of the changed paths count more, and large commits count less. A candidate's score is its weighted share of those commits. The score replaces the 20% confidence floor and sets the order of the extra results. Default recommendations stay the same. On the held-out benchmark it recovered 204 of 420 hidden files instead of 186, with 758 suggestions instead of 754. Share it with `"broader-ranking": "similar-commits"` in `.whatelse.json`. `git whatelse explain PATH --broader --broader-ranking similar-commits` shows a candidate's score. [Method and per-repository results](docs/benchmark.md#rank-broader-suggestions-by-similar-commits)
+Add `--broader-ranking pair-confidence` for the earlier rule. It requires 20% confidence with one changed path and orders the extra results by that pair. On the held-out benchmark it recovered 186 of 420 hidden files instead of 204, with 754 suggestions instead of 758. On 600 trials from five repositories that played no part in choosing the score, it recovered 252 instead of 266. Share it with `"broader-ranking": "pair-confidence"` in `.whatelse.json`. [Method and per-repository results](docs/benchmark.md#rank-broader-suggestions-by-similar-commits)
 
 For an early review before staging, `--worktree` combines the index and working tree. It skips Git clean filters and can report extra changes for filtered paths. It includes submodule checkout changes. To review edits inside a submodule, run the command from that submodule.
 
@@ -234,7 +234,9 @@ git whatelse explain tests/test_testing.py --worktree --no-config \
 | `docs/documentation.md` | 0/8 | No joint changes in the window |
 | `docs/testing.md` | 5/6 | Passes the primary thresholds |
 | `src/click/testing.py` | 6/10 | Qualifies through broader suggestions |
-| `src/click/utils.py` | 2/11 | Falls below the thresholds |
+| `src/click/utils.py` | 2/11 | Qualifies through broader suggestions |
+
+The explanation reports a similar-commit score of 0.408 for `tests/test_testing.py`. That passes the 0.075 floor, so pairs with at least two joint edits and enough lift qualify through broader suggestions. With `--broader-ranking pair-confidence`, the `src/click/utils.py` pair falls below the thresholds at 18% confidence.
 
 ## Does it work in your repository?
 
@@ -261,7 +263,7 @@ Add `--tracked-only` to use a candidate pool closer to a live review. Both co-ch
 
 Add `--follow-renames` to evaluate exact moves. This implies `--tracked-only` and uses the same held-out commits and hidden paths. Each training window is projected onto the paths in that trial's first parent, using only moves in its earlier training records. A move-only record supplies path history, while its other edits can contribute to scoring. Detailed JSON reports the number of eligible projected commits. [Replay a PyPA Packaging move](docs/benchmark.md#evaluate-exact-renames)
 
-On a separate benchmark with 420 trials across seven public repositories, `--broader` recovered 186 hidden files in the top three, up from 119 with the default. It displayed 754 candidates across those trials, up from 274. Ranking the broader candidates by similar earlier commits recovered 204 with 758 candidates. [Results, pinned revisions and reproduction](docs/benchmark.md)
+On a separate benchmark with 420 trials across seven public repositories, `--broader` recovered 204 hidden files in the top three, up from 119 with the default. It displayed 758 candidates across those trials, up from 274. The earlier pair-confidence ranking of broader candidates recovered 186 with 754 candidates. [Results, pinned revisions and reproduction](docs/benchmark.md)
 
 Reproduce the first table in a fresh checkout with the CLI installed.
 
@@ -481,7 +483,7 @@ jobs:
         id: whatelse
 ```
 
-Set `broader: 'true'` under the action's `with` block to include broader suggestions, adding `broader-ranking: 'similar-commits'` to rank them by similar earlier commits, or `follow-renames: 'true'` to trace file moves. Use the target branch's [shared policy](#share-settings-with-your-team) for the whole team, or pass `history`, `top`, `min-support`, `min-confidence`, `min-lift` and `max-files` for a workflow override. For a manual workflow, set `base` to a locally available ref or commit.
+Set `broader: 'true'` under the action's `with` block to include broader suggestions, adding `broader-ranking: 'pair-confidence'` to rank them by their strongest pair, or `follow-renames: 'true'` to trace file moves. Use the target branch's [shared policy](#share-settings-with-your-team) for the whole team, or pass `history`, `top`, `min-support`, `min-confidence`, `min-lift` and `max-files` for a workflow override. For a manual workflow, set `base` to a locally available ref or commit.
 
 Set `focus: '["src/**", "packages/ui/**"]'` under `with` to focus the Action on the changed paths matching either pattern. Use a JSON array of repository-relative patterns.
 

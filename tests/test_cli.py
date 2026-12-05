@@ -1844,64 +1844,30 @@ class CliTests(unittest.TestCase):
                 stage(*paths)
                 git(root, "commit", "-qm", "Record edits")
             stage("a", "b")
-            pair_args = ("--broader", "--top", "2")
-            similar_args = (*pair_args, "--broader-ranking", "similar-commits")
+            similar_args = ("--broader", "--top", "2")
+            pair_flag = ("--broader-ranking", "pair-confidence")
+            pair_args = (*similar_args, *pair_flag)
             explain_args = ("explain", "shared", "--broader")
             replay_args = ("replay", "--broader", "--json")
+            compare_args = ("replay", "--compare", "broader", *pair_flag)
             pair = cli(root, *pair_args, "--json")
             similar = cli(root, *similar_args, "--json")
             pair_text = cli(root, *pair_args)
             similar_text = cli(root, *similar_args)
-            pair_explained = cli(root, *explain_args, "--json")
-            similar_explained = cli(
-                root, *explain_args, "--broader-ranking", "similar-commits", "--json"
-            )
-            explained_text = cli(
-                root, *explain_args, "--broader-ranking", "similar-commits"
-            )
-            pair_replay = cli(root, *replay_args)
-            similar_replay = cli(
-                root, *replay_args, "--broader-ranking", "similar-commits"
-            )
-            compared = cli(
-                root,
-                "replay",
-                "--compare",
-                "broader",
-                "--broader-ranking",
-                "similar-commits",
-                "--json",
-            )
-            compared_text = cli(
-                root,
-                "replay",
-                "--compare",
-                "broader",
-                "--broader-ranking",
-                "similar-commits",
-            )
+            pair_explained = cli(root, *explain_args, *pair_flag, "--json")
+            similar_explained = cli(root, *explain_args, "--json")
+            explained_text = cli(root, *explain_args)
+            pair_replay = cli(root, *replay_args, *pair_flag)
+            similar_replay = cli(root, *replay_args)
+            compared = cli(root, *compare_args, "--json")
+            compared_text = cli(root, *compare_args)
             invalid = cli(root, "--broader-ranking", "lift")
-            (root / "similar.json").write_text(
-                '{"broader-ranking": "similar-commits"}', encoding="utf-8"
+            (root / "pair.json").write_text(
+                '{"broader-ranking": "pair-confidence"}', encoding="utf-8"
             )
-            reviewed_policy = cli(root, *pair_args, "--compare-policy", "similar.json")
-            replay_markdown = cli(
-                root,
-                "replay",
-                "--broader",
-                "--broader-ranking",
-                "similar-commits",
-                "--markdown",
-            )
-            compared_markdown = cli(
-                root,
-                "replay",
-                "--compare",
-                "broader",
-                "--broader-ranking",
-                "similar-commits",
-                "--markdown",
-            )
+            reviewed_policy = cli(root, *similar_args, "--compare-policy", "pair.json")
+            replay_markdown = cli(root, "replay", "--broader", *pair_flag, "--markdown")
+            compared_markdown = cli(root, *compare_args, "--markdown")
 
         results = (
             pair,
@@ -1932,11 +1898,11 @@ class CliTests(unittest.TestCase):
             ["shared", "pairwise"],
         )
         self.assertTrue(all(row["broader"] for row in similar_report["suggestions"]))
-        self.assertNotIn("broader_ranking", pair_report)
-        self.assertEqual(similar_report["broader_ranking"], "similar-commits")
-        note = "Broader suggestions are ranked by similar earlier commits."
-        self.assertNotIn(note, pair_text.stdout)
-        self.assertIn(note, similar_text.stdout)
+        self.assertNotIn("broader_ranking", similar_report)
+        self.assertEqual(pair_report["broader_ranking"], "pair-confidence")
+        note = "Broader suggestions are ranked by pair confidence."
+        self.assertIn(note, pair_text.stdout)
+        self.assertNotIn("Broader suggestions are ranked", similar_text.stdout)
         self.assertLess(
             similar_text.stdout.index("  shared [broader]"),
             similar_text.stdout.index("  pairwise [broader]"),
@@ -1946,8 +1912,10 @@ class CliTests(unittest.TestCase):
         explanation = json.loads(similar_explained.stdout)
         self.assertNotIn("similarity", pair_explanation)
         self.assertNotIn("broader_min_similarity", pair_explanation)
-        self.assertNotIn("broader_ranking", pair_explanation["settings"])
-        self.assertEqual(explanation["settings"]["broader_ranking"], "similar-commits")
+        self.assertEqual(
+            pair_explanation["settings"]["broader_ranking"], "pair-confidence"
+        )
+        self.assertNotIn("broader_ranking", explanation["settings"])
         self.assertEqual(explanation["status"], "recommended")
         self.assertEqual(explanation["broader_min_similarity"], 0.075)
         self.assertGreaterEqual(explanation["similarity"], 0.075)
@@ -1957,26 +1925,27 @@ class CliTests(unittest.TestCase):
             explained_text.stdout,
         )
 
-        self.assertNotIn("broader_ranking", json.loads(pair_replay.stdout))
+        self.assertNotIn("broader_ranking", json.loads(similar_replay.stdout))
         self.assertEqual(
-            json.loads(similar_replay.stdout)["broader_ranking"], "similar-commits"
+            json.loads(pair_replay.stdout)["broader_ranking"], "pair-confidence"
         )
         comparison = json.loads(compared.stdout)
-        self.assertEqual(comparison["broader_ranking"], "similar-commits")
+        self.assertEqual(comparison["broader_ranking"], "pair-confidence")
         self.assertTrue(comparison["variant_profile"]["broader"])
         self.assertIn(note, compared_text.stdout)
         self.assertEqual(invalid.returncode, 2)
         self.assertIn("invalid choice: 'lift'", invalid.stderr)
+        self.assertIn("Broader suggestions on.", reviewed_policy.stdout)
         self.assertIn(
-            "Broader suggestions on, ranked by similar earlier commits.",
+            "Broader suggestions on, ranked by pair confidence.",
             reviewed_policy.stdout,
         )
         self.assertIn(
-            "Broader suggestions enabled, ranked by similar earlier commits.",
+            "Broader suggestions enabled, ranked by pair confidence.",
             replay_markdown.stdout,
         )
         self.assertIn(
-            "Broader suggestions on (ranked by similar earlier commits)",
+            "Broader suggestions on (ranked by pair confidence)",
             compared_markdown.stdout,
         )
 
@@ -1987,12 +1956,12 @@ class CliTests(unittest.TestCase):
             default = cli(root, "config", "--json")
             default_text = cli(root, "config")
             (root / ".whatelse.json").write_text(
-                '{"broader": true, "broader-ranking": "similar-commits"}',
+                '{"broader": true, "broader-ranking": "pair-confidence"}',
                 encoding="utf-8",
             )
             configured = cli(root, "config", "--json")
             overridden = cli(
-                root, "config", "--broader-ranking", "pair-confidence", "--json"
+                root, "config", "--broader-ranking", "similar-commits", "--json"
             )
             review = cli(root, "--json")
             (root / ".whatelse.json").write_text(
@@ -2006,11 +1975,11 @@ class CliTests(unittest.TestCase):
         self.assertNotIn("broader-ranking", default_text.stdout)
         self.assertEqual(
             json.loads(configured.stdout)["settings"]["broader-ranking"],
-            "similar-commits",
+            "pair-confidence",
         )
         self.assertNotIn("broader-ranking", json.loads(overridden.stdout)["settings"])
         self.assertEqual(
-            json.loads(review.stdout)["broader_ranking"], "similar-commits"
+            json.loads(review.stdout)["broader_ranking"], "pair-confidence"
         )
         self.assertEqual(invalid.returncode, 2)
         self.assertIn(

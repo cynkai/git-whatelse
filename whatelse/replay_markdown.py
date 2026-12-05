@@ -4,7 +4,13 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 
-from .analysis import Replay, ReplayStatus, ReplayTopPoint
+from .analysis import (
+    BROADER_RANKING_LABELS,
+    DEFAULT_BROADER_RANKING,
+    Replay,
+    ReplayStatus,
+    ReplayTopPoint,
+)
 from .policy import Policy
 from .replay_markdown_details import replay_details_lines
 from .replay_policies import REPLAY_STATUS_LABELS, ReplayOptions, fraction
@@ -152,9 +158,10 @@ def render_replay_markdown(
             f"minimum lift {policy.min_lift} · maximum files {policy.max_files}."
         ),
         (
-            "Broader suggestions enabled, ranked by similar earlier commits."
-            if policy.broader_ranking == "similar-commits"
-            else "Broader suggestions enabled."
+            "Broader suggestions enabled."
+            if policy.broader_ranking == DEFAULT_BROADER_RANKING
+            else "Broader suggestions enabled, ranked by "
+            f"{BROADER_RANKING_LABELS[policy.broader_ranking]}."
         )
         if policy.broader
         else "Broader suggestions disabled.",

@@ -6,6 +6,7 @@ import json
 from collections.abc import Callable
 from dataclasses import asdict
 
+from .analysis import BROADER_RANKING_LABELS, DEFAULT_BROADER_RANKING
 from .policy import Policy
 from .review import Review
 from .review_comparison import CandidateReview, ReviewComparison
@@ -62,8 +63,9 @@ def _policy_lines(policy: Policy, quote: Callable[[str], str]) -> list[str]:
             f"confidence {policy.min_confidence} and lift {policy.min_lift}. "
             f"Broader suggestions {'on' if policy.broader else 'off'}"
             + (
-                ", ranked by similar earlier commits."
-                if policy.broader and policy.broader_ranking == "similar-commits"
+                f", ranked by {BROADER_RANKING_LABELS[policy.broader_ranking]}."
+                if policy.broader
+                and policy.broader_ranking != DEFAULT_BROADER_RANKING
                 else "."
             )
         )
