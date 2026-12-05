@@ -184,7 +184,9 @@ def show_top_curve(
 
 
 def include_similarity_threshold(evidence: MutableMapping[str, object]) -> None:
-    """Add the applied threshold when a replay reports a similarity score."""
+    """Prepare optional broader-ranking diagnostics for the evidence report."""
+    if not evidence.get("failed_broader_thresholds"):
+        evidence.pop("failed_broader_thresholds", None)
     if evidence["similarity"] is None:
         del evidence["similarity"]
     else:

@@ -53,6 +53,11 @@ def diagnosis_cell(
                 code(name) for name in evidence.failed_primary_thresholds
             )
             parts.append(f"Failed primary thresholds {labels}")
+        if evidence.failed_broader_thresholds:
+            labels = ", ".join(
+                code(name) for name in evidence.failed_broader_thresholds
+            )
+            parts.append(f"Failed broader thresholds {labels}")
         parts.append(
             f"Trigger {code(evidence.suggestion.trigger)} "
             f"({evidence.suggestion.together}/{evidence.suggestion.trigger_commits} commits)"

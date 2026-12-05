@@ -1952,6 +1952,58 @@ class CliTests(unittest.TestCase):
             score["frequency_hits"],
         )
 
+    def test_explain_reports_the_broader_gate_missed_by_the_shown_pair(self) -> None:
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            git(root, "init", "-q", "-b", "main", "--template=")
+            for paths in (
+                ("README",),
+                *(("source", "candidate"),) * 2,
+                *(("source",),) * 9,
+                *(("noise",),) * 3,
+            ):
+                for name in paths:
+                    with (root / name).open("a", encoding="utf-8") as stream:
+                        stream.write("edit\n")
+                git(root, "add", "--", ".")
+                git(root, "commit", "-qm", "Record edits")
+            (root / "source").write_text("staged change\n", encoding="utf-8")
+            git(root, "add", "--", "source")
+            args = ("explain", "candidate", "--no-config")
+            pair = cli(
+                root,
+                *args,
+                "--broader",
+                "--broader-ranking",
+                "pair-confidence",
+                "--json",
+            )
+            text = cli(root, *args, "--broader", "--broader-ranking", "pair-confidence")
+            similar = cli(
+                root,
+                *args,
+                "--broader",
+                "--broader-ranking",
+                "similar-commits",
+                "--json",
+            )
+            primary = cli(root, *args, "--no-broader", "--json")
+
+        for result in (pair, text, similar, primary):
+            self.assertEqual(result.returncode, 0, result.stderr)
+        rejected = json.loads(pair.stdout)
+        self.assertEqual(rejected["status"], "below_threshold")
+        self.assertEqual(
+            rejected["failed_thresholds"], ["min-support", "min-confidence"]
+        )
+        self.assertEqual(rejected["failed_broader_thresholds"], ["min-confidence"])
+        self.assertIn("min-confidence (20% confidence)", text.stdout)
+        accepted = json.loads(similar.stdout)
+        self.assertEqual(accepted["status"], "recommended")
+        self.assertTrue(accepted["suggestion"]["broader"])
+        self.assertNotIn("failed_broader_thresholds", accepted)
+        self.assertNotIn("failed_broader_thresholds", json.loads(primary.stdout))
+
     def test_broader_ranking_orders_and_reports_review_explain_and_replay(
         self,
     ) -> None:

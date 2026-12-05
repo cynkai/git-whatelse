@@ -316,6 +316,7 @@ class RankingTests(unittest.TestCase):
         self.assertEqual(rejected.status, "below_threshold")
         self.assertLess(rejected.similarity, BROADER_MIN_SIMILARITY)
         self.assertEqual(rejected.failed_thresholds, ("min-confidence",))
+        self.assertEqual(rejected.failed_broader_thresholds, ("min-similarity",))
         pair_explanation = explain(
             history, changed, candidates, Settings(broader=True), "both"
         )
@@ -713,6 +714,18 @@ class ExplanationTests(unittest.TestCase):
 
         self.assertEqual(result, Explanation("no_cochanges", candidate_commits=1))
         self.assertEqual(unseen, Explanation("no_cochanges", candidate_commits=0))
+
+    def test_broader_explanation_reports_shared_lift_and_two_commit_minimum(
+        self,
+    ) -> None:
+        history = history_of("source candidate", "source", "candidate", "candidate")
+
+        result = explain(
+            history, {"source"}, {"candidate"}, Settings(broader=True), "candidate"
+        )
+
+        self.assertEqual(result.status, "below_threshold")
+        self.assertEqual(result.failed_broader_thresholds, ("min-support", "min-lift"))
 
     def test_below_threshold_explains_the_best_failed_pair(self) -> None:
         history = history_of(

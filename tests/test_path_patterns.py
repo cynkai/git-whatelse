@@ -1,4 +1,6 @@
 import unittest
+from fnmatch import fnmatchcase
+from itertools import product
 
 from whatelse.path_patterns import PathPatternError, PathPatterns, validate_patterns
 
@@ -51,6 +53,36 @@ class PathPatternTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertFalse(patterns.matches(path))
         self.assertFalse(PathPatterns(()).matches("anywhere"))
+
+    def test_short_patterns_match_independent_recursive_oracle(self) -> None:
+        def oracle(pattern: tuple[str, ...], path: tuple[str, ...]) -> bool:
+            if not pattern:
+                return not path
+            if pattern[0] == "**":
+                return any(
+                    oracle(pattern[1:], path[index:]) for index in range(len(path) + 1)
+                )
+            return (
+                bool(path)
+                and fnmatchcase(path[0], pattern[0])
+                and oracle(pattern[1:], path[1:])
+            )
+
+        paths = [
+            components
+            for length in range(1, 5)
+            for components in product(("a", "b", ".hidden"), repeat=length)
+        ]
+        for length in range(1, 4):
+            for segments in product(("a", "b", "*", "?", "[!a]", "**"), repeat=length):
+                matcher = PathPatterns(("/".join(segments),))
+                for components in paths:
+                    path = "/".join(components)
+                    self.assertEqual(
+                        matcher.matches(path),
+                        oracle(segments, components),
+                        (segments, path),
+                    )
 
     def test_invalid_patterns_are_rejected(self) -> None:
         cases = (
