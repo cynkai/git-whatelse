@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from typing import Final
 
 from .analysis import Commit, Replay, Settings, replay
 from .git_changes import ChangeCommit
 from .lineage import prepare_history, project_prepared_history
+
+TrainingProjector = Callable[[int, int, frozenset[str]], Sequence[Commit]]
+_PROJECTION_CACHE_BUDGET: Final = 50_000
 
 
 def _raw_commit(commit: ChangeCommit) -> Commit:
@@ -35,6 +39,43 @@ def _raw_commit(commit: ChangeCommit) -> Commit:
     )
 
 
+def _training_projector(
+    history: Sequence[ChangeCommit], *, cache_windows: bool = False
+) -> TrainingProjector:
+    """Prepare rename history, optionally retaining a bounded set of trial windows."""
+    prepared = list(prepare_history(history))
+
+    def project(start: int, stop: int, parent_paths: frozenset[str]) -> list[Commit]:
+        return project_prepared_history(
+            prepared[start:stop], set(parent_paths), ()
+        ).commits
+
+    if not cache_windows:
+        return project
+
+    windows: dict[tuple[int, int, frozenset[str]], tuple[Commit, ...]] = {}
+    remaining = _PROJECTION_CACHE_BUDGET
+
+    def reuse(start: int, stop: int, parent_paths: frozenset[str]) -> Sequence[Commit]:
+        nonlocal remaining
+        key = (start, stop, parent_paths)
+        if (cached := windows.get(key)) is not None:
+            return cached
+        rows = project(start, stop, parent_paths)
+        # Count the entry, its parent paths, and the projected rows and path labels.
+        size = 1 + len(parent_paths) + len(rows)
+        if size <= remaining:
+            size += sum(len(row.paths) for row in rows)
+            if size <= remaining:
+                stored = tuple(rows)
+                windows[key] = stored
+                remaining -= size
+                return stored
+        return rows
+
+    return reuse
+
+
 def replay_with_renames(
     history: Sequence[ChangeCommit],
     settings: Settings,
@@ -50,22 +91,15 @@ def replay_with_renames(
     diagnose: bool = False,
     diagnostic_evidence: bool = True,
     top_curve: tuple[int, ...] = (),
+    project_training: TrainingProjector | None = None,
 ) -> Replay:
     """Project each earlier training window onto that trial's parent paths."""
     raw = [_raw_commit(commit) for commit in history]
-    prepared = list(prepare_history(history))
     # Projection and ranking only consult paths from the loaded history.
     # Keep both spellings of each rename and skip untouched tree paths.
     relevant_tracked = tracked_at_tip.intersection(
         path for commit in raw for path in commit.paths
     )
-
-    def project(
-        start: int, stop: int, parent_paths: frozenset[str]
-    ) -> Sequence[Commit]:
-        return project_prepared_history(
-            prepared[start:stop], set(parent_paths), ()
-        ).commits
 
     return replay(
         raw,
@@ -75,7 +109,9 @@ def replay_with_renames(
         details=details,
         lookback=lookback,
         skip_trials=skip_trials,
-        project_training=project,
+        project_training=project_training
+        if project_training is not None
+        else _training_projector(history),
         focus_patterns=focus_patterns,
         focus_triggers=focus_triggers,
         hidden_path_patterns=hidden_path_patterns,

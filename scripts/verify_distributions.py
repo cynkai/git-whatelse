@@ -24,6 +24,34 @@ def _require(condition: bool, message: str) -> None:
         raise DistributionVerificationError(message)
 
 
+def _require_matching_modules(wheel: ZipFile, standalone: ZipFile) -> None:
+    """Compare package sources independently of archive layout and compression."""
+    wheel_modules, standalone_modules = (
+        sorted(
+            (
+                entry
+                for entry in archive.infolist()
+                if entry.filename.startswith("whatelse/")
+                and entry.filename.endswith(".py")
+            ),
+            key=lambda entry: entry.filename,
+        )
+        for archive in (wheel, standalone)
+    )
+    _require(
+        [entry.filename for entry in wheel_modules]
+        == [entry.filename for entry in standalone_modules],
+        "Wheel and standalone contain different whatelse Python modules.",
+    )
+    for wheel_entry, standalone_entry in zip(
+        wheel_modules, standalone_modules, strict=True
+    ):
+        _require(
+            wheel.read(wheel_entry) == standalone.read(standalone_entry),
+            f"Source differs for {wheel_entry.filename} in the wheel and standalone.",
+        )
+
+
 def verify(directory: Path, release_tag: str | None) -> None:
     directory = directory.resolve()
     (wheel,) = directory.glob("git_whatelse-*-py3-none-any.whl")
@@ -52,12 +80,14 @@ def verify(directory: Path, release_tag: str | None) -> None:
         _require(
             license_name in archive.namelist(), f"Wheel is missing {license_name}."
         )
-    wheel_version = metadata["Version"]
-    if release_tag is not None:
-        _require(
-            release_tag == f"v{wheel_version}",
-            f"Release tag {release_tag!r} does not match wheel version {wheel_version!r}.",
-        )
+        wheel_version = metadata["Version"]
+        if release_tag is not None:
+            _require(
+                release_tag == f"v{wheel_version}",
+                f"Release tag {release_tag!r} does not match wheel version {wheel_version!r}.",
+            )
+        with ZipFile(standalone) as standalone_archive:
+            _require_matching_modules(archive, standalone_archive)
 
     subprocess.check_call(
         [

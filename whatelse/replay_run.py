@@ -7,7 +7,7 @@ from typing import Literal
 
 from .analysis import Replay, Settings, replay
 from .policy import Policy
-from .rename_replay import _raw_commit, replay_with_renames
+from .rename_replay import _raw_commit, _training_projector, replay_with_renames
 from .replay_comparison import ReplayComparisonError
 from .repository import Repository
 
@@ -106,8 +106,17 @@ def run_replays(
     policies = (
         (policy, *variant_policies) if variant_policies else (policy,) * len(profiles)
     )
-    for profile, effective in zip(profiles, policies, strict=True):
-        settings = replace(effective.settings(), broader=profile.broader)
+    configurations = tuple(
+        (profile, replace(effective.settings(), broader=profile.broader))
+        for profile, effective in zip(profiles, policies, strict=True)
+    )
+    rename_configurations = {key for key in configurations if key[0].follow_renames}
+    project_training = (
+        _training_projector(renamed, cache_windows=lookback is not None)
+        if len(rename_configurations) > 1
+        else None
+    )
+    for profile, settings in configurations:
         key = profile, settings
         if (previous := evaluated.get(key)) is not None:
             if previous.diagnostics is not None:
@@ -129,6 +138,7 @@ def run_replays(
                 diagnose=diagnose,
                 diagnostic_evidence=diagnostic_evidence,
                 top_curve=top_curve,
+                project_training=project_training,
             )
         else:
             result = replay(

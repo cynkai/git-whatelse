@@ -11,6 +11,7 @@ import stat
 import sys
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, fields, replace
+from decimal import Decimal
 from pathlib import Path
 
 from . import __version__
@@ -20,6 +21,7 @@ from .analysis import (
     BROADER_MIN_SUPPORT,
     BROADER_RANKINGS,
     Settings,
+    Suggestion,
     TriggerExplanation,
     explain,
 )
@@ -123,7 +125,39 @@ def show_review(result: Review) -> None:
         print("Shallow clone: the available history limits the evidence.")
 
 
-def show_trigger_details(details: tuple[TriggerExplanation, ...]) -> None:
+def _explanation_score(
+    measured: float, minimum: float, *, percent: bool = False
+) -> tuple[str, str]:
+    """Keep ordinary formatting unless it hides a failed numeric threshold."""
+    notation = ".1%" if percent else ".2f"
+    score, threshold = format(measured, notation), format(minimum, notation)
+    if measured >= minimum or score != threshold:
+        return score, threshold
+    if percent:
+        return (
+            f"{Decimal(str(measured)).scaleb(2):f}%",
+            f"{Decimal(str(minimum)).scaleb(2):f}%",
+        )
+    return str(measured), str(minimum)
+
+
+def _explanation_pair_scores(
+    pair: Suggestion, settings: Settings, failed_broader: tuple[str, ...]
+) -> tuple[str, str, str, str]:
+    confidence, min_confidence = _explanation_score(
+        pair.confidence, settings.min_confidence, percent=True
+    )
+    if "min-confidence" in failed_broader and confidence == f"{pair.confidence:.1%}":
+        confidence, _ = _explanation_score(
+            pair.confidence, BROADER_MIN_CONFIDENCE, percent=True
+        )
+    lift, min_lift = _explanation_score(pair.lift, settings.min_lift)
+    return confidence, lift, min_confidence, min_lift
+
+
+def show_trigger_details(
+    details: tuple[TriggerExplanation, ...], settings: Settings
+) -> None:
     print("\nEvidence by changed path")
     for detail in details:
         pair = detail.suggestion
@@ -131,9 +165,12 @@ def show_trigger_details(details: tuple[TriggerExplanation, ...]) -> None:
         if pair is None:
             print(f"{label}  0/{detail.trigger_commits} joint edits.")
         else:
+            confidence, lift, _, _ = _explanation_pair_scores(
+                pair, settings, detail.failed_broader_thresholds
+            )
             print(
                 f"{label}  {pair.together}/{detail.trigger_commits} joint edits "
-                f"({pair.confidence:.1%}), {pair.lift:.2f}x baseline."
+                f"({confidence}), {lift}x baseline."
             )
             print("    Evidence  " + "  ".join(oid[:12] for oid in pair.evidence))
         if detail.failed_thresholds:
@@ -249,24 +286,27 @@ def print_explanation(
         show_review_focus(focus_patterns, len(focus_paths), len(snapshot.changed))
     if pair:
         qualifier = " [broader]" if pair.broader else ""
+        confidence, lift, min_confidence, min_lift = _explanation_pair_scores(
+            pair, settings, result.failed_broader_thresholds
+        )
         print(
             f"  With {visible(pair.trigger)}{qualifier}: {pair.together}/{pair.trigger_commits} "
-            f"joint edits ({pair.confidence:.1%}), {pair.lift:.2f}x baseline."
+            f"joint edits ({confidence}), {lift}x baseline."
         )
         print("  Evidence  " + "  ".join(oid[:12] for oid in pair.evidence))
+        if result.failed_thresholds:
+            print(
+                "  Shown pair missed primary settings: "
+                + ", ".join(result.failed_thresholds)
+            )
+            print(
+                f"  Primary minimums: {settings.min_support} joint edits, "
+                f"{min_confidence} confidence, {min_lift}x lift."
+            )
     elif result.candidate_commits is not None:
         print(
             f"  Candidate appears in {result.candidate_commits}/{eligible} "
             "eligible historical commits."
-        )
-    if result.failed_thresholds:
-        print(
-            "  Shown pair missed primary settings: "
-            + ", ".join(result.failed_thresholds)
-        )
-        print(
-            f"  Primary minimums: {settings.min_support} joint edits, "
-            f"{settings.min_confidence:.1%} confidence, {settings.min_lift:.2f}x lift."
         )
     if result.failed_broader_thresholds:
         limits = {
@@ -295,7 +335,7 @@ def print_explanation(
             + ", ".join(visible(item) for item in settings.include_suggestions)
         )
     if result.trigger_details:
-        show_trigger_details(result.trigger_details)
+        show_trigger_details(result.trigger_details, settings)
     if aliases:
         for current, earlier in aliases.items():
             print(
