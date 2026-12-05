@@ -58,13 +58,12 @@ def diagnosis_cell(
                 code(name) for name in evidence.failed_broader_thresholds
             )
             parts.append(f"Failed broader thresholds {labels}")
+        pair = evidence.suggestion
         parts.append(
-            f"Trigger {code(evidence.suggestion.trigger)} "
-            f"({evidence.suggestion.together}/{evidence.suggestion.trigger_commits} commits)"
+            f"Trigger {code(pair.trigger)} ({pair.together}/{pair.trigger_commits} commits)"
         )
-        references = " ".join(
-            commit_reference(oid, url) for oid in evidence.suggestion.evidence
-        )
+        parts.append(f"Confidence {pair.confidence} · lift {pair.lift}× baseline")
+        references = " ".join(commit_reference(oid, url) for oid in pair.evidence)
         if references:
             parts.append(f"Evidence {references}")
     return "<br>".join(parts) or "—"

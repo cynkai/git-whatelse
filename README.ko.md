@@ -167,7 +167,7 @@ git whatelse --base origin/main --markdown \
 
 리플레이 비교에서 `--group-trials 10`을 `--markdown` 또는 `--json`과 함께 쓰면 선택된 평가 회차를 최신순으로 최대 10개씩 묶어 적중과 추천 수를 비교합니다. `--skip-trials`로 건너뛴 회차 다음 순번부터 표시하고, 마지막 구간은 남은 회차만 집계합니다. [Click 구간별 비교](docs/benchmark.md#compare-recent-and-older-trials)
 
-`--details`를 추가하면 펼침 표에서 회차별로 숨긴 파일, 추천 목록, 학습 커밋 수와 적중 변화를 확인할 수 있습니다. `--diagnose`를 함께 쓰면 순위와 기준 미달 등 진단 근거가 표시됩니다. `--repository-url`을 지정하면 리비전과 회차, 근거 커밋에 링크가 붙습니다. [리플레이 보고서 예시](README.md#share-a-replay-report-as-markdown)
+`--details`를 추가하면 펼침 표에서 회차별로 숨긴 파일, 추천 목록, 학습 커밋 수와 적중 변화를 확인할 수 있습니다. `--diagnose`를 함께 쓰면 순위와 기준 미달 등 진단 근거가 표시됩니다. 공동 변경 근거가 있으면 횟수와 실제 신뢰도·리프트도 표시해 기준값과 비교할 수 있습니다. `--repository-url`을 지정하면 리비전과 회차, 근거 커밋에 링크가 붙습니다. [리플레이 보고서 예시](README.md#share-a-replay-report-as-markdown)
 
 Markdown 비교 보고서에서 `--detail-outcome changed`를 지정하면 공동 변경 추천의 적중 여부가 달라진 회차만 펼침 표에 표시됩니다. 새로 적중한 회차만 보려면 `gained`, 적중을 잃은 회차만 보려면 `lost`를 사용합니다. 요약의 적중 수와 적중률은 전체 평가 표본을 기준으로 계산합니다.
 
