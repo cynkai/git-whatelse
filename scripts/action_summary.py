@@ -174,20 +174,25 @@ def _append_step_summary(
         summary.write(notice_bytes)
 
 
-def comparison_paths(value: str) -> list[str]:
-    """Validate candidate labels without reading policy data outside the checkout."""
+def input_strings(value: str, name: str, *, items: str = "strings") -> list[str]:
+    """Decode an optional string-array input at the Action boundary."""
     if not value:
         return []
+    message = f"The {name} input must be a JSON array of {items}."
     try:
-        names = json.loads(value)
+        patterns = json.loads(value)
     except (ValueError, RecursionError) as error:
-        raise ValueError(
-            "The compare-policies input must be a JSON array of file names."
-        ) from error
-    if not isinstance(names, list) or not all(isinstance(name, str) for name in names):
-        raise ValueError(
-            "The compare-policies input must be a JSON array of file names."
-        )
+        raise ValueError(message) from error
+    if not isinstance(patterns, list) or not all(
+        isinstance(pattern, str) for pattern in patterns
+    ):
+        raise ValueError(message)
+    return patterns
+
+
+def comparison_paths(value: str) -> list[str]:
+    """Validate candidate labels without reading policy data outside the checkout."""
+    names = input_strings(value, "compare-policies", items="file names")
     root = Path.cwd().resolve()
     paths: list[str] = []
     for name in names:
@@ -368,14 +373,7 @@ def review_action() -> int:
             value = os.environ.get(f"WHATELSE_{action.upper()}_SUGGESTIONS", "")
             if not value:
                 continue
-            patterns = json.loads(value)
-            if not isinstance(patterns, list) or not all(
-                isinstance(pattern, str) for pattern in patterns
-            ):
-                message = (
-                    f"The {action}-suggestions input must be a JSON array of strings."
-                )
-                raise ValueError(message)
+            patterns = input_strings(value, f"{action}-suggestions")
             if patterns:
                 command.extend(
                     f"--{action}-suggestion={pattern}" for pattern in patterns
@@ -384,12 +382,7 @@ def review_action() -> int:
                 command.append(f"--clear-{clear}")
         focus = os.environ.get("WHATELSE_FOCUS", "")
         if focus:
-            patterns = json.loads(focus)
-            if not isinstance(patterns, list) or not all(
-                isinstance(pattern, str) for pattern in patterns
-            ):
-                message = "The focus input must be a JSON array of strings."
-                raise ValueError(message)
+            patterns = input_strings(focus, "focus")
             command.extend(f"--focus={pattern}" for pattern in patterns)
         for option in (
             "history",

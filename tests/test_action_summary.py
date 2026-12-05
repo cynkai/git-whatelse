@@ -908,7 +908,7 @@ class ActionSummaryTests(unittest.TestCase):
                 "[1]",
                 "[true]",
                 "[null]",
-                "[" * 2000 + "]" * 2000,
+                "[" * 10000 + "]" * 10000,
             ]
             invalid.extend(
                 json.dumps(["valid.json", name])
@@ -1276,6 +1276,7 @@ class ActionSummaryTests(unittest.TestCase):
                 '["!tests/**"]',
                 '["/absolute/**"]',
                 '["../outside/**"]',
+                "[" * 10000 + "]" * 10000,
             ):
                 with self.subTest(value=value):
                     summary.write_text("existing\n", encoding="utf-8")
@@ -1361,6 +1362,7 @@ class ActionSummaryTests(unittest.TestCase):
                 '["!src/**"]',
                 '["/absolute/**"]',
                 '["../outside/**"]',
+                "[" * 10000 + "]" * 10000,
             ):
                 with self.subTest(invalid_focus=value):
                     summary.write_text("existing\n", encoding="utf-8")
@@ -1469,6 +1471,7 @@ class ActionSummaryTests(unittest.TestCase):
                 '{"pattern":"tests/**"}',
                 "[1]",
                 "[true]",
+                "[" * 10000 + "]" * 10000,
             ):
                 with self.subTest(value=value):
                     summary.write_text("existing\n", encoding="utf-8")
