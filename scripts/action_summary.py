@@ -7,7 +7,7 @@ import os
 import re
 import sys
 from collections.abc import Iterator
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import asdict
 from pathlib import Path, PureWindowsPath
 from typing import BinaryIO, Final
@@ -324,9 +324,10 @@ def explain_incomplete_checkout(base: str, *, use_config: bool) -> None:
         shallow = repo.shallow()
     except GitError:
         return
+    merge_base: str | None = None
     if shallow:
         try:
-            repo.merge_base(base)
+            merge_base = repo.merge_base(base)
         except GitError:
             print(
                 "git whatelse action: This checkout is shallow and Git could not resolve "
@@ -336,19 +337,37 @@ def explain_incomplete_checkout(base: str, *, use_config: bool) -> None:
                 file=sys.stderr,
             )
             return
-    if use_config:
-        try:
-            if repo.partial_clone():
-                repo.branch_policy(base)
-        except PartialClonePolicyError:
-            print(
-                "git whatelse action: Use a fresh actions/checkout without filter or "
-                "sparse-checkout to include the base policy, or set use-config: 'false' "
-                "to skip shared policy.",
-                file=sys.stderr,
-            )
-        except GitError:
+    try:
+        if not repo.partial_clone():
             return
+    except GitError:
+        return
+    if use_config:
+        with suppress(GitError):
+            try:
+                _ = repo.branch_policy(base)
+            except PartialClonePolicyError:
+                print(
+                    "git whatelse action: Use a fresh actions/checkout without filter or "
+                    "sparse-checkout to include the base policy, or set use-config: 'false' "
+                    "to skip shared policy.",
+                    file=sys.stderr,
+                )
+                return
+    try:
+        if merge_base is None:
+            merge_base = repo.merge_base(base)
+    except GitError:
+        return
+    try:
+        _ = repo.branch_changes(merge_base)
+    except GitError:
+        print(
+            "git whatelse action: This partial checkout could not read the Git trees "
+            "needed for review. Use a fresh actions/checkout without filter or "
+            "sparse-checkout and set fetch-depth: 0.",
+            file=sys.stderr,
+        )
 
 
 def review_action() -> int:

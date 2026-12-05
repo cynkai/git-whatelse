@@ -228,7 +228,7 @@ class ActionSummaryTests(unittest.TestCase):
                     self.assertNotIn("fetch-depth", result.stderr)
                     self.assertNotIn("Traceback", result.stderr)
 
-    def test_filtered_checkout_explains_missing_base_policy(self) -> None:
+    def test_filtered_checkouts_explain_missing_policy_or_review_trees(self) -> None:
         with demo_repository() as original, TemporaryDirectory() as temporary:
             env = demo_environment()
             workspace = Path(temporary)
@@ -298,6 +298,44 @@ class ActionSummaryTests(unittest.TestCase):
             unknown_base = run_action(partial, WHATELSE_BASE="missing-ref")
             self.assertEqual(unknown_base.returncode, 2)
             self.assertNotIn("without filter or sparse-checkout", unknown_base.stderr)
+
+            treeless = workspace / "treeless"
+            git_at(
+                workspace,
+                "clone",
+                "--quiet",
+                "--filter=tree:0",
+                original.as_uri(),
+                str(treeless),
+            )
+            self.assertEqual(
+                git_at(treeless, "rev-parse", "--is-shallow-repository"), "false"
+            )
+            self.assertEqual(git_at(treeless, "merge-base", base, "HEAD"), base)
+            summary.write_text("existing summary\n", encoding="utf-8")
+            output.write_text("existing output\n", encoding="utf-8")
+            for use_config in ("true", "false"):
+                with self.subTest(use_config=use_config):
+                    missing_trees = run_action(treeless, WHATELSE_USE_CONFIG=use_config)
+                    self.assertEqual(missing_trees.returncode, 2)
+                    self.assertIn(
+                        "partial checkout could not read", missing_trees.stderr
+                    )
+                    self.assertIn(
+                        "without filter or sparse-checkout", missing_trees.stderr
+                    )
+                    self.assertIn("fetch-depth: 0", missing_trees.stderr)
+                    self.assertNotIn("use-config: 'false'", missing_trees.stderr)
+                    self.assertEqual(
+                        summary.read_text(encoding="utf-8"), "existing summary\n"
+                    )
+                    self.assertEqual(
+                        output.read_text(encoding="utf-8"), "existing output\n"
+                    )
+
+            unknown_base = run_action(treeless, WHATELSE_BASE="missing-ref")
+            self.assertEqual(unknown_base.returncode, 2)
+            self.assertNotIn("partial checkout could not read", unknown_base.stderr)
             disabled = run_action(partial, WHATELSE_USE_CONFIG="false")
             self.assertEqual(disabled.returncode, 0, disabled.stderr)
             complete = run_action(original)
