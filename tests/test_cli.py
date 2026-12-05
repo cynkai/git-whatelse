@@ -313,6 +313,61 @@ class CliTests(unittest.TestCase):
             comparison_markdown.stdout,
         )
 
+    def test_shallow_branch_review_points_to_the_history_it_needs(self) -> None:
+        with demo_repository() as root, TemporaryDirectory() as temporary:
+            git(root, "switch", "-qc", "topic")
+            git(root, "commit", "-qm", "Add one parser alias")
+            git(root, "switch", "-q", "main")
+            (root / "README.md").write_text("New documentation\n", encoding="utf-8")
+            git(root, "commit", "-qam", "Update documentation")
+            clone = Path(temporary) / "shallow"
+            git(
+                root,
+                "clone",
+                "-q",
+                "--depth=1",
+                "--no-single-branch",
+                "--branch=topic",
+                root.as_uri(),
+                str(clone),
+            )
+            args = ("--base", "origin/main", "--json")
+
+            result = cli(clone, *args)
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertEqual(result.stdout, "")
+            self.assertIn("git fetch --unshallow", result.stderr)
+
+            git(clone, "fetch", "-q", "--unshallow")
+            repaired = cli(clone, *args)
+
+        self.assertEqual(repaired.returncode, 0, repaired.stderr)
+        self.assertEqual(repaired.stderr, "")
+        report = json.loads(repaired.stdout)
+        self.assertFalse(report["shallow"])
+        self.assertEqual(report["changed"], ["src/parser.py"])
+        self.assertEqual(
+            [suggestion["path"] for suggestion in report["suggestions"]],
+            ["tests/test_parser.py"],
+        )
+
+    def test_complete_branch_review_does_not_offer_unshallow_for_unrelated_history(
+        self,
+    ) -> None:
+        with demo_repository() as root:
+            git(root, "commit", "-qm", "Finish example parser edit")
+            git(root, "switch", "-q", "--orphan", "unrelated")
+            (root / "unrelated.txt").write_text("Separate history\n", encoding="utf-8")
+            git(root, "add", "unrelated.txt")
+            git(root, "commit", "-qm", "Start unrelated history")
+
+            result = cli(root, "--base", "main", "--json")
+
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("no common ancestor", result.stderr)
+        self.assertNotIn("--unshallow", result.stderr)
+
     def test_review_json_modes_record_the_effective_history_settings(self) -> None:
         with demo_repository() as root:
             (root / ".whatelse.json").write_text(
