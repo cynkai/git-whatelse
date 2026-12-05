@@ -238,7 +238,7 @@ class ReplayRunTests(unittest.TestCase):
 
         first, strict_first, _, repeat, strict_repeat = results
         self.assertEqual((rename_runs.call_count, literal_runs.call_count), (2, 1))
-        self.assertEqual(projections.call_count, 6)
+        self.assertEqual(projections.call_count, 3)
         self.assertEqual(repeat, first)
         self.assertEqual(strict_repeat, strict_first)
         self.assertGreater(first.covered, 0)
@@ -352,6 +352,10 @@ class ReplayRunTests(unittest.TestCase):
                     "lifecycle_history",
                     side_effect=AssertionError("extra read"),
                 ),
+                patch(
+                    "whatelse.rename_replay.project_prepared_history",
+                    wraps=project_prepared_history,
+                ) as projections,
             ):
                 result, count = run_replays(
                     repo,
@@ -364,6 +368,9 @@ class ReplayRunTests(unittest.TestCase):
                     details=True,
                 )
             self.assertEqual((reads.call_count, trees.call_count), (1, 1))
+            self.assertEqual(
+                projections.call_count, sum(score.trials for score in result)
+            )
             expected = [
                 replay_with_renames(
                     history,

@@ -2,11 +2,40 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from whatelse.analysis import Settings, replay
 from whatelse.demo import demo_environment
-from whatelse.rename_replay import _raw_commit, replay_with_renames
+from whatelse.git_changes import ChangeCommit, PathChange
+from whatelse.lineage import project_prepared_history
+from whatelse.rename_replay import _raw_commit, _training_projector, replay_with_renames
 from whatelse.repository import Repository
+
+
+class TrainingProjectionTests(unittest.TestCase):
+    def test_cached_windows_match_parent_paths_and_fit_the_shared_budget(self) -> None:
+        first = ChangeCommit(
+            "1" * 40, (PathChange("M", "left"), PathChange("M", "right"))
+        )
+        second = ChangeCommit("2" * 40, (PathChange("M", "right"),))
+        with (
+            patch("whatelse.rename_replay._PROJECTION_CACHE_BUDGET", 6),
+            patch(
+                "whatelse.rename_replay.project_prepared_history",
+                wraps=project_prepared_history,
+            ) as projections,
+        ):
+            project = _training_projector([first, second], cache_windows=True)
+            both = frozenset(("left", "right"))
+            right = frozenset(("right",))
+            self.assertEqual(project(0, 1, both)[0].paths, both)
+            self.assertEqual(project(0, 1, both)[0].paths, both)
+            self.assertEqual(projections.call_count, 1)
+
+            for _ in range(2):
+                self.assertEqual(project(0, 1, right)[0].paths, right)
+                self.assertEqual(project(1, 2, both)[0].oid, second.oid)
+            self.assertEqual(projections.call_count, 5)
 
 
 class RenameReplayTests(unittest.TestCase):
