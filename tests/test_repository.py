@@ -53,6 +53,25 @@ class RepositoryTests(unittest.TestCase):
         self.assertIsNone(self.repo.head())
         self.assertEqual(self.repo.staged(), {"new file"})
 
+    def test_staged_review_uses_empty_tree_if_head_was_unborn(self) -> None:
+        self.commit("file")
+        self.git("symbolic-ref", "HEAD", "refs/heads/unborn")
+        read_head = Repository.head
+
+        def switch_after_head(repo: Repository) -> str | None:
+            head = read_head(repo)
+            self.git("symbolic-ref", "HEAD", "refs/heads/main")
+            return head
+
+        with patch.object(
+            Repository, "head", autospec=True, side_effect=switch_after_head
+        ):
+            result = inspect_diff(self.repo, Settings(), 20, None, follow_renames=True)
+
+        self.assertIsNone(result.history_tip)
+        self.assertEqual(result.changed, ["file"])
+        self.assertEqual(result.previous_paths, {})
+
     def test_lifecycle_tracks_rename_and_merge_with_exact_path_snapshots(self) -> None:
         base = self.commit("old", "kept")
         self.git("switch", "-qc", "feature")
@@ -288,6 +307,50 @@ class RepositoryTests(unittest.TestCase):
                 self.assertEqual(result.previous_paths, {"after": ["before"]})
                 self.assertEqual(len(net_diffs), 1, net_diffs)
                 self.assertIn("--find-renames=100%", net_diffs[0])
+
+    def test_staged_review_diffs_index_against_its_original_head(self) -> None:
+        self.commit("README")
+        for _ in range(3):
+            self.commit("trigger", "companion")
+            self.commit("noise")
+        tip = self.git("rev-parse", "HEAD")
+        self.git("switch", "-qc", "alternate")
+        self.git("rm", "-q", "companion")
+        self.commit()
+        self.git("switch", "-q", "main")
+        self.git("mv", "trigger", "renamed")
+        index = self.root / ".git" / "index"
+        initial_index = index.read_bytes()
+        read_head = Repository.head
+
+        def switch_after_head(repo: Repository) -> str | None:
+            head = read_head(repo)
+            self.git("symbolic-ref", "HEAD", "refs/heads/alternate")
+            return head
+
+        for follow in (False, True):
+            with self.subTest(follow_renames=follow):
+                expected = inspect_diff(
+                    self.repo, Settings(), 20, None, follow_renames=follow
+                )
+                self.assertEqual(expected.history_tip, tip)
+                self.assertEqual(expected.changed, ["renamed", "trigger"])
+                (suggestion,) = expected.suggestions
+                self.assertEqual(suggestion.path, "companion")
+                self.assertEqual(suggestion.trigger, "renamed" if follow else "trigger")
+
+                with patch.object(
+                    Repository, "head", autospec=True, side_effect=switch_after_head
+                ) as traced_head:
+                    actual = inspect_diff(
+                        self.repo, Settings(), 20, None, follow_renames=follow
+                    )
+
+                self.assertEqual(self.git("branch", "--show-current"), "alternate")
+                self.git("symbolic-ref", "HEAD", "refs/heads/main")
+                traced_head.assert_called_once_with(self.repo)
+                self.assertEqual(actual, expected)
+                self.assertEqual(index.read_bytes(), initial_index)
 
     def test_branch_review_keeps_the_original_head_during_ref_changes(self) -> None:
         self.commit("README")

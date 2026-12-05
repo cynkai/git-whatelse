@@ -101,10 +101,10 @@ def collect_review(
             worktree_snapshot = repo.worktree_snapshot()
             changed = worktree_snapshot.changed
         elif follow_renames and tip:
-            delta = repo.staged_changes()
+            delta = repo.staged_changes(base_oid=tip)
             changed = _changed_paths(delta)
         else:
-            changed = repo.staged()
+            changed = repo.staged(base_oid=tip or repo.empty_tree())
         candidates = repo.tracked()
         scope = "worktree" if worktree else "staged"
     else:

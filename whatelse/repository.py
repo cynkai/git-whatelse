@@ -64,15 +64,13 @@ def _paths(raw: bytes) -> set[str]:
     return {os.fsdecode(path) for path in raw.split(b"\0") if path}
 
 
-def _branch_head(head_oid: str | None) -> str:
+def _pinned_treeish(oid: str | None) -> str:
     """Accept a pinned full object ID or let Git resolve the default HEAD."""
-    if head_oid is None:
+    if oid is None:
         return "HEAD"
-    if len(head_oid) not in (40, 64) or any(
-        char not in "0123456789abcdef" for char in head_oid
-    ):
-        raise GitError("Expected a full commit object ID for branch HEAD.")
-    return head_oid
+    if len(oid) not in (40, 64) or any(char not in "0123456789abcdef" for char in oid):
+        raise GitError("Expected a full Git object ID for the reviewed tree.")
+    return oid
 
 
 _DIFF_OPTIONS = (
@@ -278,14 +276,21 @@ class Repository:
         ).stdout
         return any(entry.endswith(b"\ntrue") for entry in remotes.split(b"\0"))
 
-    def staged(self) -> set[str]:
-        return _paths(self._git("diff", "--cached", *_DIFF_OPTIONS, "--").stdout)
+    def empty_tree(self) -> str:
+        """Return the empty tree ID in this repository's object format."""
+        result = self._git("hash-object", "-t", "tree", "--stdin", input_data=b"")
+        return result.stdout.decode("ascii").strip()
 
-    def staged_changes(self) -> tuple[PathChange, ...]:
+    def _staged_diff(self, options: tuple[str, ...], base_oid: str | None) -> bytes:
+        base = () if base_oid is None else (_pinned_treeish(base_oid),)
+        return self._git("diff", "--cached", *options, *base, "--").stdout
+
+    def staged(self, *, base_oid: str | None = None) -> set[str]:
+        return _paths(self._staged_diff(_DIFF_OPTIONS, base_oid))
+
+    def staged_changes(self, *, base_oid: str | None = None) -> tuple[PathChange, ...]:
         """Read index changes, pairing byte-identical moves as renames."""
-        return parse_changes(
-            self._git("diff", "--cached", *_RENAME_OPTIONS, "--").stdout
-        )
+        return parse_changes(self._staged_diff(_RENAME_OPTIONS, base_oid))
 
     def worktree(self) -> set[str]:
         """Collect staged, unstaged and untracked paths."""
@@ -463,7 +468,7 @@ class Repository:
     def head_paths(self, *, head_oid: str | None = None) -> set[str]:
         if head_oid is None:
             return self.tree_paths("HEAD")
-        return self._tree_paths_at_oid(_branch_head(head_oid))
+        return self._tree_paths_at_oid(_pinned_treeish(head_oid))
 
     def tree_paths(self, revision: str) -> set[str]:
         """List tracked paths in a pinned commit without reading the worktree."""
@@ -485,7 +490,7 @@ class Repository:
         result = self._git(
             "merge-base",
             self.resolve_revision(ref),
-            _branch_head(head_oid),
+            _pinned_treeish(head_oid),
             allow_missing=True,
         )
         if result.returncode:
@@ -499,7 +504,7 @@ class Repository:
             "diff",
             *_DIFF_OPTIONS,
             self.resolve_revision(base_oid),
-            _branch_head(head_oid),
+            _pinned_treeish(head_oid),
             "--",
         )
         return _paths(self._git(*args).stdout)
@@ -512,7 +517,7 @@ class Repository:
             "diff",
             *_RENAME_OPTIONS,
             self.resolve_revision(base_oid),
-            _branch_head(head_oid),
+            _pinned_treeish(head_oid),
             "--",
         )
         return parse_changes(self._git(*args).stdout)
@@ -526,7 +531,7 @@ class Repository:
         the history window cannot reach it.
         """
         base = self.resolve_revision(base_oid)
-        head = _branch_head(head_oid)
+        head = _pinned_treeish(head_oid)
         if base == (self.head() if head_oid is None else head_oid):
             return []
         records = self._history_records(head, limit, _RENAME_OPTIONS, exclude_base=base)
