@@ -95,14 +95,20 @@ class ActionSummaryTests(unittest.TestCase):
                     notices = result.stdout.splitlines()
                     self.assertEqual(len(notices), int(value == "true"))
                     if notices:
-                        self.assertTrue(notices[0].startswith("::notice title=Git Whatelse::"))
-                        self.assertEqual(re.findall(r"\d+", notices[0]), [str(expected_count)])
+                        self.assertTrue(
+                            notices[0].startswith("::notice title=Git Whatelse::")
+                        )
+                        self.assertEqual(
+                            re.findall(r"\d+", notices[0]), [str(expected_count)]
+                        )
                         self.assertLess(len(notices[0]), 200)
                         self.assertNotIn("example/project", notices[0])
                         for path in json.loads(records["suggested-paths"]):
                             self.assertNotIn(path, notices[0])
                     if comparison:
-                        candidates = json.loads(records["policy-comparison"])["candidates"]
+                        candidates = json.loads(records["policy-comparison"])[
+                            "candidates"
+                        ]
                         self.assertEqual(candidates[0]["suggested_paths"], [])
                     self.assertTrue(summary.read_bytes())
 
@@ -142,8 +148,12 @@ class ActionSummaryTests(unittest.TestCase):
                     )
                     # Then a notice exists only if review content was written.
                     self.assertEqual(result.returncode, 0, result.stderr)
-                    self.assertEqual(len(result.stdout.splitlines()), int(bool(available)))
-                    self.assertEqual(summary.stat().st_size > len(prefix), bool(available))
+                    self.assertEqual(
+                        len(result.stdout.splitlines()), int(bool(available))
+                    )
+                    self.assertEqual(
+                        summary.stat().st_size > len(prefix), bool(available)
+                    )
                     self.assertLessEqual(summary.stat().st_size, 1024 * 1024)
                     self.assertIn("suggestion-count=1", output.read_text())
 
@@ -175,7 +185,9 @@ class ActionSummaryTests(unittest.TestCase):
                     )
                     # Then validation fails without notices or file changes.
                     self.assertEqual(result.returncode, 2)
-                    self.assertIn("summary-notice input must be true or false", result.stderr)
+                    self.assertIn(
+                        "summary-notice input must be true or false", result.stderr
+                    )
                     self.assertEqual(result.stdout, "")
                     self.assertEqual(summary.read_bytes(), b"existing summary\n")
                     self.assertEqual(output.read_bytes(), b"existing=output\n")
@@ -1850,6 +1862,45 @@ class ActionSummaryTests(unittest.TestCase):
             self.assertTrue(result.stderr)
             self.assertEqual(output.read_bytes(), b"existing=value\n")
             self.assertEqual(summary.read_bytes(), b"." * 4096)
+
+    @unittest.skipIf(os.name == "nt", "POSIX file-size limits are required")
+    def test_output_flush_failure_emits_no_success_notice(self) -> None:
+        import resource
+        import signal
+
+        def limit_file_size() -> None:
+            signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+            resource.setrlimit(resource.RLIMIT_FSIZE, (4096, 4096))
+
+        # Given an output file already at the process write limit.
+        with demo_repository() as root, TemporaryDirectory() as temporary:
+            summary = Path(temporary) / "summary.md"
+            output = Path(temporary) / "output.txt"
+            output.write_bytes(b"x" * 4096)
+            env = demo_environment()
+            env.update(
+                WHATELSE_BASE="HEAD",
+                WHATELSE_SUMMARY_NOTICE="true",
+                GITHUB_SERVER_URL="https://github.com",
+                GITHUB_REPOSITORY="example/project",
+                GITHUB_STEP_SUMMARY=str(summary),
+                GITHUB_OUTPUT=str(output),
+            )
+            # When the Action writes its summary but cannot flush its outputs.
+            result = subprocess.run(
+                [sys.executable, "-I", "-X", "utf8", str(SCRIPT)],
+                cwd=root,
+                env=env,
+                check=False,
+                capture_output=True,
+                text=True,
+                preexec_fn=limit_file_size,
+            )
+            # Then the failed Action emits no successful completion annotation.
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertEqual(result.stdout, "")
+            self.assertTrue(summary.read_bytes())
+            self.assertEqual(output.read_bytes(), b"x" * 4096)
 
     def test_action_inherits_clears_and_overrides_inclusions(self) -> None:
         with demo_repository() as root, TemporaryDirectory() as temporary:
