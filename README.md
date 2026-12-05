@@ -431,6 +431,27 @@ git whatelse replay --revision REF --lookback 150 --trials 30 \
 
 The command writes the regular report to standard output and checks the sample size before checking candidate hit limits. A missed limit or an empty sample exits with status 1 and explains the result on standard error. Successful comparisons exit with status 0. Invalid input or Git errors use status 2. [Click CI check example](docs/benchmark.md#check-candidate-performance-in-ci)
 
+## Check each commit
+
+Add the hook to `.pre-commit-config.yaml` to print the review before every commit with [pre-commit](https://pre-commit.com/).
+
+```yaml
+repos:
+  - repo: https://github.com/cynkai/git-whatelse
+    rev: v0.39.0
+    hooks:
+      - id: git-whatelse
+```
+
+The hook reviews the paths staged for the commit with the repository's `.whatelse.json`. Suggestions never block a commit. An invalid policy or a Git error stops it, and `git commit --no-verify` skips the hook once. Add options with `args`, for example `args: [--broader]`.
+
+Without pre-commit, save this script as `.git/hooks/pre-commit` and make it executable. Git hands the hook the index the commit will record, so `git commit -a` and `git commit PATH` review exactly the committed paths.
+
+```sh
+#!/bin/sh
+exec git whatelse
+```
+
 ## Use in a pull request
 
 The GitHub Action writes the same Markdown report and clickable evidence commits to the workflow run's **job summary**. It needs read access to repository contents. Fetch full history so the action can find the merge base and earlier changes.
