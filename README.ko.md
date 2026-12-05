@@ -66,6 +66,8 @@ Action에 `compare-policies: '[".github/whatelse-tests.json"]'`를 지정하면 
 
 후속 단계에서는 `policy-comparison`의 `changed`로 추천 목록이 바뀌었는지 확인하고, `candidates`에서 정책별 추천 경로와 추가·제외·순위 변화를 읽을 수 있습니다. 후보 정책을 지정하지 않으면 `changed`는 `false`이고 `candidates`는 빈 배열입니다. [조건부 실행 예시](README.md#use-suggestions-in-later-workflow-steps)
 
+유지된 추천의 근거가 되는 변경 경로가 달라지면 해당 후보에 `trigger_changes`가 추가됩니다. 각 항목에는 추천 `path`와 이전·이후 근거 경로인 `before`, `after`가 담깁니다. 이런 변화가 없으면 필드는 생략됩니다. 추천 경로와 순위가 같고 근거 경로만 달라졌다면 `changed`는 `false`를 유지합니다. 크기 제한으로 축약된 요약에도 표시된 후보별 근거 경로 변화 개수가 포함됩니다.
+
 `--focus 'src/**'`를 쓰면 소스 변경을 기준으로 추천을 계산합니다. 다른 디렉터리의 테스트나 문서도 후보가 될 수 있고, 이미 수정한 파일은 전체 변경 목록을 기준으로 추천에서 제외합니다. 같은 패턴을 `explain`에 쓰거나 Action의 `focus: '["src/**"]'` 입력에 지정할 수 있습니다. [경로 예시](README.md#focus-on-part-of-a-change)
 
 `--follow-renames`는 Git이 내용이 동일하다고 판정한 이동을 따라갑니다. 추천 파일은 현재 경로로 표시하고 근거에서 볼 수 있는 이전 경로를 함께 보여줍니다. PyPA Packaging이 `src/`로 옮긴 커밋에서 이동 후 `version.py`를 편집하는 상황을 재현했을 때, 예전 수정 25회 중 15회 함께 바뀐 `tests/test_version.py`를 복원했습니다. PR에서는 Action의 `follow-renames: 'true'`로 켤 수 있습니다. [적용 범위와 재현 명령](README.md#keep-evidence-after-a-move)
@@ -146,7 +148,7 @@ printf '%s\n' '{"include-suggestions":["tests/**"]}' > tests-only.json
 git whatelse --base origin/main --compare-policy tests-only.json
 ```
 
-현재 적용된 정책과 후보 JSON을 같은 변경 목록과 과거 이력에 적용합니다. 추천에 추가되거나 빠진 파일과 기존 추천의 순위 변화를 확인할 수 있습니다. 여러 후보를 보려면 `--compare-policy`를 반복하고, 상세 근거를 읽으려면 `--json`을 추가합니다. `--markdown`으로 비교 결과를 공유할 수도 있습니다. [Click 재현 예시](docs/benchmark.md#compare-policies-on-a-real-branch)
+현재 적용된 정책과 후보 JSON을 같은 변경 목록과 과거 이력에 적용합니다. 추천에 추가되거나 빠진 파일과 기존 추천의 순위 변화를 확인할 수 있습니다. 추천 순위가 같아도 추천을 유발한 변경 파일이 바뀌면 보고서에 표시합니다. JSON의 `trigger_changes`에는 추천 경로 `path`와 변경 전후의 유발 경로 `before`, `after`가 들어갑니다. 여러 후보를 보려면 `--compare-policy`를 반복하고, 상세 근거를 읽으려면 `--json`을 추가합니다. `--markdown`으로 비교 결과를 공유할 수도 있습니다. [Click 재현 예시](docs/benchmark.md#compare-policies-on-a-real-branch)
 
 ## 리뷰 결과를 Markdown으로 공유하기
 

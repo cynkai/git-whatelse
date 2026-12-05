@@ -120,6 +120,46 @@ class ReviewComparisonTests(unittest.TestCase):
             (RankChange("b", 2, 1), RankChange("c", 3, 2), RankChange("outside", 4, 3)),
         )
 
+    def test_trigger_changes_at_the_same_rank(self) -> None:
+        rows = ["first candidate"] * 3 + ["second candidate"] * 4
+        rows += ["second"] + ["noise"] * 4
+        snapshot = ReviewSnapshot(
+            "staged",
+            "a" * 40,
+            False,
+            {"first", "second"},
+            {"first", "second", "candidate", "noise"},
+            [
+                Commit(f"{index:040x}", frozenset(row.split()))
+                for index, row in enumerate(rows, 1)
+            ],
+            {},
+        )
+        baseline = Policy()
+        result = compare_review_policies(
+            snapshot,
+            baseline,
+            (
+                (Path("higher-support.json"), replace(baseline, min_support=4)),
+                (Path("same.json"), baseline),
+                (Path("remove.json"), replace(baseline, min_support=5)),
+            ),
+        )
+
+        changed, same, removed = result.candidates
+        self.assertEqual(result.baseline.suggestions[0].trigger, "first")
+        self.assertEqual(changed.review.suggestions[0].trigger, "second")
+        self.assertEqual(
+            (changed.added, changed.removed, changed.rank_changes), ((), (), ())
+        )
+        self.assertEqual(
+            [asdict(change) for change in changed.trigger_changes],
+            [{"path": "candidate", "before": "first", "after": "second"}],
+        )
+        self.assertEqual(same.trigger_changes, ())
+        self.assertEqual(removed.removed, ("candidate",))
+        self.assertEqual(removed.trigger_changes, ())
+
     def test_real_repository_snapshot_matches_ordinary_review_without_more_reads(
         self,
     ) -> None:

@@ -398,7 +398,7 @@ git whatelse --base origin/main --compare-policy tests-only.json
 
 The baseline uses the effective review policy, including any command-line overrides. Each candidate JSON overrides its own settings, using the same fields as [replay policy comparisons](#compare-proposed-policy-files). All policies use the same changed paths, earlier history, focus and rename mode.
 
-Omit `--base` to compare staged changes, or use `--worktree` for all local changes. Repeat `--compare-policy` to compare several proposals. The report shows added and removed suggestions and position changes for paths that still appear. JSON includes the baseline and each candidate's full ordered suggestions and evidence. Use `--markdown --repository-url https://github.com/OWNER/REPO` to share the comparison with linked evidence. [Click reproduction](docs/benchmark.md#compare-policies-on-a-real-branch)
+Omit `--base` to compare staged changes, or use `--worktree` for all local changes. Repeat `--compare-policy` to compare several proposals. The report shows additions, removals and rank changes. It also flags a change in the file that triggered a recommendation, even when the recommendation stays at the same rank. JSON includes the baseline and each candidate's full ordered suggestions and evidence. Affected candidates include `trigger_changes` entries with the recommended `path` and the `before` and `after` trigger paths. Use `--markdown --repository-url https://github.com/OWNER/REPO` to share the comparison with linked evidence. [Click reproduction](docs/benchmark.md#compare-policies-on-a-real-branch)
 
 ## Share a review as Markdown
 
@@ -570,6 +570,8 @@ When the baseline has no suggestions, `suggestion-count` is `0` and `suggested-p
 ```
 
 To run a step when a proposed policy changes the shortlist, use the `changed` field. It is true when any candidate adds, removes or reorders a suggestion. The `candidates` array follows the input order. Each entry includes `comparison_policy`, `suggested_paths`, `added`, `removed` and `rank_changes`. Rank changes include `path`, `before` and `after` with positions starting at one. With no candidate policies, the output is `{"changed":false,"candidates":[]}`. [GitHub Actions JSON expressions](https://docs.github.com/en/actions/reference/workflows-and-actions/expressions#fromjson)
+
+When a retained suggestion gets its evidence from a different changed path, that candidate also includes `trigger_changes`: entries with the suggestion `path` and the trigger paths `before` and `after`. This field is omitted when no trigger changes occur. A trigger change alone leaves `changed` false because the ranked shortlist is unchanged. Oversized report previews include the number of changed triggers for each displayed candidate.
 
 ```yaml
       - name: Read policy changes

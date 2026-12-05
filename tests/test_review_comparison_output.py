@@ -8,7 +8,12 @@ from pathlib import Path
 from whatelse.analysis import Suggestion
 from whatelse.policy import Policy
 from whatelse.review import Review
-from whatelse.review_comparison import CandidateReview, RankChange, ReviewComparison
+from whatelse.review_comparison import (
+    CandidateReview,
+    RankChange,
+    ReviewComparison,
+    TriggerChange,
+)
 from whatelse.review_comparison_output import (
     render_review_comparison_json,
     render_review_comparison_markdown,
@@ -101,6 +106,7 @@ class ReviewComparisonOutputTests(unittest.TestCase):
         )
         self.assertNotIn("previous_paths", report["baseline"])
         self.assertNotIn("previous_paths", report["candidates"][0])
+        self.assertNotIn("trigger_changes", report["candidates"][0])
 
     def test_markdown_escapes_paths_and_links_ordered_evidence(self) -> None:
         comparison = _comparison()
@@ -185,9 +191,8 @@ class ReviewComparisonOutputTests(unittest.TestCase):
     ) -> None:
         comparison = _comparison()
         suggestions = comparison.baseline.suggestions
-        altered = replace(
-            suggestions[0], trigger="src/alternate.py", evidence=("c" * 40,)
-        )
+        original = suggestions[0]
+        altered = replace(original, trigger="src/alt\n</code>.py", evidence=("c" * 40,))
         candidate = CandidateReview(
             Path("precise.json"),
             Policy(min_confidence=0.6001, min_lift=1.23456789),
@@ -195,6 +200,7 @@ class ReviewComparisonOutputTests(unittest.TestCase):
             (),
             (),
             (),
+            (TriggerChange(altered.path, original.trigger, altered.trigger),),
         )
         comparison = replace(comparison, candidates=(candidate,))
 
@@ -206,9 +212,25 @@ class ReviewComparisonOutputTests(unittest.TestCase):
         for rendered in (text, markdown):
             self.assertIn("0.6001", rendered)
             self.assertIn("1.23456789", rendered)
-            self.assertIn("No path or rank changes.", rendered)
-        self.assertIn(ascii(altered.trigger), text)
-        self.assertIn(code(altered.trigger), markdown)
+            self.assertNotIn("No path or rank changes.", rendered)
+            self.assertNotIn(altered.trigger, rendered)
+        for quote, rendered in ((ascii, text), (code, markdown)):
+            self.assertIn(
+                f"Trigger changes {quote(altered.path)} "
+                f"{quote(original.trigger)} -> {quote(altered.trigger)}",
+                rendered,
+            )
+        report = json.loads(render_review_comparison_json(comparison))
+        self.assertEqual(
+            report["candidates"][0]["trigger_changes"],
+            [
+                {
+                    "path": altered.path,
+                    "before": original.trigger,
+                    "after": altered.trigger,
+                }
+            ],
+        )
         self.assertIn("/commit/" + "c" * 40, markdown)
         self.assertEqual(markdown.count("/commit/"), 4)
 
