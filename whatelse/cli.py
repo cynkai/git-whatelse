@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import sys
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, fields, replace
@@ -675,6 +676,30 @@ def _write_markdown(
 
 def main(
     argv: Sequence[str] | None = None,
+    *,
+    markdown_writer: Callable[[str, Review], None] | None = None,
+    comparison_writer: Callable[[str, ReviewComparison], None] | None = None,
+) -> int:
+    """Run the command and handle an early close of the console output pipe."""
+    if markdown_writer is not None or comparison_writer is not None:
+        return _run(
+            argv, markdown_writer=markdown_writer, comparison_writer=comparison_writer
+        )
+    try:
+        try:
+            return _run(argv)
+        finally:
+            # Include buffered output and argparse's early --help exit.
+            sys.stdout.flush()
+    except BrokenPipeError:
+        # Prevent the interpreter from retrying the broken pipe at shutdown.
+        with open(os.devnull, "wb") as sink:
+            os.dup2(sink.fileno(), sys.stdout.fileno())
+        return 1
+
+
+def _run(
+    argv: Sequence[str] | None,
     *,
     markdown_writer: Callable[[str, Review], None] | None = None,
     comparison_writer: Callable[[str, ReviewComparison], None] | None = None,

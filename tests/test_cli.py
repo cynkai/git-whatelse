@@ -44,6 +44,30 @@ def git(root: Path, *args: str) -> str:
 
 
 class CliTests(unittest.TestCase):
+    def test_closed_output_pipe_returns_one_without_a_traceback(self) -> None:
+        commands = (
+            ((), ("--help",)),
+            ((), ("demo",)),
+            ((), ("demo", "--json")),
+            (("-u",), ("demo", "--markdown")),
+        )
+        for python_flags, args in commands:
+            with self.subTest(args=args):
+                reader, writer = os.pipe()
+                os.close(reader)
+                try:
+                    result = subprocess.run(
+                        [sys.executable, "-I", *python_flags, str(LAUNCHER), *args],
+                        env=demo_environment(),
+                        stdout=writer,
+                        stderr=subprocess.PIPE,
+                        check=False,
+                    )
+                finally:
+                    os.close(writer)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertEqual(result.stderr, b"")
+
     def test_utf8_bom_policy_files_work_in_review_config_and_pinned_replay(
         self,
     ) -> None:
