@@ -1,44 +1,55 @@
 # git whatelse
 
-**Find files your diff may have missed.** Stage a change and ask Git which other files usually change with it. Each suggestion shows the counts and the commits behind it.
+**Find the tests, docs, and changelogs you may have missed.** Git Whatelse checks which files tend to change together and shows the commits behind each recommendation. Run it locally or in a pull request.
 
-[Try the release](https://github.com/cynkai/git-whatelse/releases/latest) · [Use in a pull request](#use-in-a-pull-request) · [한국어](README.ko.md)
+[**Try it in your browser**](https://cynkai.github.io/git-whatelse/) · [See a real example](#try-it-on-pallets-click) · [Install the CLI](#use-it-on-a-change) · [한국어](README.ko.md)
 
-![In ten demo commits, the parser changed five times. Its test changed alongside it four times, twice the test's usual frequency.](docs/parser-history.png)
+## Try it without installing
 
-## Try it in 30 seconds
+In the browser demo, edit a sample parser, add its test to the change, or raise the confidence threshold. The page shows what the CLI reports in each case and the commits it uses as evidence.
 
-Download the single-file CLI and run the built-in example. You need Python 3.10+ and Git 2.31+. The demo creates its own temporary repository and cleans it up when it finishes.
+To run the same parser example in your terminal, download the standalone CLI. It needs Python 3.10+ and Git 2.31+. The demo creates and removes its own temporary Git repository.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.58.0/git-whatelse.pyz
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.59.0/git-whatelse.pyz
 python3 git-whatelse.pyz demo
 ```
 
 ```text
-1 staged path | 10 eligible historical commits
-
   tests/test_parser.py
     changed with src/parser.py in 4/5 commits (80%), 2.00x baseline
     evidence  8daa4b3ff7bf  19c4ad9a8b01  29497bcfdbb6
 ```
 
-On your own repository, the evidence IDs open with `git show <id>`. The CLI reads local Git metadata and runs offline. It works across languages.
+On your own repository, open an evidence commit with `git show <id>`. The CLI reads local Git metadata and runs offline across languages.
 
 ## Use it on a change
 
-Install the Git subcommand with [uv](https://docs.astral.sh/uv/) or `pipx`. Git finds the installed `git-whatelse` executable on your PATH.
+Install the release wheel with [uv](https://docs.astral.sh/uv/), then run the review inside your repository.
 
 ```sh
-uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.58.0'
+uv tool install https://github.com/cynkai/git-whatelse/releases/download/v0.59.0/git_whatelse-0.59.0-py3-none-any.whl
+git whatelse --worktree           # review edits before staging
+git whatelse                      # review the staged diff
+git whatelse --base origin/main   # review the committed branch
 ```
 
-For installation without an index, download the wheel from the release and install it locally. The release also provides `SHA256SUMS` for checking the wheel and the standalone executable.
+<details>
+<summary>Install offline or from source</summary>
+
+The release also provides `SHA256SUMS` for checking the wheel and the standalone executable.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.58.0/git_whatelse-0.58.0-py3-none-any.whl
-uv tool install --offline ./git_whatelse-0.58.0-py3-none-any.whl
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.59.0/git_whatelse-0.59.0-py3-none-any.whl
+uv tool install --offline ./git_whatelse-0.59.0-py3-none-any.whl
 ```
+
+To build from a tag, use `uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.59.0'`.
+
+</details>
+
+<details>
+<summary>Review, explanation, and replay commands</summary>
 
 | From a working tree | What you get |
 | --- | --- |
@@ -73,6 +84,22 @@ uv tool install --offline ./git_whatelse-0.58.0-py3-none-any.whl
 You can also run `python3 /path/to/git-whatelse.pyz` with any of the same arguments. Suggestions are advisory. A successful review exits with status 0, including when it finds suggestions. If the reader closes the output pipe before the report is written, the command exits with status 1. Invalid input or a Git error exits with status 2.
 
 The JSON report for a regular review or demo includes the effective `settings`, `history_limit`, and `follow_renames` values. These reflect the policy and any command-line overrides used for that run.
+
+</details>
+
+## Try it on Pallets Click
+
+A Click commit fixed the spacing of a deprecation label and touched only `src/click/core.py`. Git Whatelse suggests checking `CHANGES.rst`. The two files changed together in 24 of 30 prior edits to the source, **80%**, almost twice the changelog's usual change rate. [Inspect the Click commit](https://github.com/pallets/click/commit/0039359443e73ab1034c63a1f6d58aba22c0ebc8)
+
+```sh
+git clone --filter=blob:none --no-checkout https://github.com/pallets/click.git click-whatelse
+commit=0039359443e73ab1034c63a1f6d58aba22c0ebc8
+git -C click-whatelse whatelse --base "$commit^" --head "$commit" --history 150 --no-config
+```
+
+The review compares that commit with its parent without checking out files. Treat the suggestion as a cue to check the release notes. The [replay benchmark](docs/benchmark.md) measures recovery of historical edits across seven repositories.
+
+If this helped you catch a companion change, [star the repository on GitHub](https://github.com/cynkai/git-whatelse) to find it again.
 
 ## Share settings with your team
 
@@ -470,7 +497,7 @@ Add the hook to `.pre-commit-config.yaml` to print the review before every commi
 ```yaml
 repos:
   - repo: https://github.com/cynkai/git-whatelse
-    rev: v0.58.0
+    rev: v0.59.0
     hooks:
       - id: git-whatelse
 ```
@@ -508,7 +535,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: cynkai/git-whatelse@v0.58.0
+      - uses: cynkai/git-whatelse@v0.59.0
         id: whatelse
 ```
 
@@ -536,7 +563,7 @@ If the checkout step sets `path: source`, set `working-directory: source` on Git
 Set the optional `head` input to review a locally available commit or ref while keeping the runner checkout in place. The Action uses the checkout's HEAD when the input is omitted.
 
 ```yaml
-      - uses: cynkai/git-whatelse@v0.58.0
+      - uses: cynkai/git-whatelse@v0.59.0
         with:
           working-directory: source
 ```
@@ -548,7 +575,7 @@ For a checkout of another repository, also supply `base` from that checkout and 
 Save a proposed policy such as `{"include-suggestions":["tests/**"]}` in `.github/whatelse-tests.json` in the checkout and pass its path to the Action.
 
 ```yaml
-      - uses: cynkai/git-whatelse@v0.58.0
+      - uses: cynkai/git-whatelse@v0.59.0
         id: whatelse
         with:
           compare-policies: '[".github/whatelse-tests.json"]'
@@ -621,6 +648,8 @@ SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" uv build --wheel --out-dir dist
 Set the distribution version in `whatelse/__init__.py`. The CLI and wheel metadata read the same version. [Setuptools dynamic version metadata](https://setuptools.pypa.io/en/stable/userguide/pyproject_config.html#dynamic-metadata)
 
 The standalone builder preserves an existing executable if writing the new archive fails.
+
+Build the browser demo locally with `python3 -m scripts.build_demo_site dist/demo-site`. Serve it with `python3 -m http.server --bind 127.0.0.1 --directory dist/demo-site` and open [the local demo](http://127.0.0.1:8000/). The build generates the demo data from real CLI explanations.
 
 Build from a clean checkout to reproduce a release. The test workflow runs on pull requests, pushes to `main`, and version tags. It checks that both builds contain exactly the tracked Python modules from the checkout. On version tags, Linux uploads the tested wheel, standalone executable, and `SHA256SUMS` as `git-whatelse-release`. macOS and Windows download that same bundle, verify its checksums and version, and test the offline wheel install and standalone command. Download the artifact from the successful tag run before publishing. [GitHub CLI artifact download](https://cli.github.com/manual/gh_run_download)
 
