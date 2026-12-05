@@ -136,6 +136,8 @@ def _append_step_summary(
         "The full report exceeds GitHub's 1 MiB step summary limit. "
         "Lower `top` or split `compare-policies` across steps to see the full evidence."
     )
+    if review.shallow:
+        notice += " Shallow clone. The available history limits the evidence."
     print(f"git whatelse action: {notice}", file=sys.stderr)
     heading = "\n\n### Git Whatelse\n\n" if existing_bytes else "### Git Whatelse\n\n"
     notice_markdown = heading + notice + "\n"
