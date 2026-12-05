@@ -39,13 +39,19 @@ jobs:
           WHATELSE_SUGGESTION_COUNT: ${{ steps.windows_composite.outputs['suggestion-count'] }}
           WHATELSE_SUGGESTED_PATHS: ${{ steps.windows_composite.outputs['suggested-paths'] }}
           WHATELSE_POLICY_COMPARISON: ${{ steps.windows_composite.outputs['policy-comparison'] }}
+          WHATELSE_REVIEW_PROVENANCE: ${{ steps.windows_composite.outputs['review-provenance'] }}
         run: |
           import json
           import os
+          import subprocess
 
           assert os.environ["WHATELSE_SUGGESTION_COUNT"] == "0"
           assert json.loads(os.environ["WHATELSE_SUGGESTED_PATHS"]) == []
           assert json.loads(os.environ["WHATELSE_POLICY_COMPARISON"]) == {"changed": False, "candidates": []}
+          head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+          assert json.loads(os.environ["WHATELSE_REVIEW_PROVENANCE"]) == {
+              "review_base": head, "reviewed_head": head, "history_tip": head, "shallow": False,
+          }
       - run: python -m unittest discover -s tests -v
       - name: Build the wheel and standalone executable
         shell: bash
@@ -289,12 +295,21 @@ jobs:
           WHATELSE_SUGGESTION_COUNT: ${{ steps.review.outputs['suggestion-count'] }}
           WHATELSE_SUGGESTED_PATHS: ${{ steps.review.outputs['suggested-paths'] }}
           WHATELSE_POLICY_COMPARISON: ${{ steps.review.outputs['policy-comparison'] }}
+          WHATELSE_REVIEW_PROVENANCE: ${{ steps.review.outputs['review-provenance'] }}
+          WHATELSE_TEST_BASE: ${{ steps.fixture.outputs.base }}
         run: |
           import json
           import os
+          import subprocess
+
           assert os.environ["WHATELSE_SUGGESTION_COUNT"] == "1"
           assert json.loads(os.environ["WHATELSE_SUGGESTED_PATHS"]) == [".whatelse-ci/test.txt"]
           assert json.loads(os.environ["WHATELSE_POLICY_COMPARISON"]) == {"changed": False, "candidates": []}
+          base = os.environ["WHATELSE_TEST_BASE"]
+          head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+          assert json.loads(os.environ["WHATELSE_REVIEW_PROVENANCE"]) == {
+              "review_base": base, "reviewed_head": head, "history_tip": base, "shallow": False,
+          }
           print("Composite outputs contain the one expected ranked companion")
       - name: Compare review policies through the composite Action
         uses: ./
@@ -312,14 +327,17 @@ jobs:
         env:
           WHATELSE_BASELINE_COUNT: ${{ steps.review.outputs['suggestion-count'] }}
           WHATELSE_BASELINE_PATHS: ${{ steps.review.outputs['suggested-paths'] }}
+          WHATELSE_BASELINE_PROVENANCE: ${{ steps.review.outputs['review-provenance'] }}
           WHATELSE_COMPARISON_COUNT: ${{ steps.comparison_review.outputs['suggestion-count'] }}
           WHATELSE_COMPARISON_PATHS: ${{ steps.comparison_review.outputs['suggested-paths'] }}
+          WHATELSE_COMPARISON_PROVENANCE: ${{ steps.comparison_review.outputs['review-provenance'] }}
           WHATELSE_POLICY_COMPARISON: ${{ steps.comparison_review.outputs['policy-comparison'] }}
         run: |
           import json
           import os
           assert os.environ["WHATELSE_COMPARISON_COUNT"] == os.environ["WHATELSE_BASELINE_COUNT"] == "1"
           assert json.loads(os.environ["WHATELSE_COMPARISON_PATHS"]) == json.loads(os.environ["WHATELSE_BASELINE_PATHS"]) == [".whatelse-ci/test.txt"]
+          assert json.loads(os.environ["WHATELSE_COMPARISON_PROVENANCE"]) == json.loads(os.environ["WHATELSE_BASELINE_PROVENANCE"])
           assert json.loads(os.environ["WHATELSE_POLICY_COMPARISON"]) == {
               "changed": True,
               "candidates": [{

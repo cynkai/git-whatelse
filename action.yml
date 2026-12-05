@@ -71,6 +71,9 @@ outputs:
   policy-comparison:
     description: JSON object with a changed flag and ranked candidate policy differences
     value: ${{ steps.review.outputs['policy-comparison'] }}
+  review-provenance:
+    description: JSON object with the resolved review base, reviewed head, history tip, and shallow checkout flag
+    value: ${{ steps.review.outputs['review-provenance'] }}
 runs:
   using: composite
   steps:
