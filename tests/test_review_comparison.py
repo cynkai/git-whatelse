@@ -1,5 +1,6 @@
 """Compare current ranking policies against one immutable repository snapshot."""
 
+import json
 import unittest
 from dataclasses import asdict, replace
 from pathlib import Path
@@ -11,6 +12,11 @@ from whatelse.policy import Policy
 from whatelse.repository import Repository
 from whatelse.review import ReviewSnapshot, collect_review, inspect_diff
 from whatelse.review_comparison import RankChange, compare_review_policies
+from whatelse.review_comparison_output import (
+    render_review_comparison_json,
+    render_review_comparison_markdown,
+    render_review_comparison_text,
+)
 
 
 def snapshot_fixture() -> ReviewSnapshot:
@@ -159,6 +165,43 @@ class ReviewComparisonTests(unittest.TestCase):
         self.assertEqual(same.trigger_changes, ())
         self.assertEqual(removed.removed, ("candidate",))
         self.assertEqual(removed.trigger_changes, ())
+
+    def test_tier_changes_without_changing_path_rank_or_trigger(self) -> None:
+        primary = Policy(top=1, broader=True, min_lift=1)
+        broader = replace(primary, min_support=4)
+        for starting, proposed, before, after in (
+            (primary, broader, "primary", "broader"),
+            (broader, primary, "broader", "primary"),
+        ):
+            with self.subTest(before=before, after=after):
+                comparison = compare_review_policies(
+                    snapshot_fixture(),
+                    starting,
+                    (
+                        (Path("proposed.json"), proposed),
+                        (Path("same.json"), starting),
+                    ),
+                    focus_patterns=("src/input",),
+                )
+                report = json.loads(render_review_comparison_json(comparison))
+                changed, same = report["candidates"]
+                self.assertEqual(changed["added"], [])
+                self.assertEqual(changed["removed"], [])
+                self.assertEqual(changed["rank_changes"], [])
+                self.assertNotIn("trigger_changes", changed)
+                self.assertEqual(
+                    changed["tier_changes"],
+                    [{"path": "a", "before": before, "after": after}],
+                )
+                self.assertNotIn("tier_changes", same)
+                self.assertIn(
+                    f"Tier changes 'a' {before} -> {after}",
+                    render_review_comparison_text(comparison),
+                )
+                self.assertIn(
+                    f"Tier changes <code>a</code> {before} -> {after}",
+                    render_review_comparison_markdown(comparison),
+                )
 
     def test_real_repository_snapshot_matches_ordinary_review_without_more_reads(
         self,

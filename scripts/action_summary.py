@@ -69,31 +69,29 @@ def _append_outputs(
 ) -> None:
     paths = [suggestion.path for suggestion in review.suggestions]
     candidates = comparison.candidates if comparison is not None else ()
+    candidate_outputs = []
+    for item in candidates:
+        candidate = {
+            "comparison_policy": item.comparison_policy.as_posix(),
+            "suggested_paths": [
+                suggestion.path for suggestion in item.review.suggestions
+            ],
+            "added": item.added,
+            "removed": item.removed,
+            "rank_changes": [asdict(change) for change in item.rank_changes],
+        }
+        if item.trigger_changes:
+            candidate["trigger_changes"] = [
+                asdict(change) for change in item.trigger_changes
+            ]
+        if item.tier_changes:
+            candidate["tier_changes"] = [asdict(change) for change in item.tier_changes]
+        candidate_outputs.append(candidate)
     payload = {
         "changed": any(
             item.added or item.removed or item.rank_changes for item in candidates
         ),
-        "candidates": [
-            {
-                "comparison_policy": item.comparison_policy.as_posix(),
-                "suggested_paths": [
-                    suggestion.path for suggestion in item.review.suggestions
-                ],
-                "added": item.added,
-                "removed": item.removed,
-                "rank_changes": [asdict(change) for change in item.rank_changes],
-                **(
-                    {
-                        "trigger_changes": [
-                            asdict(change) for change in item.trigger_changes
-                        ]
-                    }
-                    if item.trigger_changes
-                    else {}
-                ),
-            }
-            for item in candidates
-        ],
+        "candidates": candidate_outputs,
     }
     outputs = {
         "suggestion-count": str(len(paths)),
@@ -195,6 +193,7 @@ def _append_step_summary(
                 if item.trigger_changes
                 else ""
             )
+            + (f", tier changes {len(item.tier_changes)}" if item.tier_changes else "")
             for item in candidates[:SUMMARY_PREVIEW_LIMIT]
         )
     preview = ("\n".join(lines) + "\n").encode("utf-8")

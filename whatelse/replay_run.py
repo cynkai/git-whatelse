@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import Literal
 
-from .analysis import Replay, replay
+from .analysis import Replay, Settings, replay
 from .policy import Policy
 from .rename_replay import _raw_commit, replay_with_renames
 from .replay_comparison import ReplayComparisonError
@@ -67,7 +67,7 @@ def run_replays(
     diagnostic_evidence: bool = True,
     top_curve: tuple[int, ...] = (),
 ) -> tuple[list[Replay], int]:
-    """Evaluate profiles from the same tip, sharing each required Git read."""
+    """Share Git reads and score each effective replay configuration once."""
     if variant_policies:
         if len(profiles) != 1 + len(variant_policies):
             raise ReplayComparisonError(
@@ -102,11 +102,18 @@ def run_replays(
         )
 
     results: list[Replay] = []
+    evaluated: dict[tuple[ReplayProfile, Settings], Replay] = {}
     policies = (
         (policy, *variant_policies) if variant_policies else (policy,) * len(profiles)
     )
     for profile, effective in zip(profiles, policies, strict=True):
         settings = replace(effective.settings(), broader=profile.broader)
+        key = profile, settings
+        if (previous := evaluated.get(key)) is not None:
+            if previous.diagnostics is not None:
+                previous = replace(previous, diagnostics=previous.diagnostics.copy())
+            results.append(previous)
+            continue
         if profile.follow_renames:
             result = replay_with_renames(
                 renamed,
@@ -139,5 +146,6 @@ def run_replays(
                 diagnostic_evidence=diagnostic_evidence,
                 top_curve=top_curve,
             )
+        evaluated[key] = result
         results.append(result)
     return results, len(renamed) if needs_renames else len(raw)

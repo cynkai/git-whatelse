@@ -25,6 +25,7 @@ from whatelse.review_comparison import (
     CandidateReview,
     RankChange,
     ReviewComparison,
+    TierChange,
     TriggerChange,
 )
 from whatelse.review_markdown import code, render_review_markdown
@@ -670,7 +671,7 @@ class ActionSummaryTests(unittest.TestCase):
                         {"changed": len(candidates) == 2, "candidates": expected},
                     )
 
-    def test_trigger_only_comparison_outputs_preserve_shortlist_changed_flag(
+    def test_trigger_and_tier_comparisons_preserve_shortlist_changed_flag(
         self,
     ) -> None:
         suggestion = Suggestion(
@@ -693,7 +694,14 @@ class ActionSummaryTests(unittest.TestCase):
             (),
             (TriggerChange(suggestion.path, suggestion.trigger, "second.py"),),
         )
-        comparison = ReviewComparison(Policy(), baseline, (candidate,))
+        tier_candidate = replace(
+            candidate,
+            comparison_policy=Path("broader.json"),
+            review=replace(baseline, suggestions=[replace(suggestion, broader=True)]),
+            trigger_changes=(),
+            tier_changes=(TierChange(suggestion.path, "primary", "broader"),),
+        )
+        comparison = ReviewComparison(Policy(), baseline, (candidate, tier_candidate))
         for oversized in (False, True):
             with self.subTest(oversized=oversized), TemporaryDirectory() as temporary:
                 summary = Path(temporary) / "summary.md"
@@ -738,11 +746,26 @@ class ActionSummaryTests(unittest.TestCase):
                                     "after": "second.py",
                                 }
                             ],
-                        }
+                        },
+                        {
+                            "comparison_policy": "broader.json",
+                            "suggested_paths": [suggestion.path],
+                            "added": [],
+                            "removed": [],
+                            "rank_changes": [],
+                            "tier_changes": [
+                                {
+                                    "path": suggestion.path,
+                                    "before": "primary",
+                                    "after": "broader",
+                                }
+                            ],
+                        },
                     ],
                 )
                 if oversized:
                     self.assertIn("changed triggers: 1", summary.read_text())
+                    self.assertIn("tier changes 1", summary.read_text())
                     self.assertLessEqual(summary.stat().st_size, 1024 * 1024)
                 else:
                     self.assertEqual(summary.read_text(), "Full report\n")
