@@ -43,6 +43,8 @@ def diagnosis_cell(
     if evidence is not None:
         if evidence.rank is not None:
             parts.append(f"Rank {evidence.rank}")
+            tier = "Broader" if evidence.suggestion.broader else "Primary"
+            parts.append(f"Recommendation tier: {tier}")
         if evidence.similarity is not None:
             parts.append(
                 f"Similar-commit score {evidence.similarity} "
