@@ -46,8 +46,10 @@ class FakeGitHub:
         page_size: int = 100,
         failures: dict[str, int] | None = None,
         next_page_url: str | None = None,
+        pull_head: object = None,
     ) -> None:
         self.comments = list(comments or [])
+        self.pull_head = pull_head
         self.page_size = page_size
         self.failures = failures or {}
         self.next_page_url = next_page_url
@@ -112,6 +114,10 @@ class FakeGitHub:
                 if self._record() is None:
                     return
                 parts = urlsplit(self.path)
+                if parts.path == f"/repos/{REPOSITORY}/pulls/{NUMBER}":
+                    pull = {"number": NUMBER, "head": {"sha": fake.pull_head}}
+                    self._reply(200, pull)
+                    return
                 expected = f"/repos/{REPOSITORY}/issues/{NUMBER}/comments"
                 if parts.path != expected:
                     self._reply(404, {"message": "Not Found"})
@@ -461,7 +467,7 @@ class PullRequestTargetTests(unittest.TestCase):
             head = git(root, "rev-parse", "HEAD")
             base = git(root, "rev-parse", "HEAD~1")
             git(root, "checkout", "-q", "--detach", base)
-            with FakeGitHub() as github:
+            with FakeGitHub(pull_head=head) as github:
                 env = action_environment(
                     directory,
                     github.url,
@@ -475,7 +481,7 @@ class PullRequestTargetTests(unittest.TestCase):
                 result = run_action(root, env)
             # Then it reviews and comments on the head, leaving the checkout alone.
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(github.methods(), ["GET", "POST"])
+            self.assertEqual(github.methods(), ["GET", "GET", "POST"])
             self.assertIn(code("tests/test_parser.py"), github.comments[0]["body"])
             outputs = step_outputs(directory)
             self.assertEqual(outputs["suggestion-count"], "1")
@@ -603,7 +609,7 @@ class ForkPullRequestTests(unittest.TestCase):
             )
             for event, head_repo, private, skipped in cases:
                 with self.subTest(event=event, head_repo=head_repo, private=private):
-                    with FakeGitHub() as github:
+                    with FakeGitHub(pull_head=head) as github:
                         env = action_environment(
                             directory, github.url, GITHUB_EVENT_NAME=event
                         )
@@ -618,7 +624,7 @@ class ForkPullRequestTests(unittest.TestCase):
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertEqual(result.stdout, "")
                     self.assertEqual(
-                        github.methods(), [] if skipped else ["GET", "POST"]
+                        github.methods(), [] if skipped else ["GET", "GET", "POST"]
                     )
                     self.assertEqual(
                         "read-only token" in result.stderr, skipped, result.stderr
@@ -634,7 +640,7 @@ class ForkPullRequestTests(unittest.TestCase):
             head = git(root, "rev-parse", "HEAD")
             for head_repo, fork in (({"id": 2}, True), ({"id": 1}, False)):
                 with self.subTest(fork=fork):
-                    with FakeGitHub(failures={"POST": 403}) as github:
+                    with FakeGitHub(failures={"POST": 403}, pull_head=head) as github:
                         env = action_environment(directory, github.url)
                         env["GITHUB_EVENT_PATH"] = str(
                             fork_event(
@@ -645,7 +651,7 @@ class ForkPullRequestTests(unittest.TestCase):
                         result = run_action(root, env)
                     # Then forks get the settings hint instead of a permission fix.
                     self.assertEqual(result.returncode, 0, result.stderr)
-                    self.assertEqual(github.methods(), ["GET", "POST"])
+                    self.assertEqual(github.methods(), ["GET", "GET", "POST"])
                     (warning,) = result.stdout.splitlines()
                     self.assertTrue(
                         warning.startswith("::warning title=Git Whatelse::")
@@ -702,6 +708,82 @@ class ForkPullRequestTests(unittest.TestCase):
                     event = write_event(Path(temporary), {"number": NUMBER, **fields})
                     with patch.dict(os.environ, {"GITHUB_EVENT_PATH": str(event)}):
                         self.assertEqual(pull_request_event(), expected)
+
+
+class OutdatedRunTests(unittest.TestCase):
+    def run_for_head(
+        self,
+        root: Path,
+        directory: Path,
+        github: FakeGitHub,
+        head: str,
+        **overrides: str,
+    ) -> subprocess.CompletedProcess[str]:
+        env = action_environment(directory, github.url, **overrides)
+        env["GITHUB_EVENT_PATH"] = str(
+            write_event(directory, {"number": NUMBER, "head": {"sha": head}})
+        )
+        return run_action(root, env)
+
+    def test_leaves_the_comment_to_the_run_for_a_newer_head(self) -> None:
+        # Given a pull request that received a commit after this run started.
+        with committed_demo() as root, TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            head = git(root, "rev-parse", "HEAD")
+            marker = marker_for(action_environment(directory, "http://unused"))
+            newer = {"id": 5, "body": f"{marker}\nNewer review", "user": BOT}
+            for existing in ([], [newer]):
+                with self.subTest(existing=bool(existing)):
+                    with FakeGitHub(existing, pull_head="f" * 40) as github:
+                        # When the slower run for the older commit finishes.
+                        result = self.run_for_head(root, directory, github, head)
+                    # Then it neither creates nor replaces the comment.
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(github.methods(), ["GET", "GET"])
+                    self.assertIn(f"/pulls/{NUMBER}", github.requests[1]["path"])
+                    self.assertEqual(github.comments, existing)
+                    self.assertIn("changed after this run started", result.stderr)
+                    self.assertEqual(result.stdout, "")
+                    outputs = step_outputs(directory)
+                    self.assertEqual(outputs["suggestion-count"], "1")
+
+    def test_writes_only_when_the_head_still_matches_the_run(self) -> None:
+        # Given a pull request whose head is the commit this run reviewed.
+        with committed_demo() as root, TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            head = git(root, "rev-parse", "HEAD")
+            with FakeGitHub(pull_head=head) as github:
+                # When the run comments, repeats itself, then reports a new run.
+                created = self.run_for_head(root, directory, github, head)
+                repeated = self.run_for_head(root, directory, github, head)
+                updated = self.run_for_head(
+                    root, directory, github, head, GITHUB_RUN_ID="43"
+                )
+            # Then it checks the head before each write and skips no-op updates.
+            for result in (created, repeated, updated):
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, "")
+            self.assertEqual(
+                github.methods(), ["GET", "GET", "POST", "GET", "GET", "GET", "PATCH"]
+            )
+            (comment,) = github.comments
+            self.assertIn("/actions/runs/43/", comment["body"])
+
+    def test_warns_when_github_omits_the_pull_request_head(self) -> None:
+        # Given a pull request response without a valid head commit.
+        with committed_demo() as root, TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            head = git(root, "rev-parse", "HEAD")
+            for pull_head in (None, "HEAD", ["f" * 40]):
+                with self.subTest(pull_head=pull_head):
+                    with FakeGitHub(pull_head=pull_head) as github:
+                        # When the Action checks the head before commenting.
+                        result = self.run_for_head(root, directory, github, head)
+                    # Then it warns once and writes nothing.
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(github.methods(), ["GET", "GET"])
+                    (warning,) = result.stdout.splitlines()
+                    self.assertIn("without a head commit", warning)
 
 
 class CommentApiTests(unittest.TestCase):
