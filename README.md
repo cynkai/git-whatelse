@@ -626,6 +626,24 @@ Save a proposed policy such as `{"include-suggestions":["tests/**"]}` in `.githu
 
 The job summary shows the baseline and the added, removed or reordered suggestions for each file. To compare multiple proposals, list their relative paths in the order you want them shown. Each file is an independent overlay on the effective base policy and uses the same PR changes and evidence history. The existing step outputs report the baseline suggestions even when policy previews are enabled. [Supported policy settings](#compare-proposed-policy-files)
 
+### Comment on the pull request
+
+Set `pr-comment: 'true'` to post the review in the pull request conversation. Each workflow job keeps one comment and edits it on later runs, so the conversation shows the latest result. Git Whatelse steps in the same job share that comment unless they set different `working-directory` values. The Action creates the comment when the review has suggestions or a compared policy changes them. After that, every run updates the comment, including a run with no suggestions.
+
+```yaml
+permissions:
+  contents: read
+  pull-requests: write
+```
+
+```yaml
+      - uses: cynkai/git-whatelse@v0.64.0
+        with:
+          pr-comment: 'true'
+```
+
+The comment uses the workflow's `GITHUB_TOKEN`, which needs `pull-requests: write`. GitHub gives `pull_request` runs from forks a read-only token, so for those pull requests the Action logs a warning and keeps the review in the job summary and step outputs. A failed comment does not fail the review. Runs for other events, such as `merge_group` or a manual run, skip the comment. [GitHub token permissions](https://docs.github.com/en/actions/tutorials/authenticate-with-github_token)
+
 ### Use suggestions in later workflow steps
 
 The Action exposes review results as step outputs.

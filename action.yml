@@ -26,6 +26,10 @@ inputs:
     description: Emit one success notice with the suggestion count and a pointer to the workflow run Summary
     required: false
     default: 'false'
+  pr-comment:
+    description: Post the review as one pull request comment and update it on later runs; needs pull-requests write permission
+    required: false
+    default: 'false'
   broader:
     description: Fill remaining slots with broader evidence-qualified suggestions
     required: false
@@ -95,6 +99,8 @@ runs:
         WHATELSE_HEAD: ${{ inputs.head }}
         WHATELSE_REQUIRE_FULL_HISTORY: ${{ inputs.require-full-history }}
         WHATELSE_SUMMARY_NOTICE: ${{ inputs.summary-notice }}
+        WHATELSE_PR_COMMENT: ${{ inputs.pr-comment }}
+        WHATELSE_GITHUB_TOKEN: ${{ inputs.pr-comment == 'true' && github.token || '' }}
         WHATELSE_BROADER: ${{ inputs.broader }}
         WHATELSE_BROADER_RANKING: ${{ inputs.broader-ranking }}
         WHATELSE_FOLLOW_RENAMES: ${{ inputs.follow-renames }}
