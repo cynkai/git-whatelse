@@ -42,6 +42,7 @@ COMMENT_EVENTS: Final = frozenset({"pull_request", "pull_request_target"})
 COMMENT_PAGE_LIMIT: Final = 100
 GITHUB_API_TIMEOUT: Final = 30
 PROJECT_URL: Final = "https://github.com/cynkai/git-whatelse"
+COMMIT_ID: Final = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 
 
 class ActionOutputLimitError(ValueError):
@@ -400,24 +401,24 @@ def explain_incomplete_checkout(base: str, *, head: str, use_config: bool) -> No
         shallow = repo.shallow()
     except GitError:
         return
+    target_run = os.environ.get("GITHUB_EVENT_NAME") == "pull_request_target"
     merge_base: str | None = None
     try:
         head_oid = repo.resolve_revision(head) if head else None
+    except GitError:
+        if shallow and not target_run:
+            explain_shallow_checkout()
+        else:
+            explain_missing_head(head, target_run=target_run)
+        return
+    try:
         if shallow:
             merge_base = repo.merge_base(base, head_oid=head_oid)
     except AmbiguousMergeBaseError:
         return
     except GitError:
         if shallow:
-            message = (
-                "This checkout is shallow and Git could not resolve "
-                "the head input or a common ancestor with the base input. "
-                "Set fetch-depth: 0 on actions/checkout for this checkout, "
-                "and verify base names an available "
-                "commit or ref, along with any explicit head input."
-            )
-            print(f"git whatelse action: {message}", file=sys.stderr)
-            annotate_setup_error(message)
+            explain_shallow_checkout()
         return
     try:
         if not repo.partial_clone():
@@ -452,6 +453,39 @@ def explain_incomplete_checkout(base: str, *, head: str, use_config: bool) -> No
         )
         print(f"git whatelse action: {message}", file=sys.stderr)
         annotate_setup_error(message)
+
+
+def explain_shallow_checkout() -> None:
+    message = (
+        "This checkout is shallow and Git could not resolve "
+        "the head input or a common ancestor with the base input. "
+        "Set fetch-depth: 0 on actions/checkout for this checkout, "
+        "and verify base names an available "
+        "commit or ref, along with any explicit head input."
+    )
+    print(f"git whatelse action: {message}", file=sys.stderr)
+    annotate_setup_error(message)
+
+
+def explain_missing_head(head: str, *, target_run: bool) -> None:
+    """Explain how to provide a head commit that the checkout lacks."""
+    if target_run:
+        message = (
+            "pull_request_target runs check out the default branch, so this checkout "
+            "lacks the pull request head. Review pull requests in a pull_request "
+            "workflow, which checks out the pull request."
+        )
+        print(f"git whatelse action: {message}", file=sys.stderr)
+        annotate_setup_error(message)
+        return
+    advice = (
+        "If the head commit exists only on the remote, fetch it in an earlier "
+        "step without checking it out: git fetch --no-tags origin "
+    )
+    # Only a validated commit ID reaches the log; the annotation stays static.
+    target = head if COMMIT_ID.fullmatch(head) else "<commit>"
+    print(f"git whatelse action: {advice}{target}", file=sys.stderr)
+    annotate_setup_error(f"{advice}<commit>")
 
 
 class _NoRedirects(urllib.request.HTTPRedirectHandler):
@@ -619,8 +653,18 @@ def workflow_run_url() -> str | None:
     return f"{url}/actions/runs/{run_id}{suffix}"
 
 
-def pull_request_number() -> int:
-    """Read the pull request number from the event that started the run."""
+@dataclass(frozen=True, slots=True)
+class PullRequestEvent:
+    """The pull request fields that the review and its comment rely on."""
+
+    number: int
+    head_sha: str | None
+    from_fork: bool
+    public: bool
+
+
+def pull_request_event() -> PullRequestEvent:
+    """Read the pull request from the event that started the run."""
     path = os.environ.get("GITHUB_EVENT_PATH", "")
     if not path:
         message = "GITHUB_EVENT_PATH is not set."
@@ -632,11 +676,49 @@ def pull_request_number() -> int:
         message = "The event payload is not valid JSON."
         raise ValueError(message) from error
     pull_request = event.get("pull_request") if isinstance(event, dict) else None
-    number = pull_request.get("number") if isinstance(pull_request, dict) else None
+    if not isinstance(pull_request, dict):
+        pull_request = {}
+    number = pull_request.get("number")
     if not isinstance(number, int) or isinstance(number, bool) or number < 1:
         message = "The event payload has no pull request number."
         raise ValueError(message)
-    return number
+    head = pull_request.get("head")
+    sha = head.get("sha") if isinstance(head, dict) else None
+    base = _repository(pull_request.get("base"))
+    return PullRequestEvent(
+        number,
+        sha if isinstance(sha, str) and COMMIT_ID.fullmatch(sha) else None,
+        _from_fork(pull_request),
+        base.get("private") is False,
+    )
+
+
+def _repository(side: object) -> dict[str, object]:
+    repository = side.get("repo") if isinstance(side, dict) else None
+    return repository if isinstance(repository, dict) else {}
+
+
+def _from_fork(pull_request: dict[str, object]) -> bool:
+    """Tell whether the head branch lives outside the base repository."""
+    base = _repository(pull_request.get("base")).get("id")
+    if not isinstance(base, int) or isinstance(base, bool):
+        return False
+    # A deleted fork leaves the head without a repository.
+    return _repository(pull_request.get("head")).get("id") != base
+
+
+def review_head(event: str) -> str:
+    """Review the pull request head when pull_request_target checks out the base."""
+    head = os.environ.get("WHATELSE_HEAD", "")
+    if head or event != "pull_request_target":
+        return head
+    sha = pull_request_event().head_sha
+    if sha is None:
+        message = (
+            "The event payload has no pull request head commit. Set the head input."
+        )
+        raise ValueError(message)
+    return sha
 
 
 def _http_error_detail(error: urllib.error.HTTPError) -> str:
@@ -673,8 +755,18 @@ def publish_comment(
             file=sys.stderr,
         )
         return
+    from_fork = False
     try:
-        number = pull_request_number()
+        pull_request = pull_request_event()
+        number, from_fork = pull_request.number, pull_request.from_fork
+        if event == "pull_request" and from_fork and pull_request.public:
+            print(
+                "git whatelse action: Skipped the pull request comment. In a public "
+                "repository, GitHub gives pull_request runs from forks a read-only "
+                "token. The review is in the workflow run Summary.",
+                file=sys.stderr,
+            )
+            return
         api = CommentApi(
             os.environ.get("GITHUB_API_URL") or "https://api.github.com",
             os.environ.get("GITHUB_REPOSITORY", ""),
@@ -705,12 +797,18 @@ def publish_comment(
                 file=sys.stderr,
             )
     except urllib.error.HTTPError as error:
-        hint = (
-            " Grant pull-requests: write in the workflow permissions. "
-            "Pull requests from forks receive a read-only token."
-            if error.code in (401, 403, 404)
-            else ""
-        )
+        hint = ""
+        if error.code in (401, 403, 404) and from_fork and event == "pull_request":
+            hint = (
+                " This pull request comes from a fork. Its pull_request runs receive "
+                "a read-only token unless the repository's Actions settings send "
+                "write tokens to workflows from fork pull requests."
+            )
+        elif error.code in (401, 403, 404):
+            hint = (
+                " Grant pull-requests: write in the workflow permissions. "
+                "Pull requests from forks receive a read-only token."
+            )
         detail = _http_error_detail(error)
         _warn_comment(f"GitHub returned HTTP {error.code}.{detail}{hint}")
     except (OSError, ValueError) as error:
@@ -745,7 +843,7 @@ def review_action() -> int:
             f"--repository-url={url}",
             f"--base={base}",
         ]
-        head = os.environ.get("WHATELSE_HEAD", "")
+        head = review_head(os.environ.get("GITHUB_EVENT_NAME", ""))
         if head:
             command.append(f"--head={head}")
         comparison_policy_root = None

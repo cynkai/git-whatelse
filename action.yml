@@ -16,7 +16,7 @@ inputs:
     required: false
     default: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
   head:
-    description: Commit or local ref to review without switching the checkout; empty uses the checkout HEAD. The commit must already be available locally.
+    description: Commit or local ref to review without switching the checkout; empty uses the checkout HEAD, or the pull request head in pull_request_target runs. The commit must already be available locally.
     required: false
   require-full-history:
     description: Fail before publishing results if the selected Git checkout is shallow
