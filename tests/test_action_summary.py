@@ -310,6 +310,9 @@ class ActionSummaryTests(unittest.TestCase):
                 GITHUB_REPOSITORY="example/project",
                 GITHUB_STEP_SUMMARY=str(summary),
                 GITHUB_OUTPUT=str(output),
+                # Git localizes its messages, and macOS can pick the language
+                # from system settings even when no locale variable is set.
+                LC_ALL="C",
             )
 
             for overrides in (
