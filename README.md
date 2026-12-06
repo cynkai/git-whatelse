@@ -609,7 +609,7 @@ In the checkout step, set `ref: ${{ github.event.pull_request.head.sha || github
 
 If the checkout step sets `path: source`, set `working-directory: source` on Git Whatelse. Use the checkout root relative to the workflow workspace. Focus patterns, candidate policy paths and suggested paths are relative to the selected repository. [GitHub checkout path examples](https://github.com/actions/checkout#checkout-multiple-repos-side-by-side)
 
-Set the optional `head` input to review a locally available commit or ref while keeping the runner checkout in place. The Action uses the checkout's HEAD when the input is omitted.
+Set the optional `head` input to review a locally available commit or ref while keeping the runner checkout in place. The Action uses the checkout's HEAD when the input is omitted. A `pull_request_target` run checks out the default branch, so there the Action reviews the pull request head, which must be available locally.
 
 ```yaml
       - uses: cynkai/git-whatelse@v0.65.0
@@ -648,7 +648,7 @@ permissions:
           pr-comment: 'true'
 ```
 
-The comment uses the workflow's `GITHUB_TOKEN`, which needs `pull-requests: write`. GitHub gives `pull_request` runs from forks a read-only token, so for those pull requests the Action logs a warning and keeps the review in the job summary and step outputs. A failed comment does not fail the review. Runs for other events, such as `merge_group` or a manual run, skip the comment. [GitHub token permissions](https://docs.github.com/en/actions/tutorials/authenticate-with-github_token)
+The comment uses the workflow's `GITHUB_TOKEN`, which needs `pull-requests: write`. GitHub gives `pull_request` runs from forks a read-only token, so in a public repository the Action skips the comment for those pull requests and keeps the review in the job summary and step outputs. A private repository's Actions settings can send write tokens to fork pull request workflows, so there the Action still tries. A failed comment logs a warning and does not fail the review. Runs for other events, such as `merge_group` or a manual run, skip the comment. [GitHub token permissions](https://docs.github.com/en/actions/tutorials/authenticate-with-github_token)
 
 ### Use suggestions in later workflow steps
 
