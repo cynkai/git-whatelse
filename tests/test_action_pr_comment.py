@@ -18,8 +18,10 @@ from urllib.parse import parse_qs, urlsplit
 from scripts.action_summary import (
     MAX_COMMENT_LENGTH,
     CommentApi,
+    PullRequestEvent,
     comment_body,
     comment_marker,
+    pull_request_event,
     workflow_run_url,
 )
 from whatelse.analysis import Suggestion
@@ -183,6 +185,7 @@ def action_environment(
         WHATELSE_BASE="HEAD~1",
         WHATELSE_PR_COMMENT="true",
         WHATELSE_GITHUB_TOKEN=TOKEN,
+        GITHUB_ACTIONS="true",
         GITHUB_API_URL=api_url,
         GITHUB_EVENT_NAME="pull_request",
         GITHUB_EVENT_PATH=str(event),
@@ -197,6 +200,24 @@ def action_environment(
     )
     env.update(overrides)
     return env
+
+
+def write_event(directory: Path, pull_request: dict[str, Any]) -> Path:
+    """Save a pull request event payload apart from the default one."""
+    event = directory / "pull-request-event.json"
+    event.write_text(json.dumps({"pull_request": pull_request}), "utf-8")
+    return event
+
+
+def git(root: Path, *args: str) -> str:
+    return subprocess.check_output(
+        ["git", *args], cwd=root, env=demo_environment(), text=True
+    ).strip()
+
+
+def step_outputs(directory: Path) -> dict[str, str]:
+    lines = (directory / "output.txt").read_text("utf-8").splitlines()
+    return dict(line.split("=", 1) for line in lines)
 
 
 def run_action(root: Path, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
@@ -417,6 +438,270 @@ class PullRequestCommentTests(unittest.TestCase):
             self.assertIn("pr-comment input must be true or false", result.stderr)
             self.assertFalse((Path(temporary) / "summary.md").exists())
             self.assertEqual(github.requests, [])
+
+
+def fork_event(
+    directory: Path, head: str, *, head_repo: object, private: bool | None
+) -> Path:
+    """Describe a pull request whose head may live in another repository."""
+    base: dict[str, Any] = {"sha": "b" * 40, "repo": {"id": 1}}
+    if private is not None:
+        base["repo"]["private"] = private
+    return write_event(
+        directory,
+        {"number": NUMBER, "head": {"sha": head, "repo": head_repo}, "base": base},
+    )
+
+
+class PullRequestTargetTests(unittest.TestCase):
+    def test_reviews_the_pull_request_head_instead_of_the_base_checkout(self) -> None:
+        # Given a base branch checkout that also has the pull request head commit.
+        with committed_demo() as root, TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            head = git(root, "rev-parse", "HEAD")
+            base = git(root, "rev-parse", "HEAD~1")
+            git(root, "checkout", "-q", "--detach", base)
+            with FakeGitHub() as github:
+                env = action_environment(
+                    directory,
+                    github.url,
+                    GITHUB_EVENT_NAME="pull_request_target",
+                    WHATELSE_BASE=base,
+                )
+                env["GITHUB_EVENT_PATH"] = str(
+                    fork_event(directory, head, head_repo={"id": 2}, private=False)
+                )
+                # When the Action runs without a head input.
+                result = run_action(root, env)
+            # Then it reviews and comments on the head, leaving the checkout alone.
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(github.methods(), ["GET", "POST"])
+            self.assertIn(code("tests/test_parser.py"), github.comments[0]["body"])
+            outputs = step_outputs(directory)
+            self.assertEqual(outputs["suggestion-count"], "1")
+            provenance = json.loads(outputs["review-provenance"])
+            self.assertEqual(provenance["reviewed_head"], head)
+            self.assertEqual(provenance["review_base"], base)
+            self.assertEqual(git(root, "rev-parse", "HEAD"), base)
+
+    def test_points_to_a_pull_request_workflow_when_the_head_is_missing(self) -> None:
+        # Given complete and shallow base checkouts without the pull request head.
+        with committed_demo() as root, TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            shallow = directory / "shallow"
+            subprocess.run(
+                ["git", "clone", "-q", "--depth=1", root.as_uri(), str(shallow)],
+                env=demo_environment(),
+                check=True,
+            )
+            for checkout in (root, shallow):
+                with self.subTest(shallow=checkout == shallow):
+                    with FakeGitHub() as github:
+                        env = action_environment(
+                            directory,
+                            github.url,
+                            GITHUB_EVENT_NAME="pull_request_target",
+                            WHATELSE_BASE="HEAD",
+                        )
+                        env["GITHUB_EVENT_PATH"] = str(
+                            write_event(
+                                directory, {"number": NUMBER, "head": {"sha": "1" * 40}}
+                            )
+                        )
+                        # When the Action starts the review.
+                        result = run_action(checkout, env)
+                    # Then it points to the safer setup and publishes nothing.
+                    self.assertEqual(result.returncode, 2)
+                    self.assertIn(
+                        "pull_request_target runs check out the default", result.stderr
+                    )
+                    self.assertIn("in a pull_request workflow", result.stderr)
+                    (annotation,) = result.stdout.splitlines()
+                    self.assertTrue(
+                        annotation.startswith("::error title=Git Whatelse::")
+                    )
+                    self.assertIn("in a pull_request workflow", annotation)
+                    for output in (result.stderr, result.stdout):
+                        self.assertNotIn("git fetch", output)
+                        self.assertNotIn("fetch-depth", output)
+                    self.assertFalse((directory / "summary.md").exists())
+                    self.assertFalse((directory / "output.txt").exists())
+                    self.assertEqual(github.requests, [])
+
+    def test_needs_a_head_commit_from_the_event_or_the_input(self) -> None:
+        # Given pull_request_target payloads without a usable head commit.
+        with committed_demo() as root, TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            head = git(root, "rev-parse", "HEAD")
+            env = action_environment(
+                directory,
+                "http://unused.invalid",
+                GITHUB_EVENT_NAME="pull_request_target",
+                WHATELSE_PR_COMMENT="false",
+            )
+            for payload in (
+                {},
+                {"head": None},
+                {"head": {"sha": "HEAD"}},
+                {"head": {"sha": head[:39]}},
+                {"head": {"sha": f"{head}\n"}},
+                {"head": {"sha": f"--output={head}"}},
+            ):
+                with self.subTest(payload=payload):
+                    env["GITHUB_EVENT_PATH"] = str(
+                        write_event(directory, {"number": NUMBER, **payload})
+                    )
+                    # When the Action runs with and without a head input.
+                    missing = run_action(root, env)
+                    explicit = run_action(root, {**env, "WHATELSE_HEAD": head})
+                    # Then only the explicit head input lets the review run.
+                    self.assertEqual(missing.returncode, 2)
+                    self.assertIn("no pull request head commit", missing.stderr)
+                    self.assertEqual(explicit.returncode, 0, explicit.stderr)
+                    self.assertEqual(
+                        json.loads(step_outputs(directory)["review-provenance"])[
+                            "reviewed_head"
+                        ],
+                        head,
+                    )
+
+    def test_explains_how_to_fetch_a_missing_explicit_head(self) -> None:
+        # Given a pull_request run whose explicit head was never fetched.
+        with committed_demo() as root, TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            env = action_environment(
+                directory, "http://unused.invalid", WHATELSE_HEAD="2" * 40
+            )
+            # When the Action starts the review.
+            result = run_action(root, env)
+            # Then the log names that commit and the annotation stays static.
+            self.assertEqual(result.returncode, 2)
+            self.assertIn(f"git fetch --no-tags origin {'2' * 40}", result.stderr)
+            self.assertEqual(
+                result.stdout.splitlines(),
+                [
+                    "::error title=Git Whatelse::If the head commit exists only on "
+                    "the remote, fetch it in an earlier step without checking it "
+                    "out: git fetch --no-tags origin <commit>"
+                ],
+            )
+            self.assertFalse((directory / "summary.md").exists())
+
+
+class ForkPullRequestTests(unittest.TestCase):
+    def test_skips_comments_that_a_public_fork_token_cannot_write(self) -> None:
+        # Given fork, deleted fork and same-repository pull requests.
+        with committed_demo() as root, TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            head = git(root, "rev-parse", "HEAD")
+            cases = (
+                ("pull_request", {"id": 2}, False, True),
+                ("pull_request", None, False, True),
+                ("pull_request", {"id": 1}, False, False),
+                ("pull_request", {"id": 2}, None, False),
+                ("pull_request_target", {"id": 2}, False, False),
+            )
+            for event, head_repo, private, skipped in cases:
+                with self.subTest(event=event, head_repo=head_repo, private=private):
+                    with FakeGitHub() as github:
+                        env = action_environment(
+                            directory, github.url, GITHUB_EVENT_NAME=event
+                        )
+                        env["GITHUB_EVENT_PATH"] = str(
+                            fork_event(
+                                directory, head, head_repo=head_repo, private=private
+                            )
+                        )
+                        # When the Action finishes a review with suggestions.
+                        result = run_action(root, env)
+                    # Then only public fork runs skip the API without a warning.
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stdout, "")
+                    self.assertEqual(
+                        github.methods(), [] if skipped else ["GET", "POST"]
+                    )
+                    self.assertEqual(
+                        "read-only token" in result.stderr, skipped, result.stderr
+                    )
+                    self.assertIn(
+                        "suggestion-count=1", (directory / "output.txt").read_text()
+                    )
+
+    def test_refused_private_fork_comments_name_the_write_token_setting(self) -> None:
+        # Given refused comments for private fork and same-repository heads.
+        with committed_demo() as root, TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            head = git(root, "rev-parse", "HEAD")
+            for head_repo, fork in (({"id": 2}, True), ({"id": 1}, False)):
+                with self.subTest(fork=fork):
+                    with FakeGitHub(failures={"POST": 403}) as github:
+                        env = action_environment(directory, github.url)
+                        env["GITHUB_EVENT_PATH"] = str(
+                            fork_event(
+                                directory, head, head_repo=head_repo, private=True
+                            )
+                        )
+                        # When the Action tries to comment.
+                        result = run_action(root, env)
+                    # Then forks get the settings hint instead of a permission fix.
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(github.methods(), ["GET", "POST"])
+                    (warning,) = result.stdout.splitlines()
+                    self.assertTrue(
+                        warning.startswith("::warning title=Git Whatelse::")
+                    )
+                    self.assertEqual("comes from a fork" in warning, fork)
+                    self.assertEqual(
+                        "send write tokens to workflows from fork" in warning, fork
+                    )
+                    self.assertEqual("pull-requests: write" in warning, not fork)
+
+    def test_reads_the_head_commit_and_repositories_from_the_event(self) -> None:
+        head = "c" * 40
+        cases = (
+            ({"head": {"sha": head}}, PullRequestEvent(NUMBER, head, False, False)),
+            (
+                {"head": {"sha": "d" * 64}},
+                PullRequestEvent(NUMBER, "d" * 64, False, False),
+            ),
+            (
+                {"head": {"sha": head.upper()}},
+                PullRequestEvent(NUMBER, None, False, False),
+            ),
+            (
+                {"head": {"repo": {"id": 5}}, "base": {"repo": {"id": 5}}},
+                PullRequestEvent(NUMBER, None, False, False),
+            ),
+            (
+                {
+                    "head": {"repo": {"id": 6}},
+                    "base": {"repo": {"id": 5, "private": False}},
+                },
+                PullRequestEvent(NUMBER, None, True, True),
+            ),
+            (
+                {"head": {"repo": None}, "base": {"repo": {"id": 5, "private": True}}},
+                PullRequestEvent(NUMBER, None, True, False),
+            ),
+            (
+                {"head": {"repo": {"id": 6}}, "base": {"repo": {"id": True}}},
+                PullRequestEvent(NUMBER, None, False, False),
+            ),
+            (
+                {"base": {"repo": {"private": 0}}},
+                PullRequestEvent(NUMBER, None, False, False),
+            ),
+            (
+                {"head": {"repo": {"id": 6}}},
+                PullRequestEvent(NUMBER, None, False, False),
+            ),
+        )
+        with TemporaryDirectory() as temporary:
+            for fields, expected in cases:
+                with self.subTest(fields=fields):
+                    event = write_event(Path(temporary), {"number": NUMBER, **fields})
+                    with patch.dict(os.environ, {"GITHUB_EVENT_PATH": str(event)}):
+                        self.assertEqual(pull_request_event(), expected)
 
 
 class CommentApiTests(unittest.TestCase):
