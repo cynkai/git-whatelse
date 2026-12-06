@@ -634,7 +634,7 @@ The job summary shows the baseline and the added, removed or reordered suggestio
 
 ### Comment on the pull request
 
-Set `pr-comment: 'true'` to post the review in the pull request conversation. Each workflow job keeps one comment and edits it on later runs, so the conversation shows the latest result. Git Whatelse steps in the same job share that comment unless they set different `working-directory` values. The Action creates the comment when the review has suggestions or a compared policy changes them. After that, every run updates the comment, including a run with no suggestions.
+Set `pr-comment: 'true'` to post the review in the pull request conversation. Each workflow job keeps one comment and edits it on later runs, so the conversation shows the latest result. A run that finishes after the pull request received newer commits leaves the comment to the run for the newer head. Git Whatelse steps in the same job share that comment unless they set different `working-directory` values. The Action creates the comment when the review has suggestions or a compared policy changes them. After that, every run updates the comment, including a run with no suggestions.
 
 ```yaml
 permissions:
