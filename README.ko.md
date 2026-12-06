@@ -89,6 +89,8 @@ PR을 열기 전에 써보려면 기본 브랜치에 시작용 워크플로를 �
 
 러너의 체크아웃은 유지하면서 로컬에 이미 있는 다른 커밋이나 참조를 검토하려면 Action의 `head` 입력을 지정합니다. 생략하면 체크아웃의 `HEAD`를 사용합니다.
 
+PR 대화에서 바로 결과를 보려면 Action에 `pr-comment: 'true'`를 지정하고 워크플로 `permissions`에 `pull-requests: write`를 추가합니다. 작업마다 댓글 하나를 만들고 이후 실행에서는 같은 댓글을 수정합니다. 추천이 있거나 비교한 정책이 추천을 바꿀 때 댓글을 만들고, 그 뒤에는 추천이 없어진 결과까지 매 실행마다 반영합니다. 포크에서 연 PR은 GitHub가 읽기 전용 토큰을 주므로 경고만 남기고, 결과는 작업 요약과 단계 출력에서 확인할 수 있습니다. 댓글을 쓰지 못해도 검토는 실패하지 않습니다. [설정 예시](README.md#comment-on-the-pull-request)
+
 Action의 `suggestion-count`는 추천 개수를 제공합니다. `suggested-paths`는 추천 경로를 순위대로 담은 JSON 배열입니다. 후속 단계에서 추천이 있을 때만 작업을 실행하거나 배열을 읽어 추가 검토에 사용할 수 있습니다. 추천이 없으면 `0`과 `[]`입니다. [후속 단계 예시](README.md#use-suggestions-in-later-workflow-steps)
 
 `review-provenance`는 비교 기준 `review_base`, 검토한 커밋 `reviewed_head`, 이력을 조회한 병합 기준점 `history_tip`의 전체 커밋 ID와 얕은 체크아웃 여부 `shallow`를 JSON으로 제공합니다. 후속 단계에서 추천 결과를 정확한 커밋과 연결할 수 있습니다.

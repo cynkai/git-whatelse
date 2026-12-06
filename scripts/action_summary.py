@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
 import sys
+import urllib.error
+import urllib.request
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager, suppress
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from pathlib import Path, PureWindowsPath
 from typing import BinaryIO, Final
 from urllib.parse import urlsplit
@@ -33,6 +36,12 @@ from whatelse.review_markdown import (
 MAX_STEP_SUMMARY_BYTES: Final = 1024 * 1024
 MAX_ACTION_OUTPUT_BYTES: Final = 1024 * 1024
 SUMMARY_PREVIEW_LIMIT: Final = 5
+# GitHub rejects issue comment bodies longer than 65,536 characters.
+MAX_COMMENT_LENGTH: Final = 65536
+COMMENT_EVENTS: Final = frozenset({"pull_request", "pull_request_target"})
+COMMENT_PAGE_LIMIT: Final = 100
+GITHUB_API_TIMEOUT: Final = 30
+PROJECT_URL: Final = "https://github.com/cynkai/git-whatelse"
 
 
 class ActionOutputLimitError(ValueError):
@@ -196,9 +205,24 @@ def _append_step_summary(
     notice_markdown = heading + notice + "\n"
     if has_outputs:
         notice_markdown += "\nStep outputs retain the ranked paths, policy differences, and review provenance.\n"
+    lines = [notice_markdown, *_preview_lines(review, candidates)]
+    preview = ("\n".join(lines) + "\n").encode("utf-8")
+    if len(preview) <= available:
+        summary.write(preview)
+        return True
+    elif len(notice_bytes := notice_markdown.encode("utf-8")) <= available:
+        summary.write(notice_bytes)
+        return True
+    return False
+
+
+def _preview_lines(
+    review: Review, candidates: tuple[CandidateReview, ...]
+) -> list[str]:
+    """List the top-ranked paths and policy differences without their evidence."""
     suggestion_count = len(review.suggestions)
     noun = "suggestion" if suggestion_count == 1 else "suggestions"
-    lines = [notice_markdown, f"Baseline ranked {suggestion_count} {noun}.", ""]
+    lines = [f"Baseline ranked {suggestion_count} {noun}.", ""]
     lines.extend(
         f"{position}. {code(item.path)}"
         for position, item in enumerate(review.suggestions[:SUMMARY_PREVIEW_LIMIT], 1)
@@ -226,14 +250,7 @@ def _append_step_summary(
             + (f", tier changes {len(item.tier_changes)}" if item.tier_changes else "")
             for item in candidates[:SUMMARY_PREVIEW_LIMIT]
         )
-    preview = ("\n".join(lines) + "\n").encode("utf-8")
-    if len(preview) <= available:
-        summary.write(preview)
-        return True
-    elif len(notice_bytes := notice_markdown.encode("utf-8")) <= available:
-        summary.write(notice_bytes)
-        return True
-    return False
+    return lines
 
 
 def input_strings(value: str, name: str, *, items: str = "strings") -> list[str]:
@@ -422,11 +439,278 @@ def explain_incomplete_checkout(base: str, *, head: str, use_config: bool) -> No
         )
 
 
+class _NoRedirects(urllib.request.HTTPRedirectHandler):
+    """Keep the token on the configured API host by refusing redirects."""
+
+    def redirect_request(self, *args: object) -> None:
+        return None
+
+
+@dataclass(frozen=True, slots=True)
+class IssueComment:
+    id: int
+    body: str
+
+
+class CommentApi:
+    """Read and write pull request comments through the GitHub REST API."""
+
+    def __init__(self, api_url: str, repository: str, token: str) -> None:
+        parts = urlsplit(api_url)
+        if (
+            parts.scheme not in ("http", "https")
+            or not parts.netloc
+            or parts.query
+            or parts.fragment
+        ):
+            message = "GITHUB_API_URL must be an HTTP or HTTPS URL."
+            raise ValueError(message)
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository) or any(
+            part in (".", "..") for part in repository.split("/")
+        ):
+            message = "GITHUB_REPOSITORY must name an owner/repository."
+            raise ValueError(message)
+        if not token:
+            message = "No GitHub token is available."
+            raise ValueError(message)
+        self._origin = (parts.scheme, parts.netloc)
+        self._repository = f"{api_url.rstrip('/')}/repos/{repository}"
+        self._token = token
+        self._opener = urllib.request.build_opener(_NoRedirects)
+
+    def _request(
+        self, method: str, url: str, body: str | None = None
+    ) -> tuple[object, str]:
+        data = None if body is None else json.dumps({"body": body}).encode("utf-8")
+        request = urllib.request.Request(url, data=data, method=method)
+        request.add_header("Accept", "application/vnd.github+json")
+        request.add_header("Authorization", f"Bearer {self._token}")
+        request.add_header("User-Agent", "git-whatelse-action")
+        request.add_header("X-GitHub-Api-Version", "2022-11-28")
+        if data is not None:
+            request.add_header("Content-Type", "application/json")
+        with self._opener.open(request, timeout=GITHUB_API_TIMEOUT) as response:
+            content = response.read()
+            link = response.headers.get("Link", "")
+        try:
+            return (json.loads(content) if content else None), link
+        except (ValueError, RecursionError) as error:
+            message = "GitHub returned a response that is not JSON."
+            raise ValueError(message) from error
+
+    def find(self, number: int, marker: str) -> IssueComment | None:
+        """Return the first comment the workflow bot wrote with this marker."""
+        url = f"{self._repository}/issues/{number}/comments?per_page=100"
+        for _ in range(COMMENT_PAGE_LIMIT):
+            comments, link = self._request("GET", url)
+            if not isinstance(comments, list):
+                message = "GitHub returned an unexpected comment list."
+                raise ValueError(message)
+            for comment in comments:
+                if _is_marked_bot_comment(comment, marker):
+                    return IssueComment(comment["id"], comment["body"])
+            following = self._next_page(link)
+            if following is None:
+                return None
+            url = following
+        message = f"Stopped after {COMMENT_PAGE_LIMIT} pages of pull request comments."
+        raise ValueError(message)
+
+    def _next_page(self, link: str) -> str | None:
+        for target, relations in re.findall(r'<([^>]*)>\s*;\s*rel="([^"]*)"', link):
+            if "next" in relations.split():
+                parts = urlsplit(target)
+                if (parts.scheme, parts.netloc) != self._origin:
+                    message = "GitHub linked the next comment page on another host."
+                    raise ValueError(message)
+                return target
+        return None
+
+    def create(self, number: int, body: str) -> None:
+        self._request("POST", f"{self._repository}/issues/{number}/comments", body)
+
+    def update(self, comment_id: int, body: str) -> None:
+        self._request("PATCH", f"{self._repository}/issues/comments/{comment_id}", body)
+
+
+def _is_marked_bot_comment(comment: object, marker: str) -> bool:
+    """Skip people's comments, so quoting the marker cannot redirect updates."""
+    if not isinstance(comment, dict):
+        return False
+    user, body, comment_id = (comment.get(key) for key in ("user", "body", "id"))
+    return (
+        isinstance(user, dict)
+        and user.get("type") == "Bot"
+        and isinstance(body, str)
+        and body.startswith(marker)
+        and isinstance(comment_id, int)
+        and not isinstance(comment_id, bool)
+    )
+
+
+def comment_marker() -> str:
+    """Identify one workflow job's comment across runs on a pull request."""
+    names = ("GITHUB_WORKFLOW", "GITHUB_JOB", "WHATELSE_WORKING_DIRECTORY")
+    identity = "\0".join(os.environ.get(name, "") for name in names)
+    digest = hashlib.sha256(identity.encode("utf-8", "surrogateescape")).hexdigest()
+    return f"<!-- git-whatelse:pr-comment:{digest[:16]} -->"
+
+
+def comment_body(
+    marker: str,
+    markdown: str,
+    review: Review,
+    candidates: tuple[CandidateReview, ...],
+    run_url: str | None,
+) -> str:
+    """Fit the report into one comment, falling back to its ranked paths."""
+    footer = f"\n<sub>Posted by [Git Whatelse]({PROJECT_URL})" + (
+        f" from [this workflow run]({run_url}).</sub>\n"
+        if run_url is not None
+        else ".</sub>\n"
+    )
+    too_long = [
+        "### Git Whatelse",
+        "",
+        "The full report is too long for a pull request comment. "
+        "Open the workflow run Summary for the evidence.",
+        "",
+    ]
+    preview = "\n".join([*too_long, *_preview_lines(review, candidates)]) + "\n"
+    count = len(review.suggestions)
+    noun = "suggestion" if count == 1 else "suggestions"
+    minimal = "\n".join([*too_long, f"Baseline ranked {count} {noun}."]) + "\n"
+    for content in (markdown, preview):
+        body = f"{marker}\n{content.rstrip()}\n{footer}"
+        if len(body.encode("utf-16-le")) // 2 <= MAX_COMMENT_LENGTH:
+            return body
+    return f"{marker}\n{minimal}{footer}"
+
+
+def workflow_run_url() -> str | None:
+    """Link the run that produced the comment, when the runner identifies it."""
+    run_id = os.environ.get("GITHUB_RUN_ID", "")
+    if not re.fullmatch(r"[0-9]+", run_id):
+        return None
+    try:
+        url = repository_url(
+            os.environ.get("GITHUB_SERVER_URL", ""),
+            os.environ.get("GITHUB_REPOSITORY", ""),
+        )
+    except ValueError:
+        return None
+    attempt = os.environ.get("GITHUB_RUN_ATTEMPT", "")
+    suffix = f"/attempts/{attempt}" if re.fullmatch(r"[1-9][0-9]*", attempt) else ""
+    return f"{url}/actions/runs/{run_id}{suffix}"
+
+
+def pull_request_number() -> int:
+    """Read the pull request number from the event that started the run."""
+    path = os.environ.get("GITHUB_EVENT_PATH", "")
+    if not path:
+        message = "GITHUB_EVENT_PATH is not set."
+        raise ValueError(message)
+    try:
+        with Path(path).open("rb") as stream:
+            event = json.load(stream)
+    except (ValueError, RecursionError) as error:
+        message = "The event payload is not valid JSON."
+        raise ValueError(message) from error
+    pull_request = event.get("pull_request") if isinstance(event, dict) else None
+    number = pull_request.get("number") if isinstance(pull_request, dict) else None
+    if not isinstance(number, int) or isinstance(number, bool) or number < 1:
+        message = "The event payload has no pull request number."
+        raise ValueError(message)
+    return number
+
+
+def _http_error_detail(error: urllib.error.HTTPError) -> str:
+    """Quote GitHub's short error message, such as a locked conversation."""
+    try:
+        payload = json.loads(error.read(65536) or b"null")
+    except (OSError, ValueError, RecursionError):
+        return ""
+    message = payload.get("message") if isinstance(payload, dict) else None
+    if not isinstance(message, str):
+        return ""
+    visible = "".join(char for char in message if char.isprintable())[:200].strip()
+    return f" GitHub said: {visible.rstrip('.')}." if visible else ""
+
+
+def _warn_comment(reason: str) -> None:
+    message = (
+        f"Could not post the pull request comment. {reason} "
+        "The review is still in the workflow run Summary."
+    )
+    escaped = message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+    print(f"::warning title=Git Whatelse::{escaped}")
+
+
+def publish_comment(
+    markdown: str, review: Review, candidates: tuple[CandidateReview, ...]
+) -> None:
+    """Create or refresh this job's comment without failing a finished review."""
+    event = os.environ.get("GITHUB_EVENT_NAME", "")
+    if event not in COMMENT_EVENTS:
+        print(
+            "git whatelse action: pr-comment applies to pull_request events. "
+            f"Skipped the comment for {event or 'this run'}.",
+            file=sys.stderr,
+        )
+        return
+    try:
+        number = pull_request_number()
+        api = CommentApi(
+            os.environ.get("GITHUB_API_URL") or "https://api.github.com",
+            os.environ.get("GITHUB_REPOSITORY", ""),
+            os.environ.get("WHATELSE_GITHUB_TOKEN", ""),
+        )
+        marker = comment_marker()
+        existing = api.find(number, marker)
+        body = comment_body(marker, markdown, review, candidates, workflow_run_url())
+        if existing is None:
+            if not review.suggestions and not any(
+                item.added or item.removed or item.rank_changes for item in candidates
+            ):
+                print(
+                    "git whatelse action: No suggestions to report. "
+                    "Skipped creating a pull request comment.",
+                    file=sys.stderr,
+                )
+                return
+            api.create(number, body)
+            print(
+                f"git whatelse action: Commented on pull request #{number}.",
+                file=sys.stderr,
+            )
+        elif existing.body.replace("\r\n", "\n") != body:
+            api.update(existing.id, body)
+            print(
+                f"git whatelse action: Updated the comment on pull request #{number}.",
+                file=sys.stderr,
+            )
+    except urllib.error.HTTPError as error:
+        hint = (
+            " Grant pull-requests: write in the workflow permissions. "
+            "Pull requests from forks receive a read-only token."
+            if error.code in (401, 403, 404)
+            else ""
+        )
+        detail = _http_error_detail(error)
+        _warn_comment(f"GitHub returned HTTP {error.code}.{detail}{hint}")
+    except (OSError, ValueError) as error:
+        _warn_comment(str(error))
+
+
 def review_action() -> int:
     try:
         summary_notice = os.environ.get("WHATELSE_SUMMARY_NOTICE", "")
         if summary_notice not in ("", "true", "false"):
             message = "The summary-notice input must be true or false."
+            raise ValueError(message)
+        pr_comment = os.environ.get("WHATELSE_PR_COMMENT", "")
+        if pr_comment not in ("", "true", "false"):
+            message = "The pr-comment input must be true or false."
             raise ValueError(message)
         base = os.environ.get("WHATELSE_BASE", "")
         if not base:
@@ -514,16 +798,28 @@ def review_action() -> int:
                 "to use require-full-history."
             )
             raise ValueError(message)
+        published: list[tuple[str, Review, tuple[CandidateReview, ...]]] = []
+
+        def write_review(markdown: str, review: Review) -> None:
+            append_review(markdown, review)
+            published.append((markdown, review, ()))
+
+        def write_comparison(markdown: str, comparison: ReviewComparison) -> None:
+            append_comparison(markdown, comparison)
+            published.append((markdown, comparison.baseline, comparison.candidates))
+
         status = cli_main(
             command,
-            markdown_writer=append_review,
-            comparison_writer=append_comparison,
+            markdown_writer=write_review,
+            comparison_writer=write_comparison,
             comparison_policy_root=comparison_policy_root,
         )
         if status == 2:
             explain_incomplete_checkout(
                 base, head=head, use_config=use_config != "false"
             )
+        elif status == 0 and pr_comment == "true" and published:
+            publish_comment(*published[-1])
         return status
     except (OSError, ValueError, KeyError, GitError) as error:
         print(f"git whatelse action: {str(error)!a}", file=sys.stderr)
