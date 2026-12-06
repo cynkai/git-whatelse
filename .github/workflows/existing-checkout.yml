@@ -1,0 +1,49 @@
+name: Verify existing CI checkout
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: cynkai/git-whatelse@v0.65.0
+        id: whatelse
+        with:
+          head: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
+          require-full-history: 'true'
+          summary-notice: 'true'
+      - name: Confirm the merge checkout and distinct reviewed head
+        env:
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PROVENANCE: ${{ steps.whatelse.outputs.review-provenance }}
+          SUGGESTIONS: ${{ steps.whatelse.outputs.suggested-paths }}
+        shell: python
+        run: |
+          import json
+          import os
+          import subprocess
+
+          def git(*args):
+              return subprocess.check_output(("git", *args), text=True).strip()
+
+          checkout = git("rev-parse", "HEAD")
+          topic, base = os.environ["PR_HEAD"], os.environ["PR_BASE"]
+          assert checkout == os.environ["GITHUB_SHA"]
+          assert checkout not in (topic, base)
+          assert git("rev-parse", "HEAD^1") == base
+          assert git("rev-parse", "HEAD^2") == topic
+          provenance = json.loads(os.environ["PROVENANCE"])
+          assert provenance == {
+              "reviewed_head": topic,
+              "review_base": base,
+              "history_tip": git("merge-base", base, topic),
+              "shallow": False,
+          }, provenance
+          assert "tests/test_action_summary.py" in json.loads(os.environ["SUGGESTIONS"])
+          assert not git("status", "--porcelain")
+          print("CI kept the merge checkout; Git Whatelse reviewed the exact PR head.")

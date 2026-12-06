@@ -1,0 +1,34 @@
+name: Verify Marketplace setup diagnostics
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  checkout-missing-before:
+    name: v0.64.0 without checkout
+    runs-on: ubuntu-latest
+    steps:
+      - uses: cynkai/git-whatelse@v0.64.0
+        with:
+          require-full-history: 'true'
+          summary-notice: 'true'
+  checkout-missing-after:
+    name: v0.65.0 without checkout
+    runs-on: ubuntu-latest
+    steps:
+      - uses: cynkai/git-whatelse@v0.65.0
+        with:
+          require-full-history: 'true'
+          summary-notice: 'true'
+  shallow-checkout:
+    name: v0.65.0 with shallow checkout
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: cynkai/git-whatelse@v0.65.0
+        with:
+          require-full-history: 'true'
+          summary-notice: 'true'

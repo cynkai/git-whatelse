@@ -1,0 +1,35 @@
+name: Check companion files
+
+on:
+  pull_request:
+  merge_group:
+    types: [checks_requested]
+  workflow_dispatch:
+    inputs:
+      base:
+        description: "Base ref or commit (leave blank to use the default branch)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  review:
+    name: Review companion files
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the reviewed commit
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Review companion files
+        uses: cynkai/git-whatelse@v0.65.0
+        with:
+          base: >-
+            ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha
+                || inputs.base || format('refs/remotes/origin/{0}', github.event.repository.default_branch) }}
+          require-full-history: 'true'
+          summary-notice: 'true'
