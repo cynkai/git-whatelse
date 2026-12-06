@@ -324,7 +324,7 @@ summary:hover { color: var(--green); }
   font-weight: 700;
 }
 
-#copy-command {
+.quick-start-actions button {
   min-block-size: calc(var(--u) * 11);
   padding-inline: calc(var(--u) * 4);
   border: 0;
@@ -336,7 +336,12 @@ summary:hover { color: var(--green); }
   cursor: pointer;
 }
 
-#copy-command:hover { background: var(--action-hover); }
+.quick-start-actions button:hover { background: var(--action-hover); }
+
+#quick-start-workflow {
+  margin-block-start: calc(var(--u) * 2);
+  field-sizing: fixed;
+}
 
 .copy-status { font-size: var(--small); }
 .copy-status:empty { margin-block-start: calc(var(--u) * -3); }

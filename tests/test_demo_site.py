@@ -1,11 +1,14 @@
 """Verify the browser demo receives the actual three CLI outcomes."""
 
 import json
+import re
 import unittest
+from html import unescape
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
-from scripts.build_demo_site import build_site
+from scripts.build_demo_site import ROOT, build_site
 from whatelse import __version__
 
 
@@ -28,6 +31,21 @@ class DemoSiteTests(unittest.TestCase):
             html,
         )
         self.assertNotIn("__GIT_WHATELSE_VERSION__", html)
+        self.assertNotIn("__GIT_WHATELSE_WORKFLOW__", html)
+        workflow = re.search(
+            r'<textarea id="quick-start-workflow"[^>]*>(.*?)</textarea>',
+            html,
+            re.DOTALL,
+        )
+        assert workflow is not None
+        source = (ROOT / "examples" / "companion-files.yml").read_text(encoding="utf-8")
+        self.assertEqual(unescape(workflow.group(1)), source)
+        self.assertIn(f"uses: cynkai/git-whatelse@v{__version__}\n", source)
+        self.assertIn('<details id="workflow-source">', html)
+        self.assertIn(
+            '<label for="quick-start-workflow">Complete workflow YAML</label>', html
+        )
+        self.assertIn('<button id="copy-workflow" type="button" hidden>', html)
         self.assertTrue(preview.startswith(b"\x89PNG\r\n\x1a\n"))
         self.assertEqual(data["tool_version"], __version__)
         scenarios = data["scenarios"]
@@ -56,6 +74,38 @@ class DemoSiteTests(unittest.TestCase):
         self.assertEqual(strict["status"], "below_threshold")
         self.assertLess(strict["suggestion"]["confidence"], strict["min_confidence"])
         self.assertEqual(strict["evidence"], parser_only["evidence"])
+
+    def test_workflow_text_is_html_safe_and_preserved_verbatim(self) -> None:
+        source = (
+            "name: '<workflow> & review'\n"
+            "run: echo '${{ inputs.base }}'\n"
+            "# </textarea><script>alert('injected')</script>\n"
+            "# __GIT_WHATELSE_VERSION__ __GIT_WHATELSE_WORKFLOW__\n"
+        )
+        read_text = Path.read_text
+
+        def read_source(path: Path, encoding: str | None = None) -> str:
+            if path == ROOT / "examples" / "companion-files.yml":
+                return source
+            return read_text(path, encoding=encoding)
+
+        with (
+            TemporaryDirectory() as temporary,
+            patch.object(Path, "read_text", autospec=True, side_effect=read_source),
+        ):
+            output = Path(temporary) / "site"
+            build_site(output)
+            html = (output / "index.html").read_text(encoding="utf-8")
+
+        workflow = re.search(
+            r'<textarea id="quick-start-workflow"[^>]*>(.*?)</textarea>',
+            html,
+            re.DOTALL,
+        )
+        assert workflow is not None
+        self.assertEqual(unescape(workflow.group(1)), source)
+        self.assertNotIn("<script>alert", html)
+        self.assertIn("&lt;workflow&gt; &amp; review", html)
 
 
 if __name__ == "__main__":

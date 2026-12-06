@@ -402,6 +402,82 @@ class ActionSummaryTests(unittest.TestCase):
                     self.assertEqual(index.read_bytes(), starting_index)
                     self.assertEqual((root / "README.md").read_text(), "Pending work\n")
 
+    def test_explicit_head_reviews_topic_from_a_synthetic_merge_checkout(self) -> None:
+        # Given diverged base/topic commits and a detached synthetic merge checkout.
+        with demo_repository() as root, TemporaryDirectory() as temporary:
+            env = demo_environment()
+
+            def git(*args: str) -> str:
+                return subprocess.check_output(
+                    ["git", *args], cwd=root, env=env, text=True
+                ).strip()
+
+            history_tip = git("rev-parse", "HEAD")
+            evidence = git("log", "-1", "--format=%H", "--", "tests/test_parser.py")
+            git("switch", "-qc", "topic")
+            git("commit", "-qm", "Edit parser")
+            topic = git("rev-parse", "HEAD")
+            git("switch", "-q", "main")
+            (root / "README.md").write_text("Advance base documentation\n")
+            git("commit", "-qam", "Advance base documentation")
+            base = git("rev-parse", "HEAD")
+            git("merge", "--no-ff", "-qm", "Synthetic pull request merge", topic)
+            merge = git("rev-parse", "HEAD")
+            git("checkout", "--detach", "-q", merge)
+            (root / "README.md").write_text("Staged documentation\n")
+            git("add", "README.md")
+            (root / "README.md").write_text("Unstaged documentation\n")
+            index = root / ".git" / "index"
+            starting_index = index.read_bytes()
+            starting_worktree = git("diff", "--binary")
+            summary = Path(temporary) / "summary.md"
+            output = Path(temporary) / "output.txt"
+            env.update(
+                WHATELSE_BASE=base,
+                WHATELSE_HEAD=topic,
+                GITHUB_SERVER_URL="https://github.com",
+                GITHUB_REPOSITORY="example/project",
+                GITHUB_STEP_SUMMARY=str(summary),
+                GITHUB_OUTPUT=str(output),
+            )
+
+            # When the actual Action reviews the exact pull request revisions.
+            result = subprocess.run(
+                [sys.executable, "-I", "-X", "utf8", str(SCRIPT)],
+                cwd=root,
+                env=env,
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+
+            # Then it uses shared history while preserving the existing checkout.
+            self.assertEqual(result.returncode, 0, result.stderr)
+            records = dict(
+                line.split("=", 1) for line in output.read_text().splitlines()
+            )
+            self.assertEqual(
+                json.loads(records["review-provenance"]),
+                {
+                    "review_base": base,
+                    "reviewed_head": topic,
+                    "history_tip": history_tip,
+                    "shallow": False,
+                },
+            )
+            self.assertEqual(
+                json.loads(records["suggested-paths"]), ["tests/test_parser.py"]
+            )
+            self.assertEqual(records["suggestion-count"], "1")
+            self.assertIn("4/5 commits (80%)", summary.read_text())
+            self.assertIn(
+                f"https://github.com/example/project/commit/{evidence}",
+                summary.read_text(),
+            )
+            self.assertEqual(git("rev-parse", "HEAD"), merge)
+            self.assertEqual(index.read_bytes(), starting_index)
+            self.assertEqual(git("diff", "--binary"), starting_worktree)
+
     def test_shallow_checkout_failure_explains_full_history_fix(self) -> None:
         with demo_repository() as original, TemporaryDirectory() as temporary:
             env = demo_environment()
