@@ -10,6 +10,8 @@
 2. Open or update a pull request from that branch. The workflow checks the event's head against its base and needs only read access to repository contents.
 3. Open **Actions → Check companion files** and select the run for your PR. **Review companion files** publishes a notice with the suggestion count. Open the run's **Summary** for the report and links to evidence commits. A successful run can have zero suggestions.
 
+If the setup fails, look under **Annotations** in the run for a **Git Whatelse** error. For example, a shallow checkout with `require-full-history: 'true'` tells you where to set `fetch-depth: 0`.
+
 For a first run from a fork, a maintainer may need to approve the workflow in the base repository. [GitHub workflow approvals](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/approve-runs-from-forks)
 
 <details>

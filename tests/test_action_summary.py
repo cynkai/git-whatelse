@@ -5,7 +5,7 @@ import re
 import subprocess
 import sys
 import unittest
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import replace
 from io import StringIO
 from pathlib import Path
@@ -13,6 +13,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from scripts.action_summary import (
+    annotate_setup_error,
     append_comparison,
     append_review,
     checkout_directory,
@@ -35,6 +36,105 @@ SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "action_summary.py"
 
 
 class ActionSummaryTests(unittest.TestCase):
+    def test_setup_annotation_escapes_workflow_command_data(self) -> None:
+        # Given message data containing the runner's reserved escape sequences.
+        result = StringIO()
+        with (
+            patch.dict(os.environ, {"GITHUB_ACTIONS": "true"}),
+            redirect_stdout(result),
+        ):
+            # When the Action emits the diagnostic.
+            annotate_setup_error("100%\r\n::notice::data%0A")
+        # Then the runner receives one error command with escaped message data.
+        self.assertEqual(
+            result.getvalue(),
+            "::error title=Git Whatelse::100%25%0D%0A::notice::data%250A\n",
+        )
+
+    def test_missing_base_annotates_only_on_github_actions(self) -> None:
+        # Given a missing event base and existing Action output files.
+        with TemporaryDirectory() as temporary:
+            workspace = Path(temporary)
+            summary = workspace / "summary.md"
+            output = workspace / "output.txt"
+            summary.write_bytes(b"existing summary\n")
+            output.write_bytes(b"existing=output\n")
+            env = demo_environment()
+            env.update(
+                WHATELSE_BASE="",
+                WHATELSE_SUMMARY_NOTICE="true",
+                GITHUB_STEP_SUMMARY=str(summary),
+                GITHUB_OUTPUT=str(output),
+            )
+            for runner in ("", "false", "true"):
+                with self.subTest(runner=runner):
+                    # When the real entry point rejects the missing base.
+                    result = subprocess.run(
+                        [sys.executable, "-I", "-X", "utf8", str(SCRIPT)],
+                        cwd=workspace,
+                        env={**env, "GITHUB_ACTIONS": runner},
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                    )
+                    # Then GitHub receives one actionable error and no review.
+                    message = "Supply the base input when the event has no pull request or merge group base."
+                    self.assertEqual(result.returncode, 2)
+                    self.assertIn(message, result.stderr)
+                    self.assertEqual(
+                        result.stdout,
+                        f"::error title=Git Whatelse::{message}\n"
+                        if runner == "true"
+                        else "",
+                    )
+                    self.assertEqual(summary.read_bytes(), b"existing summary\n")
+                    self.assertEqual(output.read_bytes(), b"existing=output\n")
+
+    def test_checkout_selection_error_annotation_omits_untrusted_input(self) -> None:
+        # Given invalid checkout paths, including workflow-command-shaped input.
+        with TemporaryDirectory() as temporary:
+            workspace = Path(temporary)
+            summary = workspace / "summary.md"
+            output = workspace / "output.txt"
+            summary.write_bytes(b"existing summary\n")
+            output.write_bytes(b"existing=output\n")
+            env = demo_environment()
+            env.update(
+                WHATELSE_BASE="HEAD",
+                GITHUB_ACTIONS="true",
+                GITHUB_WORKSPACE=str(workspace),
+                GITHUB_STEP_SUMMARY=str(summary),
+                GITHUB_OUTPUT=str(output),
+            )
+            for directory in (
+                "missing-private-directory",
+                "../outside",
+                "x%0A\r\n::notice::injected",
+            ):
+                with self.subTest(directory=directory):
+                    # When checkout selection fails before review.
+                    result = subprocess.run(
+                        [sys.executable, "-I", "-X", "utf8", str(SCRIPT)],
+                        cwd=workspace,
+                        env={**env, "WHATELSE_WORKING_DIRECTORY": directory},
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                    )
+                    # Then a bounded static instruction reaches the annotation.
+                    self.assertEqual(result.returncode, 2)
+                    self.assertEqual(len(result.stdout.splitlines()), 1)
+                    self.assertTrue(
+                        result.stdout.startswith("::error title=Git Whatelse::")
+                    )
+                    self.assertIn("working-directory", result.stdout)
+                    self.assertIn("actions/checkout", result.stdout)
+                    self.assertNotIn(directory, result.stdout)
+                    self.assertNotIn("injected", result.stdout)
+                    self.assertNotIn("::notice", result.stdout)
+                    self.assertEqual(summary.read_bytes(), b"existing summary\n")
+                    self.assertEqual(output.read_bytes(), b"existing=output\n")
+
     def test_summary_notice_is_opt_in_and_counts_baseline_suggestions(self) -> None:
         # Given a real checkout and a candidate that removes all suggestions.
         with demo_repository() as root, TemporaryDirectory() as temporary:
@@ -204,6 +304,7 @@ class ActionSummaryTests(unittest.TestCase):
                 WHATELSE_BASE="HEAD",
                 WHATELSE_SUMMARY_NOTICE="true",
                 WHATELSE_WORKING_DIRECTORY="",
+                GITHUB_ACTIONS="true",
                 GITHUB_WORKSPACE=str(workspace),
                 GITHUB_SERVER_URL="https://github.com",
                 GITHUB_REPOSITORY="example/project",
@@ -227,7 +328,13 @@ class ActionSummaryTests(unittest.TestCase):
                     )
 
                     self.assertEqual(result.returncode, 2)
-                    self.assertEqual(result.stdout, "")
+                    self.assertEqual(len(result.stdout.splitlines()), 1)
+                    self.assertTrue(
+                        result.stdout.startswith("::error title=Git Whatelse::")
+                    )
+                    self.assertIn("actions/checkout", result.stdout)
+                    self.assertIn("fetch-depth: 0", result.stdout)
+                    self.assertIn("working-directory", result.stdout)
                     self.assertIn("not a git repository", result.stderr)
                     self.assertIn("actions/checkout", result.stderr)
                     self.assertIn("fetch-depth: 0", result.stderr)
@@ -302,6 +409,7 @@ class ActionSummaryTests(unittest.TestCase):
             env.update(
                 WHATELSE_BASE="HEAD",
                 WHATELSE_HEAD=head,
+                GITHUB_ACTIONS="true",
                 GITHUB_SERVER_URL="https://github.com",
                 GITHUB_REPOSITORY="example/project",
                 GITHUB_STEP_SUMMARY=str(summary),
@@ -319,6 +427,10 @@ class ActionSummaryTests(unittest.TestCase):
 
             self.assertEqual(result.returncode, 2)
             self.assertIn("fetch-depth: 0", result.stderr)
+            self.assertEqual(len(result.stdout.splitlines()), 1)
+            self.assertIn("::error title=Git Whatelse::", result.stdout)
+            self.assertIn("fetch-depth: 0", result.stdout)
+            self.assertNotIn(head, result.stdout)
             self.assertEqual(summary.read_text(), "existing summary\n")
             self.assertEqual(output.read_text(), "existing output\n")
 
@@ -605,6 +717,7 @@ class ActionSummaryTests(unittest.TestCase):
             output = workspace / "output.txt"
             env.update(
                 WHATELSE_BASE=base,
+                GITHUB_ACTIONS="true",
                 GITHUB_SERVER_URL="https://github.com",
                 GITHUB_REPOSITORY="example/project",
                 GITHUB_STEP_SUMMARY=str(summary),
@@ -643,8 +756,17 @@ class ActionSummaryTests(unittest.TestCase):
                             output.read_text(encoding="utf-8"),
                             "existing-output=unchanged\n",
                         )
+                        self.assertEqual(
+                            result.stdout,
+                            "::error title=Git Whatelse::This checkout is shallow. "
+                            "Set fetch-depth: 0 on actions/checkout "
+                            "to use require-full-history.\n"
+                            if require_full == "true"
+                            else "",
+                        )
                     else:
                         self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertNotIn("::error", result.stdout)
                         records = dict(
                             line.split("=", 1)
                             for line in output.read_text(encoding="utf-8").splitlines()
@@ -698,6 +820,7 @@ class ActionSummaryTests(unittest.TestCase):
     def test_filtered_checkouts_explain_missing_policy_or_review_trees(self) -> None:
         with demo_repository() as original, TemporaryDirectory() as temporary:
             env = demo_environment()
+            env["GITHUB_ACTIONS"] = "true"
             workspace = Path(temporary)
             summary = workspace / "summary.md"
             output = workspace / "output.txt"
@@ -758,6 +881,10 @@ class ActionSummaryTests(unittest.TestCase):
             self.assertIn(f".whatelse.json at {base}", rejected.stderr)
             self.assertIn("without filter or sparse-checkout", rejected.stderr)
             self.assertIn("use-config: 'false'", rejected.stderr)
+            self.assertEqual(len(rejected.stdout.splitlines()), 1)
+            self.assertIn("::error title=Git Whatelse::", rejected.stdout)
+            self.assertIn("without filter or sparse-checkout", rejected.stdout)
+            self.assertNotIn(base, rejected.stdout)
             self.assertNotIn("fetch-depth", rejected.stderr)
             self.assertFalse(summary.exists())
             self.assertFalse(output.exists())
@@ -793,6 +920,10 @@ class ActionSummaryTests(unittest.TestCase):
                     )
                     self.assertIn("fetch-depth: 0", missing_trees.stderr)
                     self.assertNotIn("use-config: 'false'", missing_trees.stderr)
+                    self.assertEqual(len(missing_trees.stdout.splitlines()), 1)
+                    self.assertIn("::error title=Git Whatelse::", missing_trees.stdout)
+                    self.assertIn("fetch-depth: 0", missing_trees.stdout)
+                    self.assertNotIn(base, missing_trees.stdout)
                     self.assertEqual(
                         summary.read_text(encoding="utf-8"), "existing summary\n"
                     )

@@ -340,12 +340,23 @@ def checkout_directory() -> Iterator[None]:
         os.chdir(previous)
 
 
+def annotate_setup_error(message: str) -> None:
+    """Publish program-authored recovery guidance on a GitHub Actions runner."""
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        escaped = message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+        print(f"::error title=Git Whatelse::{escaped}")
+
+
 def main() -> int:
     try:
         with checkout_directory():
             return review_action()
     except (OSError, ValueError) as error:
         print(f"git whatelse action: {str(error)!a}", file=sys.stderr)
+        annotate_setup_error(
+            "Could not select the checkout. Set working-directory to the path used "
+            "by actions/checkout, relative to GITHUB_WORKSPACE."
+        )
         return 2
 
 
@@ -354,13 +365,14 @@ def discover_checkout() -> Repository:
     try:
         return Repository.discover()
     except GitError:
-        print(
-            "git whatelse action: Could not find a Git worktree in the current directory.",
-            "Add actions/checkout as an earlier step with fetch-depth: 0.",
-            "If actions/checkout uses path,",
-            "set this Action's working-directory input to the same path.",
-            file=sys.stderr,
+        message = (
+            "Could not find a Git worktree in the current directory. "
+            "Add actions/checkout as an earlier step with fetch-depth: 0. "
+            "If actions/checkout uses path, "
+            "set this Action's working-directory input to the same path."
         )
+        print(f"git whatelse action: {message}", file=sys.stderr)
+        annotate_setup_error(message)
         raise
 
 
@@ -380,14 +392,15 @@ def explain_incomplete_checkout(base: str, *, head: str, use_config: bool) -> No
         return
     except GitError:
         if shallow:
-            print(
-                "git whatelse action: This checkout is shallow and Git could not resolve "
+            message = (
+                "This checkout is shallow and Git could not resolve "
                 "the head input or a common ancestor with the base input. "
                 "Set fetch-depth: 0 on actions/checkout for this checkout, "
                 "and verify base names an available "
-                "commit or ref, along with any explicit head input.",
-                file=sys.stderr,
+                "commit or ref, along with any explicit head input."
             )
+            print(f"git whatelse action: {message}", file=sys.stderr)
+            annotate_setup_error(message)
         return
     try:
         if not repo.partial_clone():
@@ -399,12 +412,13 @@ def explain_incomplete_checkout(base: str, *, head: str, use_config: bool) -> No
             try:
                 _ = repo.branch_policy(base)
             except PartialClonePolicyError:
-                print(
-                    "git whatelse action: Use a fresh actions/checkout without filter or "
+                message = (
+                    "Use a fresh actions/checkout without filter or "
                     "sparse-checkout to include the base policy, or set use-config: 'false' "
-                    "to skip shared policy.",
-                    file=sys.stderr,
+                    "to skip shared policy."
                 )
+                print(f"git whatelse action: {message}", file=sys.stderr)
+                annotate_setup_error(message)
                 return
     try:
         if merge_base is None:
@@ -414,12 +428,13 @@ def explain_incomplete_checkout(base: str, *, head: str, use_config: bool) -> No
     try:
         _ = repo.branch_changes(merge_base, head_oid=head_oid)
     except GitError:
-        print(
-            "git whatelse action: This partial checkout could not read the Git trees "
+        message = (
+            "This partial checkout could not read the Git trees "
             "needed for review. Use a fresh actions/checkout without filter or "
-            "sparse-checkout and set fetch-depth: 0.",
-            file=sys.stderr,
+            "sparse-checkout and set fetch-depth: 0."
         )
+        print(f"git whatelse action: {message}", file=sys.stderr)
+        annotate_setup_error(message)
 
 
 def review_action() -> int:
@@ -431,6 +446,7 @@ def review_action() -> int:
         base = os.environ.get("WHATELSE_BASE", "")
         if not base:
             message = "Supply the base input when the event has no pull request or merge group base."
+            annotate_setup_error(message)
             raise ValueError(message)
         override_url = os.environ.get("WHATELSE_REPOSITORY_URL", "")
         url = (
@@ -513,6 +529,7 @@ def review_action() -> int:
                 "This checkout is shallow. Set fetch-depth: 0 on actions/checkout "
                 "to use require-full-history."
             )
+            annotate_setup_error(message)
             raise ValueError(message)
         status = cli_main(
             command,

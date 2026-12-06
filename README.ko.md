@@ -10,6 +10,8 @@
 2. 이 브랜치로 PR을 열거나 업데이트합니다. 워크플로는 저장소 읽기 권한으로 PR의 마지막 커밋을 기준 브랜치와 비교합니다.
 3. **Actions → Check companion files**에서 해당 PR의 실행을 엽니다. **Review companion files** 작업의 알림에서 추천 개수를, 실행의 **Summary**에서 추천과 근거 커밋을 확인합니다. 추천이 0개인 실행도 성공할 수 있습니다.
 
+설정 오류로 실행이 실패하면 **Annotations**에서 **Git Whatelse** 오류를 확인합니다. 예를 들어 얕은 checkout에서 `require-full-history: 'true'`를 사용했다면 `fetch-depth: 0`을 설정할 위치를 안내합니다.
+
 포크에서 처음 PR을 열면 기준 저장소의 관리자가 워크플로 실행을 승인해야 할 수 있습니다. [GitHub 워크플로 승인 안내](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/approve-runs-from-forks)
 
 [브라우저 데모에서 워크플로 복사](https://cynkai.github.io/git-whatelse/#use-in-a-pull-request) · [기존 워크플로에 Action 추가](README.md#use-in-a-pull-request) · [실제 PR 검토 예시](README.md#see-a-pr-review)
