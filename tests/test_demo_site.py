@@ -30,6 +30,12 @@ class DemoSiteTests(unittest.TestCase):
             'examples/companion-files.yml"',
             html,
         )
+        for section in ("use-in-a-pull-request", "see-a-pr-review"):
+            self.assertIn(
+                f'href="https://github.com/cynkai/git-whatelse/blob/v{__version__}/'
+                f'README.md#{section}"',
+                html,
+            )
         self.assertNotIn("__GIT_WHATELSE_VERSION__", html)
         self.assertNotIn("__GIT_WHATELSE_WORKFLOW__", html)
         workflow = re.search(

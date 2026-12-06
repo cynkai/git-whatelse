@@ -40,6 +40,10 @@ jobs:
 
 The [full workflow template](https://github.com/cynkai/git-whatelse/blob/v0.64.0/examples/companion-files.yml) also supports merge queues and manual branch reviews. You can copy it from the [browser demo](https://cynkai.github.io/git-whatelse/#use-in-a-pull-request) or [add the Action to an existing CI job](#use-in-a-pull-request).
 
+### See a PR review
+
+In [PR #70](https://github.com/cynkai/git-whatelse/pull/70), a change to `scripts/action_summary.py` prompted a suggestion to check `tests/test_action_summary.py`. The two files changed together in 31 of 32 prior edits to the script (97%, 1.97× the test's usual change rate). Open an [evidence commit](https://github.com/cynkai/git-whatelse/commit/3415d7aa208445471e8623300ee539419275f623) to see one of those edits, or view the [successful Actions run](https://github.com/cynkai/git-whatelse/actions/runs/47585848973) with its one-suggestion notice.
+
 ## Try it without installing
 
 In the browser demo, edit a sample parser, add its test to the change, or raise the confidence threshold. The page shows what the CLI reports in each case and the commits it uses as evidence.

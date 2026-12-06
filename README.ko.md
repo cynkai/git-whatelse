@@ -12,7 +12,7 @@
 
 포크에서 처음 PR을 열면 기준 저장소의 관리자가 워크플로 실행을 승인해야 할 수 있습니다. [GitHub 워크플로 승인 안내](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/approve-runs-from-forks)
 
-[브라우저 데모에서 워크플로 복사](https://cynkai.github.io/git-whatelse/#use-in-a-pull-request) · [기존 워크플로에 Action 추가](README.md#use-in-a-pull-request)
+[브라우저 데모에서 워크플로 복사](https://cynkai.github.io/git-whatelse/#use-in-a-pull-request) · [기존 워크플로에 Action 추가](README.md#use-in-a-pull-request) · [실제 PR 검토 예시](README.md#see-a-pr-review)
 
 ## 바로 실행하기
 
