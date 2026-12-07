@@ -1,0 +1,33 @@
+name: Verify Marketplace setup diagnostics
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  before:
+    name: v0.68.0 missing base
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Confirm checkout is complete
+        run: test "$(git rev-parse --is-shallow-repository)" = false
+      - uses: cynkai/git-whatelse@v0.68.0
+        with:
+          base: refs/heads/absent-review-base-fixture
+          require-full-history: 'true'
+  after:
+    name: v0.69.0 missing base
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Confirm checkout is complete
+        run: test "$(git rev-parse --is-shallow-repository)" = false
+      - uses: cynkai/git-whatelse@7420ad1bcf2e800e9d305f7ad6098350cebbfe8c
+        with:
+          base: refs/heads/absent-review-base-fixture
+          require-full-history: 'true'
