@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import stat
 import subprocess
 from collections.abc import Mapping
@@ -101,6 +102,19 @@ _RENAME_OPTIONS = (
     "--name-status",
     "--find-renames=100%",
 )
+
+_PATCH_OPTIONS = (
+    "--unified=0",
+    "--no-color",
+    "--no-relative",
+    "--no-renames",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--ignore-submodules=none",
+)
+
+# The new-side start and length of a patch hunk. A missing length means one line.
+_HUNK_HEADER: Final = re.compile(rb"@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 
 
 @dataclass(frozen=True, slots=True)
@@ -605,6 +619,36 @@ class Repository:
             ):
                 return [parse_changes(names) for _, names in records]
         return [self.branch_path_changes(base, head_oid=head_oid)]
+
+    def first_changed_line(
+        self, base_oid: str, path: str, *, head_oid: str
+    ) -> int | None:
+        """Find where the head's change to one path starts.
+
+        Return the head's first added line, or the line next to a removal. Return
+        0 when the head has no such line, as for a deleted or binary file, and
+        None when the head leaves the path as the base has it.
+        """
+        patch = self._git(
+            "diff",
+            *_PATCH_OPTIONS,
+            self.resolve_revision(base_oid),
+            _pinned_treeish(head_oid),
+            "--",
+            path,
+            literal_paths=True,
+        ).stdout
+        if not patch:
+            return None
+        # Only header lines come before the first hunk, so content cannot match.
+        for line in patch.split(b"\n"):
+            if line == b"+++ /dev/null":
+                return 0
+            hunk = _HUNK_HEADER.match(line)
+            if hunk:
+                start = int(hunk[1])
+                return start if hunk[2] != b"0" else max(start, 1)
+        return 0
 
     def history(self, revision: str, limit: int) -> list[Commit]:
         """Read newest first, measuring each change against its first parent."""

@@ -721,6 +721,18 @@ jobs:
 
 The comment workflow does not check out or run code from the pull request. It treats the saved review as untrusted data: it accepts only the fields the comment shows, escapes every path, and posts only on the pull request whose current head is the commit and repository of the run that saved the review. The comment links that run's Summary. Pin both workflows to the same Git Whatelse release. Policy comparisons from forks stay in the job summary. [GitHub workflow_run event](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_run)
 
+### Annotate the changed files
+
+Set `suggestion-annotations: 'true'` to show each suggestion next to the change it came from. The Action adds a notice on the first changed line of that file, and GitHub shows it in the pull request's **Files changed** tab and on the workflow run.
+
+```yaml
+      - uses: cynkai/git-whatelse@v0.69.0
+        with:
+          suggestion-annotations: 'true'
+```
+
+Annotations need no token or permission, so pull requests from forks get them without the comment relay. GitHub shows a pull request run's annotations on the pull request head, so the Action takes lines from that commit, or from `GITHUB_SHA` for other events. The commit must be in the checkout: with GitHub's PR merge commit, `fetch-depth: 0` fetches the head too. GitHub keeps 10 notices from one step, so the Action annotates the top 10 suggestions, or 9 with `summary-notice`. [GitHub notice annotations](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands#setting-a-notice-message)
+
 ### Use suggestions in later workflow steps
 
 The Action exposes review results as step outputs.
