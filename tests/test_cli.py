@@ -3,6 +3,7 @@ import hashlib
 import html
 import json
 import os
+import re
 import subprocess
 import sys
 import unittest
@@ -247,6 +248,44 @@ class CliTests(unittest.TestCase):
                         [item["path"] for item in report["suggestions"]],
                         ["tests/test_parser.py"],
                     )
+
+    def test_empty_branch_hint_reproduces_the_comparison_base_policy(self) -> None:
+        # Given divergent base and head, with stricter policy only on the base.
+        with demo_repository() as root:
+            history_tip = git(root, "rev-parse", "HEAD")
+            git(root, "switch", "--quiet", "-c", "topic")
+            git(root, "commit", "-qm", "Add one untested parser alias")
+            head = git(root, "rev-parse", "HEAD")
+            git(root, "switch", "--quiet", "main")
+            (root / ".whatelse.json").write_text(
+                '{"min-confidence":0.9}', encoding="utf-8"
+            )
+            git(root, "add", ".whatelse.json")
+            git(root, "commit", "-qm", "Raise confidence on the base")
+            base = git(root, "rev-parse", "HEAD")
+            for output in ((), ("--markdown",)):
+                with self.subTest(output=output):
+                    # When the empty review provides a path explanation command.
+                    result = cli(root, "--base", "main", "--head", "topic", *output)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    command = re.search(
+                        r"git whatelse explain --base [0-9a-f]{40} "
+                        r"--head [0-9a-f]{40} -- PATH",
+                        html.unescape(result.stdout),
+                    )
+                    self.assertIsNotNone(command)
+                    args = command.group().split()[2:]
+                    explanation = cli(
+                        root, *args[:-2], "--json", "--", "tests/test_parser.py"
+                    )
+                    # Then the command uses the reviewed base and its policy.
+                    self.assertEqual(explanation.returncode, 0, explanation.stderr)
+                    report = json.loads(explanation.stdout)
+                    self.assertEqual(report["status"], "below_threshold")
+                    self.assertEqual(report["review_base"], base)
+                    self.assertEqual(report["reviewed_head"], head)
+                    self.assertEqual(report["history_tip"], history_tip)
+                    self.assertEqual(report["settings"]["min_confidence"], 0.9)
 
     def test_branch_uses_merge_base_evidence_and_committed_files(self) -> None:
         with demo_repository() as root:

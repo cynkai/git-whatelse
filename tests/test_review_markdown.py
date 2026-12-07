@@ -7,6 +7,7 @@ from whatelse.review import Review, ReviewSnapshot
 from whatelse.review_markdown import (
     MarkdownError,
     code,
+    empty_review_hint,
     normalize_repository_url,
     render_review_markdown,
 )
@@ -63,6 +64,31 @@ class ReviewMarkdownTests(unittest.TestCase):
                 )
             ],
         )
+
+    def test_empty_branch_hint_requires_a_reproducible_review(self) -> None:
+        # Given a branch review with evidence but no suggestions.
+        review = replace(
+            self.review(()),
+            suggestions=[],
+            review_base="b" * 40,
+            reviewed_head="c" * 40,
+        )
+        cases = (
+            replace(review, scope="staged"),
+            replace(review, scope="worktree"),
+            replace(review, changed=[]),
+            replace(review, eligible_commits=0),
+            replace(review, focus_patterns=("docs/**",), focus_paths=[]),
+            replace(review, review_base=None),
+            replace(review, reviewed_head=None),
+            replace(review, suggestions=self.review(()).suggestions),
+        )
+        for index, candidate in enumerate(cases):
+            with self.subTest(index=index):
+                # When the review cannot use the ordinary branch follow-up.
+                hint = empty_review_hint(candidate)
+                # Then it supplies no command with incomplete or unsuitable scope.
+                self.assertIsNone(hint)
 
     def test_full_evidence_ids_render_without_repository_url(self) -> None:
         ids = ("a" * 40, "b" * 64)
