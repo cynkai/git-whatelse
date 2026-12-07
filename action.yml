@@ -30,6 +30,10 @@ inputs:
     description: Set true to post the review as one pull request comment and update it on later runs; needs pull-requests write permission. Set relay here and in a workflow_run workflow to also comment on pull requests from forks
     required: false
     default: 'false'
+  suggestion-annotations:
+    description: Set true to show each suggestion as a notice on the first changed line of the file it came from, including in the pull request's Files changed tab; needs no token, so it also works for pull requests from forks
+    required: false
+    default: 'false'
   broader:
     description: Fill remaining slots with broader evidence-qualified suggestions
     required: false
@@ -101,6 +105,7 @@ runs:
         WHATELSE_SUMMARY_NOTICE: ${{ inputs.summary-notice }}
         WHATELSE_PR_COMMENT: ${{ inputs.pr-comment }}
         WHATELSE_GITHUB_TOKEN: ${{ (inputs.pr-comment == 'true' || inputs.pr-comment == 'relay') && github.token || '' }}
+        WHATELSE_SUGGESTION_ANNOTATIONS: ${{ inputs.suggestion-annotations }}
         WHATELSE_BROADER: ${{ inputs.broader }}
         WHATELSE_BROADER_RANKING: ${{ inputs.broader-ranking }}
         WHATELSE_FOLLOW_RENAMES: ${{ inputs.follow-renames }}

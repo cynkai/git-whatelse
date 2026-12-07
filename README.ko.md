@@ -144,6 +144,8 @@ PR 대화에서 바로 결과를 보려면 Action에 `pr-comment: 'true'`를 지
 
 같은 저장소의 PR에도 검토 작업이 직접 댓글을 쓰려면, `pull_request` 검토 워크플로의 `contents: read`에 `pull-requests: write`를 추가합니다. 공개 저장소의 포크 PR 실행은 읽기 전용 토큰을 받아 아티팩트 경로를 사용합니다.
 
+변경한 파일 옆에서 추천을 보려면 `suggestion-annotations: 'true'`를 지정합니다. Action은 추천의 근거가 된 변경 파일의 첫 변경 줄에 알림을 남기고, GitHub는 이를 PR의 **Files changed** 탭과 워크플로 실행 화면에 보여 줍니다. 알림에는 토큰이나 권한이 필요 없으므로 포크 PR에서도 댓글 릴레이 없이 표시됩니다. PR 실행의 알림은 PR의 헤드 커밋에, 다른 이벤트의 알림은 `GITHUB_SHA`에 표시되므로 Action은 해당 커밋에서 줄 번호를 찾습니다. 이 커밋은 체크아웃에 있어야 하며, GitHub의 PR 병합 커밋을 체크아웃할 때는 `fetch-depth: 0`으로 헤드 커밋도 받습니다. GitHub는 한 단계의 알림을 10개까지 보관하므로 상위 추천 10개, `summary-notice`와 함께 쓰면 9개까지 표시합니다. [설정 예시](README.md#annotate-the-changed-files)
+
 Action의 `suggestion-count`는 추천 개수를 제공합니다. `suggested-paths`는 추천 경로를 순위대로 담은 JSON 배열입니다. 후속 단계에서 추천이 있을 때만 작업을 실행하거나 배열을 읽어 추가 검토에 사용할 수 있습니다. 추천이 없으면 `0`과 `[]`입니다. [후속 단계 예시](README.md#use-suggestions-in-later-workflow-steps)
 
 `review-provenance`는 비교 기준 `review_base`, 검토한 커밋 `reviewed_head`, 이력을 조회한 병합 기준점 `history_tip`의 전체 커밋 ID와 얕은 체크아웃 여부 `shallow`를 JSON으로 제공합니다. 후속 단계에서 추천 결과를 정확한 커밋과 연결할 수 있습니다.
