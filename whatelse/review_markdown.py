@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import sys
 from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass
 
 from .analysis import BROADER_RANKING_LABELS, BroaderRanking, Suggestion
 from .review import Review
@@ -12,6 +13,16 @@ from .review import Review
 
 class MarkdownError(ValueError):
     """A Markdown report contains an invalid repository URL or evidence ID."""
+
+
+@dataclass(frozen=True, slots=True)
+class ReviewMarkdownOptions:
+    """Policy details that a review report states, as render_review_markdown takes them."""
+
+    policy_source: str | None = None
+    exclude_suggestions: tuple[str, ...] = ()
+    include_suggestions: tuple[str, ...] = ()
+    broader_ranking: BroaderRanking | None = None
 
 
 def write_markdown(markdown: str) -> None:
