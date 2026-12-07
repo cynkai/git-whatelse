@@ -8,6 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory, gettempdir
 from unittest.mock import patch
 
+from whatelse import __version__
 from whatelse.action_workflow import WORKFLOW_PATH, install_workflow, workflow_text
 from whatelse.demo import demo_environment, demo_repository
 
@@ -33,6 +34,65 @@ def git(root: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
 
 
 class ActionWorkflowTests(unittest.TestCase):
+    def test_step_preview_is_guarded_yaml_without_repository_or_writes(self) -> None:
+        for sha in (None, ACTION_SHA):
+            for annotations in (False, True):
+                with (
+                    self.subTest(sha=sha, annotations=annotations),
+                    TemporaryDirectory() as temporary,
+                ):
+                    root = Path(temporary)
+                    flags = [] if sha is None else ["--action-sha", sha]
+                    if annotations:
+                        flags.append("--suggestion-annotations")
+                    expected = (
+                        f"- uses: cynkai/git-whatelse@{sha.lower() if sha else f'v{__version__}'}\n"
+                        "  id: whatelse\n"
+                        "  if: github.event_name == 'pull_request' || github.event_name == 'merge_group'\n"
+                        "  with:\n"
+                        "    head: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}\n"
+                        "    require-full-history: 'true'\n"
+                        "    summary-notice: 'true'\n"
+                    )
+                    if annotations:
+                        expected += "    suggestion-annotations: 'true'\n"
+
+                    result = git(
+                        root, "whatelse", "init-action", "--print-step", *flags
+                    )
+
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stdout, expected)
+                    self.assertEqual(result.stderr, "")
+                    self.assertEqual(list(root.iterdir()), [])
+
+    def test_preview_formats_are_mutually_exclusive_without_writes(self) -> None:
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+
+            result = git(root, "whatelse", "init-action", "--print", "--print-step")
+
+            self.assertEqual(result.returncode, 2)
+            self.assertEqual(result.stdout, "")
+            self.assertIn("--print-step", result.stderr)
+            self.assertEqual(list(root.iterdir()), [])
+
+    def test_annotations_preview_adds_only_the_opt_in_input(self) -> None:
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+
+            result = git(
+                root, "whatelse", "init-action", "--print", "--suggestion-annotations"
+            )
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(
+                result.stdout,
+                workflow_text() + "          suggestion-annotations: 'true'\n",
+            )
+            self.assertEqual(result.stderr, "")
+            self.assertEqual(list(root.iterdir()), [])
+
     def test_print_outputs_only_workflow_without_a_repository(self) -> None:
         expected = (PROJECT / "examples/companion-files.yml").read_text(
             encoding="utf-8"
@@ -54,11 +114,14 @@ class ActionWorkflowTests(unittest.TestCase):
                 self.assertEqual(result.stderr, "")
                 self.assertEqual(list(root.iterdir()), [])
 
-    def test_sha_install_changes_only_action_ref_and_preserves_git_state(self) -> None:
+    def test_install_combines_sha_and_annotations_and_preserves_git_state(self) -> None:
         with demo_repository() as root:
             before_head = git(root, "rev-parse", "HEAD").stdout
             before_index = (root / ".git/index").read_bytes()
-            result = git(root, "whatelse", "init-action", "--action-sha", ACTION_SHA)
+            result = git(
+                root, "whatelse", "init-action", "--action-sha", ACTION_SHA,
+                "--suggestion-annotations",
+            )
             self.assertEqual(result.returncode, 0, result.stderr)
             generated = (root / WORKFLOW_PATH).read_text(encoding="utf-8")
             original = workflow_text()
@@ -70,7 +133,7 @@ class ActionWorkflowTests(unittest.TestCase):
                 original.replace(
                     action_line,
                     "        uses: cynkai/git-whatelse@" + ACTION_SHA.lower(),
-                ),
+                ) + "          suggestion-annotations: 'true'\n",
             )
             self.assertEqual(git(root, "rev-parse", "HEAD").stdout, before_head)
             self.assertEqual((root / ".git/index").read_bytes(), before_index)
@@ -88,7 +151,7 @@ class ActionWorkflowTests(unittest.TestCase):
             " " + "a" * 40,
         )
         for value in invalid:
-            for mode in ((), ("--print",)):
+            for mode in ((), ("--print",), ("--print-step",)):
                 with self.subTest(case=(value, mode)), TemporaryDirectory() as temp:
                     root = Path(temp)
                     flags = ("--action-sha",) + (() if value is None else (value,))

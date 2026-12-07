@@ -51,6 +51,14 @@ jobs:
           require-full-history: 'true'
           summary-notice: 'true'
 """
+_STEP_TEMPLATE: Final = """- uses: cynkai/git-whatelse@@ACTION_REF@
+  id: whatelse
+  if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+  with:
+    head: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
+    require-full-history: 'true'
+    summary-notice: 'true'
+"""
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,12 +79,32 @@ def _action_sha(value: str) -> ActionSHA:
     return ActionSHA(value.lower())
 
 
-def workflow_text(*, action_sha: ActionSHA | None = None) -> str:
+def workflow_text(
+    *, action_sha: ActionSHA | None = None, suggestion_annotations: bool = False
+) -> str:
     """Return the same release-pinned starter distributed in examples."""
-    return _WORKFLOW_TEMPLATE.replace("@ACTION_REF@", action_sha or f"v{__version__}")
+    rendered = _WORKFLOW_TEMPLATE.replace("@ACTION_REF@", action_sha or f"v{__version__}")
+    if suggestion_annotations:
+        rendered += "          suggestion-annotations: 'true'\n"
+    return rendered
 
 
-def install_workflow(root: Path, *, action_sha: ActionSHA | None = None) -> Path:
+def step_text(
+    *, action_sha: ActionSHA | None = None, suggestion_annotations: bool = False
+) -> str:
+    """Return an unindented action step for an existing PR or merge queue job."""
+    rendered = _STEP_TEMPLATE.replace("@ACTION_REF@", action_sha or f"v{__version__}")
+    if suggestion_annotations:
+        rendered += "    suggestion-annotations: 'true'\n"
+    return rendered
+
+
+def install_workflow(
+    root: Path,
+    *,
+    action_sha: ActionSHA | None = None,
+    suggestion_annotations: bool = False,
+) -> Path:
     """Create the starter exclusively without following destination symlinks."""
     directory = root.resolve()
     for component in WORKFLOW_PATH.parent.parts:
@@ -97,7 +125,12 @@ def install_workflow(root: Path, *, action_sha: ActionSHA | None = None) -> Path
         ) from error
     try:
         with output:
-            output.write(workflow_text(action_sha=action_sha).encode("utf-8"))
+            output.write(
+                workflow_text(
+                    action_sha=action_sha,
+                    suggestion_annotations=suggestion_annotations,
+                ).encode("utf-8")
+            )
     except OSError:
         destination.unlink(missing_ok=True)
         raise
@@ -121,18 +154,39 @@ def run(argv: Sequence[str]) -> int:
         help="pin Git Whatelse to a trusted full commit SHA instead of the installed release tag",
     )
     parser.add_argument(
+        "--suggestion-annotations",
+        action="store_true",
+        help="add file-line notices for suggested companion files to the workflow or step",
+    )
+    preview = parser.add_mutually_exclusive_group()
+    preview.add_argument(
         "--print",
         action="store_true",
         dest="print_only",
         help="print the workflow without creating files; works outside a Git repository",
     )
+    preview.add_argument(
+        "--print-step",
+        action="store_true",
+        help="print a step for existing CI without creating files; keep your checkout and indent it under steps",
+    )
     args = parser.parse_args(argv)
-    if args.print_only:
-        sys.stdout.write(workflow_text(action_sha=args.action_sha))
+    if args.print_only or args.print_step:
+        render = step_text if args.print_step else workflow_text
+        sys.stdout.write(
+            render(
+                action_sha=args.action_sha,
+                suggestion_annotations=args.suggestion_annotations,
+            )
+        )
         return 0
     try:
         repo = Repository.discover()
-        destination = install_workflow(repo.root, action_sha=args.action_sha)
+        destination = install_workflow(
+            repo.root,
+            action_sha=args.action_sha,
+            suggestion_annotations=args.suggestion_annotations,
+        )
     except (GitError, OSError, WorkflowSetupError) as error:
         detail = str(error)
         print(
