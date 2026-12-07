@@ -1,0 +1,189 @@
+name: Verify the v0.67.0 relay
+
+# Checks the released Action. This pull request is closed without merging.
+on:
+  pull_request:
+
+permissions:
+  actions: read
+  contents: read
+  pull-requests: write
+
+jobs:
+  relay:
+    name: Relay a fork review with the released Action
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Comment directly with the released Action
+        uses: cynkai/git-whatelse@v0.67.0
+        with:
+          pr-comment: 'relay'
+          broader: 'true'
+          exclude-suggestions: '["docs/**"]'
+      - name: Find the released Action's files
+        id: released
+        shell: bash
+        run: |
+          action="$(dirname "$RUNNER_WORKSPACE")/_actions/cynkai/git-whatelse/v0.67.0"
+          grep -q '__version__ = "0.67.0"' "$action/whatelse/__init__.py"
+          echo "path=$action" >> "$GITHUB_OUTPUT"
+      - name: Save the review through the released script, with an event from a fork
+        id: script
+        shell: bash
+        env:
+          ACTION_PATH: ${{ steps.released.outputs.path }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+
+          with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as stream:
+              event = json.load(stream)
+          event["pull_request"]["head"]["repo"]["id"] = 1
+          path = os.path.join(os.environ["RUNNER_TEMP"], "fork-event.json")
+          with open(path, "w", encoding="utf-8") as stream:
+              json.dump(event, stream)
+          PY
+          GITHUB_EVENT_PATH="$RUNNER_TEMP/fork-event.json" \
+            WHATELSE_WORKING_DIRECTORY=./ \
+            WHATELSE_BASE="$BASE_SHA" \
+            WHATELSE_REQUIRE_FULL_HISTORY=false \
+            WHATELSE_SUMMARY_NOTICE=false \
+            WHATELSE_PR_COMMENT=relay \
+            WHATELSE_BROADER=true \
+            WHATELSE_USE_CONFIG=true \
+            WHATELSE_EXCLUDE_SUGGESTIONS='["docs/**"]' \
+            python3 -I -X utf8 "$ACTION_PATH/scripts/action_summary.py"
+      - name: Upload the script's review with the Action's upload settings
+        if: steps.script.outputs.relay-file != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.script.outputs.relay-name }}
+          path: ${{ steps.script.outputs.relay-file }}
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+      - name: Post the saved review through the released script, as the comment workflow does
+        shell: bash
+        env:
+          ACTION_PATH: ${{ steps.released.outputs.path }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.id }}
+          # What the Action passes in a workflow_run job with pr-comment: 'relay'.
+          WHATELSE_REPOSITORY_URL: ''
+          WHATELSE_WORKING_DIRECTORY: ''
+          WHATELSE_BASE: ''
+          WHATELSE_HEAD: ''
+          WHATELSE_REQUIRE_FULL_HISTORY: 'false'
+          WHATELSE_SUMMARY_NOTICE: 'false'
+          WHATELSE_PR_COMMENT: relay
+          WHATELSE_GITHUB_TOKEN: ${{ github.token }}
+          WHATELSE_BROADER: ''
+          WHATELSE_BROADER_RANKING: ''
+          WHATELSE_FOLLOW_RENAMES: ''
+          WHATELSE_USE_CONFIG: 'true'
+          WHATELSE_EXCLUDE_SUGGESTIONS: ''
+          WHATELSE_INCLUDE_SUGGESTIONS: ''
+          WHATELSE_FOCUS: ''
+          WHATELSE_COMPARE_POLICIES: ''
+          WHATELSE_HISTORY: ''
+          WHATELSE_TOP: ''
+          WHATELSE_MIN_SUPPORT: ''
+          WHATELSE_MIN_CONFIDENCE: ''
+          WHATELSE_MIN_LIFT: ''
+          WHATELSE_MAX_FILES: ''
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+
+          run = {
+              "id": int(os.environ["GITHUB_RUN_ID"]),
+              "run_attempt": int(os.environ["GITHUB_RUN_ATTEMPT"]),
+              "event": "pull_request",
+              "head_sha": os.environ["HEAD_SHA"],
+              "head_repository": {"id": int(os.environ["HEAD_REPOSITORY"])},
+              "pull_requests": [],
+          }
+          path = os.path.join(os.environ["RUNNER_TEMP"], "workflow-run.json")
+          with open(path, "w", encoding="utf-8") as stream:
+              json.dump({"action": "completed", "workflow_run": run}, stream)
+          PY
+          mkdir -p "$RUNNER_TEMP/no-checkout"
+          cd "$RUNNER_TEMP/no-checkout"
+          GITHUB_EVENT_NAME=workflow_run \
+            GITHUB_EVENT_PATH="$RUNNER_TEMP/workflow-run.json" \
+            GITHUB_WORKFLOW="Comment companion files" \
+            GITHUB_JOB=comment \
+            python3 -I -X utf8 "$ACTION_PATH/scripts/action_summary.py"
+      - name: Check the artifacts and compare the comments
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" > "$RUNNER_TEMP/artifacts.json"
+          gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$NUMBER/comments" \
+            --jq '.[] | {type: .user.type, body: .body}' > "$RUNNER_TEMP/comments.jsonl"
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          import re
+          from datetime import datetime, timedelta
+
+          temporary = os.environ["RUNNER_TEMP"]
+          prefix = "git-whatelse-pr-comment-"
+          with open(f"{temporary}/artifacts.json", encoding="utf-8") as stream:
+              artifacts = {
+                  item["name"].removeprefix(prefix): item
+                  for item in json.load(stream)["artifacts"]
+                  if item["name"].startswith(prefix)
+              }
+
+          def key(directory):
+              identity = f"{os.environ['GITHUB_WORKFLOW']}\0{os.environ['GITHUB_JOB']}\0{directory}"
+              return hashlib.sha256(identity.encode("utf-8")).hexdigest()[:16]
+
+          def when(value):
+              return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+          marked = {}
+          with open(f"{temporary}/comments.jsonl", encoding="utf-8") as stream:
+              for line in stream:
+                  comment = json.loads(line)
+                  matched = re.match(
+                      r"<!-- git-whatelse:pr-comment:([0-9a-f]{16}) -->\n", comment["body"]
+                  )
+                  if matched and comment["type"] == "Bot":
+                      marked[matched[1]] = comment["body"][matched.end():]
+          direct = marked[key("")]
+          assert "Excluding suggestions matching 1 pattern." in direct
+          assert "Broader suggestions are ranked by" in direct
+          assert key("./") in artifacts, sorted(artifacts)
+          lines = ["### v0.67.0 relay check", ""]
+          for label, directory in (("Released script", "./"),):
+              artifact = artifacts.pop(key(directory), None)
+              if artifact is None:
+                  lines.append(f"- {label}: saved no review.")
+                  continue
+              created, expires = when(artifact["created_at"]), when(artifact["expires_at"])
+              assert expires - created <= timedelta(days=1, hours=1), (created, expires)
+              assert marked[key(directory)] == direct, f"{label}: the relayed comment differs."
+              lines.append(
+                  f"- {label}: artifact `{artifact['name']}`, {artifact['size_in_bytes']} bytes, "
+                  f"created {artifact['created_at']}, expires {artifact['expires_at']}. "
+                  f"The relayed comment equals the direct comment ({len(direct)} characters "
+                  "after the marker)."
+              )
+          assert not artifacts, sorted(artifacts)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              summary.write("\n".join(lines) + "\n")
+          print("\n".join(lines))
+          PY
