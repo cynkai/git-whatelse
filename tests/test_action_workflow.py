@@ -12,6 +12,7 @@ from whatelse.action_workflow import WORKFLOW_PATH, install_workflow, workflow_t
 from whatelse.demo import demo_environment, demo_repository
 
 PROJECT = Path(__file__).resolve().parents[1]
+ACTION_SHA = "ABCDEF0123456789" * 2 + "01234567"
 
 
 def git(root: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
@@ -32,6 +33,83 @@ def git(root: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
 
 
 class ActionWorkflowTests(unittest.TestCase):
+    def test_print_outputs_only_workflow_without_a_repository(self) -> None:
+        expected = (PROJECT / "examples/companion-files.yml").read_text(
+            encoding="utf-8"
+        )
+        for flags in ((), ("--action-sha", ACTION_SHA)):
+            with self.subTest(flags=flags), TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                result = git(root, "whatelse", "init-action", "--print", *flags)
+                selected = expected
+                if flags:
+                    selected = "\n".join(
+                        "        uses: cynkai/git-whatelse@" + ACTION_SHA.lower()
+                        if line.startswith("        uses: cynkai/git-whatelse@")
+                        else line
+                        for line in expected.split("\n")
+                    )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, selected)
+                self.assertEqual(result.stderr, "")
+                self.assertEqual(list(root.iterdir()), [])
+
+    def test_sha_install_changes_only_action_ref_and_preserves_git_state(self) -> None:
+        with demo_repository() as root:
+            before_head = git(root, "rev-parse", "HEAD").stdout
+            before_index = (root / ".git/index").read_bytes()
+            result = git(root, "whatelse", "init-action", "--action-sha", ACTION_SHA)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            generated = (root / WORKFLOW_PATH).read_text(encoding="utf-8")
+            original = workflow_text()
+            action_line = next(
+                line for line in original.splitlines() if "cynkai/git-whatelse@" in line
+            )
+            self.assertEqual(
+                generated,
+                original.replace(
+                    action_line,
+                    "        uses: cynkai/git-whatelse@" + ACTION_SHA.lower(),
+                ),
+            )
+            self.assertEqual(git(root, "rev-parse", "HEAD").stdout, before_head)
+            self.assertEqual((root / ".git/index").read_bytes(), before_index)
+
+    def test_invalid_sha_is_rejected_before_writing(self) -> None:
+        invalid = (
+            None,
+            "",
+            "v0.68.0",
+            "a" * 39,
+            "a" * 41,
+            "g" * 40,
+            "０" * 40,
+            "a" * 40 + "\n",
+            " " + "a" * 40,
+        )
+        for value in invalid:
+            for mode in ((), ("--print",)):
+                with self.subTest(case=(value, mode)), TemporaryDirectory() as temp:
+                    root = Path(temp)
+                    flags = ("--action-sha",) + (() if value is None else (value,))
+                    result = git(root, "whatelse", "init-action", *mode, *flags)
+                    self.assertEqual(result.returncode, 2)
+                    self.assertEqual(result.stdout, "")
+                    self.assertIn("--action-sha", result.stderr)
+                    self.assertFalse((root / ".github").exists())
+
+    def test_print_preserves_an_existing_workflow(self) -> None:
+        with demo_repository() as root:
+            destination = root / WORKFLOW_PATH
+            destination.parent.mkdir(parents=True)
+            destination.write_bytes(b"# Customized workflow\n")
+            result = git(
+                root, "whatelse", "init-action", "--print", "--action-sha", ACTION_SHA
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("cynkai/git-whatelse@" + ACTION_SHA.lower(), result.stdout)
+            self.assertEqual(destination.read_bytes(), b"# Customized workflow\n")
+
     def test_template_matches_downloadable_release_example(self) -> None:
         expected = (PROJECT / "examples/companion-files.yml").read_text(
             encoding="utf-8"
@@ -89,7 +167,7 @@ class ActionWorkflowTests(unittest.TestCase):
             destination = root / WORKFLOW_PATH
             destination.write_bytes(b"# Customized workflow\n")
 
-            result = git(root, "whatelse", "init-action")
+            result = git(root, "whatelse", "init-action", "--action-sha", ACTION_SHA)
 
             self.assertEqual(result.returncode, 2)
             self.assertIn(destination.name, result.stderr)

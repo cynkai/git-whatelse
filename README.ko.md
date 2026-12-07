@@ -2,17 +2,17 @@
 
 테스트, 문서, 변경 기록 중 **이번 수정과 함께 확인할 파일**을 추천합니다. 과거에 함께 수정된 횟수와 근거 커밋을 보여주며, 로컬에서 오프라인으로 실행하거나 PR에 연결할 수 있습니다.
 
-[**브라우저에서 바로 체험**](https://cynkai.github.io/git-whatelse/) · [내 저장소에서 사용](#내-저장소에서-사용하기) · [PR에 연결](#첫-pr-검토하기) · [English](README.md)
+[**브라우저에서 바로 체험**](https://cynkai.github.io/git-whatelse/) · [내 저장소에서 사용](#내-저장소에서-사용하기) · [PR에 연결](#첫-pr-검토하기) · [Marketplace](https://github.com/marketplace/actions/git-whatelse) · [English](README.md)
 
 ## 첫 PR 검토하기
 
-이미 변경 사항을 커밋했다면 워크플로를 추가하기 전에 [로컬에서 PR을 미리 검토](#커밋한-pr-미리-검토하기)할 수 있습니다.
+이미 변경 사항을 커밋했다면 워크플로를 추가하기 전에 [로컬에서 PR을 미리 검토](#커밋한-pr-미리-검토하기)할 수 있습니다. 저장소에서 Action을 전체 커밋 SHA로 지정해야 한다면 [워크플로를 커밋에 고정](#워크플로를-커밋에-고정하기)하세요.
 
-1. 내 저장소의 작업 브랜치에서 [터미널 명령으로 워크플로를 만들거나](#터미널에서-워크플로-추가하기), [시작용 워크플로](https://github.com/cynkai/git-whatelse/blob/v0.68.0/examples/companion-files.yml)를 `.github/workflows/companion-files.yml`로 저장합니다. 파일을 커밋하고 푸시합니다.
+1. 내 저장소의 작업 브랜치에서 [터미널 명령으로 워크플로를 만들거나](#터미널에서-워크플로-추가하기), [시작용 워크플로](https://github.com/cynkai/git-whatelse/blob/v0.69.0/examples/companion-files.yml)를 `.github/workflows/companion-files.yml`로 저장합니다. 파일을 커밋하고 푸시합니다.
 2. 이 브랜치로 PR을 열거나 업데이트합니다. 워크플로는 저장소 읽기 권한으로 PR의 마지막 커밋을 기준 브랜치와 비교합니다.
 3. **Actions → Check companion files**에서 해당 PR의 실행을 엽니다. **Review companion files** 작업의 알림에서 추천 개수를, 실행의 **Summary**에서 추천과 근거 커밋을 확인합니다. 추천이 0개인 실행도 성공할 수 있습니다.
 
-설정 오류로 실행이 실패하면 **Annotations**에서 **Git Whatelse** 오류를 확인합니다. 예를 들어 얕은 checkout에서 `require-full-history: 'true'`를 사용했다면 `fetch-depth: 0`을 설정할 위치를 안내합니다.
+설정 오류로 실행이 실패하면 **Annotations**에서 **Git Whatelse** 오류를 확인합니다. 예를 들어 얕은 checkout에서 `require-full-history: 'true'`를 사용했다면 `fetch-depth: 0`을 설정할 위치를 안내합니다. 직접 지정한 `base`를 찾지 못했다면 checkout에서 해당 ref나 커밋을 참조할 수 있는지 확인하세요.
 
 포크에서 처음 PR을 열면 기준 저장소의 관리자가 워크플로 실행을 승인해야 할 수 있습니다. [GitHub 워크플로 승인 안내](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/approve-runs-from-forks)
 
@@ -23,17 +23,28 @@
 `uv`가 있다면 Git 저장소 안에서 다음 명령을 실행합니다.
 
 ```sh
-uvx --from https://github.com/cynkai/git-whatelse/releases/download/v0.68.0/git_whatelse-0.68.0-py3-none-any.whl git-whatelse init-action
+uvx --from https://github.com/cynkai/git-whatelse/releases/download/v0.69.0/git_whatelse-0.69.0-py3-none-any.whl git-whatelse init-action
 ```
 
 CLI와 같은 버전의 Action을 사용하는 전체 워크플로를 저장소 루트에 만듭니다. 같은 경로에 파일이 있으면 덮어쓰지 않습니다. 설치한 CLI에서는 `git whatelse init-action`을, 단일 실행 파일에서는 `python3 git-whatelse.pyz init-action`을 사용합니다.
+
+### 워크플로를 커밋에 고정하기
+
+저장소 정책이 Action을 전체 커밋 SHA로 지정하도록 요구하면 [GitHub CLI](https://cli.github.com/)로 공식 저장소의 릴리스 태그에서 SHA를 조회하고 설치기에 전달하세요. [GitHub Actions 정책](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/enabling-features-for-your-repository/managing-github-actions-settings-for-a-repository)
+
+```sh
+sha=$(gh api repos/cynkai/git-whatelse/commits/v0.69.0 --jq .sha) &&
+  uvx --from https://github.com/cynkai/git-whatelse/releases/download/v0.69.0/git_whatelse-0.69.0-py3-none-any.whl git-whatelse init-action --action-sha "$sha"
+```
+
+`--print`를 추가하면 파일을 쓰지 않고 YAML을 출력합니다. 어느 디렉터리에서든 워크플로를 미리 보거나 커밋 SHA로 고정된 `uses:` 줄을 기존 워크플로에 복사할 수 있습니다.
 
 ### 커밋한 PR 미리 검토하기
 
 `uv`가 있다면 PR 작업 브랜치를 체크아웃하고 기준 브랜치를 fetch한 뒤 실행합니다. 작업 트리가 깨끗해도 공통 조상 이후 커밋된 변경을 검토합니다.
 
 ```sh
-uvx --from https://github.com/cynkai/git-whatelse/releases/download/v0.68.0/git_whatelse-0.68.0-py3-none-any.whl git-whatelse --base origin/main
+uvx --from https://github.com/cynkai/git-whatelse/releases/download/v0.69.0/git_whatelse-0.69.0-py3-none-any.whl git-whatelse --base origin/main
 ```
 
 `origin/main`은 PR의 실제 기준 브랜치에 맞게 바꿉니다. 예를 들어 포크에서 원본 저장소의 릴리스 브랜치로 PR을 열었다면 `upstream/release`를 지정합니다. `--markdown`을 추가하면 PR에 붙여 넣을 보고서를 만들 수 있습니다.
@@ -43,7 +54,7 @@ uvx --from https://github.com/cynkai/git-whatelse/releases/download/v0.68.0/git_
 브라우저에서는 설치 없이 예제의 변경 파일과 추천 기준을 바꿔 결과를 확인할 수 있습니다. 터미널에서 같은 파서 예제를 실행하려면 Python 3.10 이상과 Git 2.31 이상이 필요합니다. 데모는 임시 저장소를 만들고 실행 후 정리합니다.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.68.0/git-whatelse.pyz
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.69.0/git-whatelse.pyz
 python3 git-whatelse.pyz demo
 ```
 
@@ -54,13 +65,13 @@ python3 git-whatelse.pyz demo
 `uv`가 있다면 저장소 안에서 다음 명령으로 로컬 변경을 한 번 검토할 수 있습니다. 실행 파일을 PATH에 추가할 필요가 없습니다.
 
 ```sh
-uvx --from https://github.com/cynkai/git-whatelse/releases/download/v0.68.0/git_whatelse-0.68.0-py3-none-any.whl git-whatelse --worktree
+uvx --from https://github.com/cynkai/git-whatelse/releases/download/v0.69.0/git_whatelse-0.69.0-py3-none-any.whl git-whatelse --worktree
 ```
 
 자주 쓰려면 Git 하위 명령으로 설치합니다.
 
 ```sh
-uv tool install https://github.com/cynkai/git-whatelse/releases/download/v0.68.0/git_whatelse-0.68.0-py3-none-any.whl
+uv tool install https://github.com/cynkai/git-whatelse/releases/download/v0.69.0/git_whatelse-0.69.0-py3-none-any.whl
 git whatelse                        # 스테이징한 변경 검토
 git whatelse --worktree             # 스테이징 전 변경과 새 파일까지 검토
 git whatelse --worktree --focus 'src/**'  # 소스 변경을 기준으로 추천
@@ -73,7 +84,7 @@ git whatelse replay --trials 30      # 과거 커밋에서 추천 적중률 확�
 git whatelse -h                      # 임계값과 이력 범위 옵션 확인
 ```
 
-릴리스의 wheel 파일을 내려받아 `uv tool install --offline ./git_whatelse-0.68.0-py3-none-any.whl`로 설치할 수 있습니다. 릴리스의 `SHA256SUMS`에는 wheel과 단일 실행 파일의 체크섬이 함께 제공됩니다. [릴리스 파일](https://github.com/cynkai/git-whatelse/releases/tag/v0.68.0)
+릴리스의 wheel 파일을 내려받아 `uv tool install --offline ./git_whatelse-0.69.0-py3-none-any.whl`로 설치할 수 있습니다. 릴리스의 `SHA256SUMS`에는 wheel과 단일 실행 파일의 체크섬이 함께 제공됩니다. [릴리스 파일](https://github.com/cynkai/git-whatelse/releases/tag/v0.69.0)
 
 기본값은 최근 커밋 최대 500개, 공동 변경 3회 이상, 동반 수정 비율 60% 이상, 평소 빈도 대비 1.2배 이상입니다. 후보 파일은 세 개까지 보여줍니다. 근거가 충분하지 않으면 빈 목록을 반환합니다. 실제 수정이 필요한지는 해당 커밋과 현재 변경을 보고 판단할 수 있습니다.
 
@@ -141,7 +152,7 @@ Action에 `compare-policies: '[".github/whatelse-tests.json"]'`를 지정하면 
 
 ## 커밋할 때마다 확인하기
 
-[pre-commit](https://pre-commit.com/)을 쓰면 커밋할 때마다 검토 결과를 출력할 수 있습니다. `.pre-commit-config.yaml`의 `repos`에 `repo: https://github.com/cynkai/git-whatelse`, `rev: v0.68.0`과 훅 `id: git-whatelse`를 추가합니다. 추천이 있어도 커밋을 막지 않고, 정책 파일이 잘못됐거나 Git 오류가 나면 커밋을 멈춥니다. pre-commit 없이 쓰려면 `#!/bin/sh`와 `exec git whatelse` 두 줄을 `.git/hooks/pre-commit`에 저장하고 실행 권한을 줍니다. `git commit -a`나 `git commit PATH`로 커밋해도 실제로 커밋할 경로만 검토합니다. [설정 예시](README.md#check-each-commit)
+[pre-commit](https://pre-commit.com/)을 쓰면 커밋할 때마다 검토 결과를 출력할 수 있습니다. `.pre-commit-config.yaml`의 `repos`에 `repo: https://github.com/cynkai/git-whatelse`, `rev: v0.69.0`과 훅 `id: git-whatelse`를 추가합니다. 추천이 있어도 커밋을 막지 않고, 정책 파일이 잘못됐거나 Git 오류가 나면 커밋을 멈춥니다. pre-commit 없이 쓰려면 `#!/bin/sh`와 `exec git whatelse` 두 줄을 `.git/hooks/pre-commit`에 저장하고 실행 권한을 줍니다. `git commit -a`나 `git commit PATH`로 커밋해도 실제로 커밋할 경로만 검토합니다. [설정 예시](README.md#check-each-commit)
 
 ## 팀 추천 기준 공유하기
 
