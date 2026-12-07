@@ -213,7 +213,10 @@ def render_review_markdown(
     if not review.changed:
         messages = {
             "staged": "No staged changes.",
-            "worktree": "No changes in the working tree.",
+            "worktree": (
+                "No changes in the working tree. To review committed changes, "
+                f"use {code('--base REF')} with your pull request's target branch as REF."
+            ),
             "branch": "No changes since the merge base.",
         }
         lines.append(messages.get(review.scope, "No changed paths."))

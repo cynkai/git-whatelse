@@ -125,7 +125,8 @@ def show_review(result: Review) -> None:
             "Stage files with git add, or compare a branch with --base REF."
             if result.scope == "staged"
             else (
-                "No changes in the working tree."
+                "No changes in the working tree. To review committed changes, "
+                "use --base REF with your pull request's target branch as REF."
                 if result.scope == "worktree"
                 else "No changes since the merge base."
             )
