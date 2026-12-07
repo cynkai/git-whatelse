@@ -1,0 +1,64 @@
+name: Verify zero-result explanation
+on: pull_request
+permissions:
+  contents: read
+
+jobs:
+  review:
+    name: Explain a zero-result PR review
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Review with a strict support threshold
+        id: review
+        uses: cynkai/git-whatelse@cc6f4b5fabe8e657102a6cd4720d67fd7444d5b1
+        with:
+          base: ${{ github.event.pull_request.base.sha }}
+          head: ${{ github.event.pull_request.head.sha }}
+          min-support: '999'
+          require-full-history: 'true'
+          summary-notice: 'true'
+      - name: Follow the summary's explanation command
+        env:
+          RELEASE_SHA: 'cc6f4b5fabe8e657102a6cd4720d67fd7444d5b1'
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          SUGGESTION_COUNT: ${{ steps.review.outputs['suggestion-count'] }}
+          SUGGESTED_PATHS: ${{ steps.review.outputs['suggested-paths'] }}
+          PROVENANCE: ${{ steps.review.outputs['review-provenance'] }}
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$PR_HEAD"
+          test "$SUGGESTION_COUNT" = 0
+          test "$SUGGESTED_PATHS" = '[]'
+          history_tip=$(git merge-base "$PR_BASE" "$PR_HEAD")
+          jq -e --arg base "$PR_BASE" --arg head "$PR_HEAD" --arg tip "$history_tip" '
+            . == {review_base: $base, reviewed_head: $head, history_tip: $tip, shallow: false}
+          ' <<< "$PROVENANCE"
+
+          proof_dir=$(mktemp -d)
+          trap 'rm -rf "$proof_dir"' EXIT
+          git archive "$RELEASE_SHA" -- git-whatelse scripts/action_summary.py whatelse |
+            tar -x -C "$proof_dir"
+          GITHUB_STEP_SUMMARY="$proof_dir/summary.md" GITHUB_OUTPUT="$proof_dir/action-output" \
+            WHATELSE_BASE="$PR_BASE" WHATELSE_HEAD="$PR_HEAD" WHATELSE_MIN_SUPPORT=999 \
+            WHATELSE_REQUIRE_FULL_HISTORY=true python3 -I -X utf8 "$proof_dir/scripts/action_summary.py"
+          command=$(sed -e "s/&#45;/-/g" "$proof_dir/summary.md" | grep -oE 'git whatelse explain --base [0-9a-f]{40} --head [0-9a-f]{40} -- PATH')
+          test "$command" = "git whatelse explain --base $PR_BASE --head $PR_HEAD -- PATH"
+
+          read -r -a arguments <<< "${command#git whatelse }"
+          python3 -I -X utf8 "$proof_dir/git-whatelse" "${arguments[@]:0:5}" --min-support 999 --json \
+            "${arguments[5]}" tests/test_action_summary.py > "$proof_dir/explanation.json"
+          jq -e --arg base "$PR_BASE" --arg head "$PR_HEAD" --arg tip "$history_tip" '
+            .status == "below_threshold"
+            and .review_base == $base
+            and .reviewed_head == $head
+            and .history_tip == $tip
+            and .settings.min_support == 999
+            and (.failed_thresholds | index("min-support") != null)
+          ' "$proof_dir/explanation.json"
+          printf 'ZERO_REVIEW_PROOF %s %s tests/test_action_summary.py below_threshold min-support\n' "$PR_BASE" "$PR_HEAD"
