@@ -26,6 +26,15 @@ class DemoSiteTests(unittest.TestCase):
             f"releases/download/v{__version__}/git_whatelse-{__version__}-py3-none-any.whl",
             html,
         )
+        command = re.search(
+            r'<textarea id="branch-review-command"[^>]*>(.*?)</textarea>', html
+        )
+        assert command is not None
+        self.assertEqual(
+            command.group(1),
+            f"uvx --from https://github.com/cynkai/git-whatelse/releases/download/v{__version__}/"
+            f"git_whatelse-{__version__}-py3-none-any.whl git-whatelse --base origin/main",
+        )
         self.assertIn(
             f'href="https://github.com/cynkai/git-whatelse/blob/v{__version__}/'
             'examples/companion-files.yml"',
