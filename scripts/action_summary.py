@@ -21,6 +21,7 @@ from typing import BinaryIO, Final
 from urllib.parse import urljoin, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from whatelse.action_annotations import MAX_NOTICES, suggestion_notices
 from whatelse.analysis import BROADER_RANKINGS, Suggestion
 from whatelse.cli import main as cli_main
 from whatelse.repository import (
@@ -1491,11 +1492,60 @@ def relay_comment(
         _warn_comment(str(error), where)
 
 
+def annotate_suggestions(review: Review, *, summary_notice: bool) -> None:
+    """Show each suggestion as a notice on the changed file it came from.
+
+    GitHub shows the notices on the commit that the run reports on: the pull
+    request head, or GITHUB_SHA for other events.
+    """
+    if not review.suggestions or review.review_base is None:
+        return
+    event = os.environ.get("GITHUB_EVENT_NAME", "")
+    try:
+        commit = (
+            pull_request_event().head_sha
+            if event in ("pull_request", "pull_request_target")
+            else os.environ.get("GITHUB_SHA", "")
+        )
+        if not commit or not COMMIT_ID.fullmatch(commit):
+            message = "The run has no commit to annotate."
+            raise ValueError(message)
+        repo = Repository.discover()
+        try:
+            start = repo.merge_base(review.review_base, head_oid=commit)
+        except GitError as error:
+            message = (
+                f"Commit {commit[:12]} is not in the checkout. "
+                "Set fetch-depth: 0 on actions/checkout."
+            )
+            raise ValueError(message) from error
+        notices, notes = suggestion_notices(
+            review.suggestions,
+            lambda path: repo.first_changed_line(start, path, head_oid=commit),
+            commit=commit,
+            limit=MAX_NOTICES - (1 if summary_notice else 0),
+        )
+    except (OSError, ValueError, GitError) as error:
+        print(
+            f"git whatelse action: Skipped suggestion annotations. {str(error)!a}",
+            file=sys.stderr,
+        )
+        return
+    for notice in notices:
+        print(notice)
+    for note in notes:
+        print(f"git whatelse action: {note}", file=sys.stderr)
+
+
 def review_action() -> int:
     try:
         summary_notice = os.environ.get("WHATELSE_SUMMARY_NOTICE", "")
         if summary_notice not in ("", "true", "false"):
             message = "The summary-notice input must be true or false."
+            raise ValueError(message)
+        annotations = os.environ.get("WHATELSE_SUGGESTION_ANNOTATIONS", "")
+        if annotations not in ("", "true", "false"):
+            message = "The suggestion-annotations input must be true or false."
             raise ValueError(message)
         pr_comment = os.environ.get("WHATELSE_PR_COMMENT", "")
         if pr_comment not in ("", "true", "false", "relay"):
@@ -1609,6 +1659,10 @@ def review_action() -> int:
             comparison_writer=write_comparison,
             comparison_policy_root=comparison_policy_root,
         )
+        if status == 0 and annotations == "true" and published:
+            annotate_suggestions(
+                published[-1][1], summary_notice=summary_notice == "true"
+            )
         if status == 2:
             explain_incomplete_checkout(
                 base, head=head, use_config=use_config != "false"
