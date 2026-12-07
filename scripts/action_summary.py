@@ -477,6 +477,17 @@ def explain_incomplete_checkout(base: str, *, head: str, use_config: bool) -> No
         return
     try:
         if not repo.partial_clone():
+            if not shallow:
+                try:
+                    _ = repo.resolve_revision(base)
+                except GitError:
+                    message = (
+                        "The base input does not resolve to a local commit. "
+                        "Verify the base ref or commit ID and fetch it in an earlier "
+                        "step if it exists only on the remote."
+                    )
+                    print(f"git whatelse action: {message}", file=sys.stderr)
+                    annotate_setup_error(message)
             return
     except GitError:
         return

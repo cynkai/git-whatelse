@@ -90,6 +90,101 @@ class ActionSummaryTests(unittest.TestCase):
                     self.assertEqual(summary.read_bytes(), b"existing summary\n")
                     self.assertEqual(output.read_bytes(), b"existing=output\n")
 
+    def test_unavailable_full_checkout_refs_annotate_without_echoing_input(
+        self,
+    ) -> None:
+        # Given full history with unavailable base or explicitly requested head.
+        with demo_repository() as root, TemporaryDirectory() as temporary:
+            summary = Path(temporary) / "summary.md"
+            output = Path(temporary) / "output.txt"
+            summary.write_bytes(b"existing summary\n")
+            output.write_bytes(b"existing=output\n")
+            env = demo_environment()
+            env.update(
+                WHATELSE_BASE="HEAD",
+                WHATELSE_HEAD="HEAD",
+                GITHUB_EVENT_NAME="pull_request",
+                GITHUB_SERVER_URL="https://github.com",
+                GITHUB_REPOSITORY="example/project",
+                GITHUB_STEP_SUMMARY=str(summary),
+                GITHUB_OUTPUT=str(output),
+            )
+            for field in ("WHATELSE_BASE", "WHATELSE_HEAD"):
+                for value in ("missing-private-ref", "x%0A\r\n::notice::injected"):
+                    for runner in ("false", "true"):
+                        with self.subTest(field=field, value=value, runner=runner):
+                            # When review cannot resolve the requested commit.
+                            result = subprocess.run(
+                                [sys.executable, "-I", "-X", "utf8", str(SCRIPT)],
+                                cwd=root,
+                                env={**env, field: value, "GITHUB_ACTIONS": runner},
+                                capture_output=True,
+                                text=True,
+                                check=False,
+                            )
+                            # Then only Actions receives one safe error annotation.
+                            self.assertEqual(result.returncode, 2)
+                            self.assertEqual(
+                                len(result.stdout.splitlines()),
+                                1 if runner == "true" else 0,
+                            )
+                            if runner == "true":
+                                self.assertTrue(
+                                    result.stdout.startswith(
+                                        "::error title=Git Whatelse::"
+                                    )
+                                )
+                                self.assertIn(
+                                    "The base input does not resolve"
+                                    if field == "WHATELSE_BASE"
+                                    else "If the head commit exists only on the remote",
+                                    result.stdout,
+                                )
+                            self.assertNotIn(value, result.stdout)
+                            self.assertNotIn("::notice", result.stdout)
+                            self.assertLess(len(result.stdout), 500)
+                            self.assertEqual(
+                                summary.read_bytes(), b"existing summary\n"
+                            )
+                            self.assertEqual(output.read_bytes(), b"existing=output\n")
+
+    def test_invalid_policy_with_available_refs_does_not_annotate_checkout(
+        self,
+    ) -> None:
+        # Given valid local revisions with an invalid committed base policy.
+        with demo_repository() as root:
+            env = demo_environment()
+            (root / ".whatelse.json").write_text("{invalid", encoding="utf-8")
+            subprocess.run(
+                ["git", "add", ".whatelse.json"], cwd=root, env=env, check=True
+            )
+            subprocess.run(
+                ["git", "commit", "-qm", "Invalid policy"],
+                cwd=root,
+                env=env,
+                check=True,
+            )
+            env.update(
+                WHATELSE_BASE="HEAD",
+                WHATELSE_HEAD="HEAD",
+                GITHUB_ACTIONS="true",
+                GITHUB_SERVER_URL="https://github.com",
+                GITHUB_REPOSITORY="example/project",
+            )
+            # When review fails for policy parsing instead of missing Git data.
+            result = subprocess.run(
+                [sys.executable, "-I", "-X", "utf8", str(SCRIPT)],
+                cwd=root,
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            # Then the policy error remains free of a misleading checkout annotation.
+            self.assertEqual(result.returncode, 2)
+            self.assertIn(".whatelse.json", result.stderr)
+            self.assertEqual(result.stdout, "")
+
     def test_checkout_selection_error_annotation_omits_untrusted_input(self) -> None:
         # Given invalid checkout paths, including workflow-command-shaped input.
         with TemporaryDirectory() as temporary:
