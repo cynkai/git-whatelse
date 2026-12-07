@@ -3,16 +3,18 @@
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Final
+from typing import Final, NewType
 
 from . import __version__
 from .repository import GitError, Repository
 
 WORKFLOW_PATH: Final = Path(".github/workflows/companion-files.yml")
+ActionSHA = NewType("ActionSHA", str)
 _WORKFLOW_TEMPLATE: Final = """name: Check companion files
 
 on:
@@ -41,7 +43,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Review companion files
-        uses: cynkai/git-whatelse@v@VERSION@
+        uses: cynkai/git-whatelse@@ACTION_REF@
         with:
           base: >-
             ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha
@@ -60,12 +62,21 @@ class WorkflowSetupError(Exception):
         return f"{str(self.path)!a}: {self.reason}"
 
 
-def workflow_text() -> str:
+def _action_sha(value: str) -> ActionSHA:
+    """Parse a full commit SHA before any repository or filesystem access."""
+    if re.fullmatch(r"[0-9a-fA-F]{40}", value) is None:
+        raise argparse.ArgumentTypeError(
+            "expected a full 40-character hexadecimal commit SHA"
+        )
+    return ActionSHA(value.lower())
+
+
+def workflow_text(*, action_sha: ActionSHA | None = None) -> str:
     """Return the same release-pinned starter distributed in examples."""
-    return _WORKFLOW_TEMPLATE.replace("@VERSION@", __version__)
+    return _WORKFLOW_TEMPLATE.replace("@ACTION_REF@", action_sha or f"v{__version__}")
 
 
-def install_workflow(root: Path) -> Path:
+def install_workflow(root: Path, *, action_sha: ActionSHA | None = None) -> Path:
     """Create the starter exclusively without following destination symlinks."""
     directory = root.resolve()
     for component in WORKFLOW_PATH.parent.parts:
@@ -86,7 +97,7 @@ def install_workflow(root: Path) -> Path:
         ) from error
     try:
         with output:
-            output.write(workflow_text().encode("utf-8"))
+            output.write(workflow_text(action_sha=action_sha).encode("utf-8"))
     except OSError:
         destination.unlink(missing_ok=True)
         raise
@@ -103,10 +114,25 @@ def run(argv: Sequence[str]) -> int:
         ),
         epilog="No network access is needed. Review and commit the file, then open or update a pull request.",
     )
-    parser.parse_args(argv)
+    parser.add_argument(
+        "--action-sha",
+        type=_action_sha,
+        metavar="SHA",
+        help="pin Git Whatelse to a trusted full commit SHA instead of the installed release tag",
+    )
+    parser.add_argument(
+        "--print",
+        action="store_true",
+        dest="print_only",
+        help="print the workflow without creating files; works outside a Git repository",
+    )
+    args = parser.parse_args(argv)
+    if args.print_only:
+        sys.stdout.write(workflow_text(action_sha=args.action_sha))
+        return 0
     try:
         repo = Repository.discover()
-        destination = install_workflow(repo.root)
+        destination = install_workflow(repo.root, action_sha=args.action_sha)
     except (GitError, OSError, WorkflowSetupError) as error:
         detail = str(error)
         print(
