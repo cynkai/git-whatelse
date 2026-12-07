@@ -658,7 +658,43 @@ permissions:
           pr-comment: 'true'
 ```
 
-The comment uses the workflow's `GITHUB_TOKEN`, which needs `pull-requests: write`. GitHub gives `pull_request` runs from forks a read-only token, so in a public repository the Action skips the comment for those pull requests and keeps the review in the job summary and step outputs. A private repository's Actions settings can send write tokens to fork pull request workflows, so there the Action still tries. A failed comment logs a warning and does not fail the review. Runs for other events, such as `merge_group` or a manual run, skip the comment. [GitHub token permissions](https://docs.github.com/en/actions/tutorials/authenticate-with-github_token)
+The comment uses the workflow's `GITHUB_TOKEN`, which needs `pull-requests: write`. GitHub gives `pull_request` runs from forks a read-only token, so in a public repository the Action skips the comment for those pull requests and keeps the review in the job summary and step outputs. To comment on them as well, [relay the review](#comment-on-pull-requests-from-forks). A private repository's Actions settings can send write tokens to fork pull request workflows, so there the Action still tries. A failed comment logs a warning and does not fail the review. Runs for other events, such as `merge_group` or a manual run, skip the comment. [GitHub token permissions](https://docs.github.com/en/actions/tutorials/authenticate-with-github_token)
+
+### Comment on pull requests from forks
+
+Set `pr-comment: 'relay'` to comment on pull requests from forks too. Pull requests from branches in your repository still get the comment from the review workflow. For a pull request from a fork, the review workflow saves the review as a one-day workflow artifact, and a second workflow posts it with your repository's token when the run finishes.
+
+```yaml
+      - uses: cynkai/git-whatelse@v0.66.0
+        with:
+          pr-comment: 'relay'
+```
+
+Add the comment workflow to your default branch, for example as `.github/workflows/companion-files-comment.yml`. GitHub starts `workflow_run` workflows only from the default branch. Set `workflows` to the `name` of the review workflow.
+
+```yaml
+name: Comment companion files
+
+on:
+  workflow_run:
+    workflows: [Check companion files]
+    types: [completed]
+
+permissions:
+  actions: read
+  pull-requests: write
+
+jobs:
+  comment:
+    if: github.event.workflow_run.event == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: cynkai/git-whatelse@v0.66.0
+        with:
+          pr-comment: 'relay'
+```
+
+The comment workflow does not check out or run code from the pull request. It treats the saved review as untrusted data: it accepts only the fields the comment shows, escapes every path, and posts only on the pull request whose current head is the commit and repository of the run that saved the review. The comment links that run's Summary. Pin both workflows to the same Git Whatelse release. Policy comparisons from forks stay in the job summary. [GitHub workflow_run event](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_run)
 
 ### Use suggestions in later workflow steps
 

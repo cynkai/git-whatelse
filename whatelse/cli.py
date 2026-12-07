@@ -45,6 +45,7 @@ from .review_comparison_output import (
 )
 from .review_markdown import (
     MarkdownError,
+    ReviewMarkdownOptions,
     code,
     commit_reference,
     empty_suggestions_line,
@@ -840,18 +841,29 @@ def escape_unencodable_output() -> None:
 def _write_markdown(
     markdown: str,
     baseline: Review,
-    writer: Callable[[str, Review], None] | None,
+    options: ReviewMarkdownOptions,
+    writer: Callable[[str, Review, ReviewMarkdownOptions], None] | None,
 ) -> None:
     if writer is not None:
-        writer(markdown, baseline)
+        writer(markdown, baseline, options)
     else:
         write_markdown(markdown)
+
+
+def _markdown_options(policy: Policy, source: str | None) -> ReviewMarkdownOptions:
+    """Describe the effective policy the way review reports state it."""
+    return ReviewMarkdownOptions(
+        policy_source=source,
+        exclude_suggestions=policy.exclude_suggestions,
+        include_suggestions=policy.include_suggestions,
+        broader_ranking=policy.broader_ranking if policy.broader else None,
+    )
 
 
 def main(
     argv: Sequence[str] | None = None,
     *,
-    markdown_writer: Callable[[str, Review], None] | None = None,
+    markdown_writer: Callable[[str, Review, ReviewMarkdownOptions], None] | None = None,
     comparison_writer: Callable[[str, ReviewComparison], None] | None = None,
     comparison_policy_root: Path | None = None,
 ) -> int:
@@ -894,7 +906,7 @@ def _closed_output_pipe(error: OSError) -> bool:
 def _run(
     argv: Sequence[str] | None,
     *,
-    markdown_writer: Callable[[str, Review], None] | None = None,
+    markdown_writer: Callable[[str, Review, ReviewMarkdownOptions], None] | None = None,
     comparison_writer: Callable[[str, ReviewComparison], None] | None = None,
     comparison_policy_root: Path | None = None,
 ) -> int:
@@ -1009,7 +1021,12 @@ def _run(
                     if comparison_writer is not None:
                         comparison_writer(markdown, comparison)
                     else:
-                        _write_markdown(markdown, comparison.baseline, markdown_writer)
+                        _write_markdown(
+                            markdown,
+                            comparison.baseline,
+                            _markdown_options(policy, source),
+                            markdown_writer,
+                        )
                 else:
                     render = (
                         render_review_comparison_json
@@ -1029,15 +1046,11 @@ def _run(
                 focus_patterns=focus_patterns,
             )
         if args.markdown:
+            options = _markdown_options(policy, source)
             markdown = render_review_markdown(
-                result,
-                args.repository_url,
-                policy_source=source,
-                exclude_suggestions=policy.exclude_suggestions,
-                include_suggestions=policy.include_suggestions,
-                broader_ranking=policy.broader_ranking if policy.broader else None,
+                result, args.repository_url, **asdict(options)
             )
-            _write_markdown(markdown, result, markdown_writer)
+            _write_markdown(markdown, result, options, markdown_writer)
             return 0
     except (GitError, PolicyError, ReplayComparisonError, MarkdownError) as error:
         detail = str(error)

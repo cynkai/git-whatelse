@@ -1,12 +1,16 @@
+import io
 import json
+import math
 import os
 import re
 import subprocess
 import sys
 import threading
 import unittest
+import urllib.error
+import zipfile
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stderr, suppress
 from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -17,23 +21,37 @@ from urllib.parse import parse_qs, urlsplit
 
 from scripts.action_summary import (
     MAX_COMMENT_LENGTH,
+    MAX_RELAY_BYTES,
+    RELAY_FILE,
     CommentApi,
     PullRequestEvent,
+    RelayedReview,
+    RelayError,
+    TriggeringRun,
     comment_body,
     comment_marker,
+    parse_relay,
     pull_request_event,
+    relay_document,
+    relay_file,
+    save_relay,
+    triggering_run,
     workflow_run_url,
 )
 from whatelse.analysis import Suggestion
 from whatelse.demo import demo_environment, demo_repository
 from whatelse.review import Review
-from whatelse.review_markdown import code
+from whatelse.review_markdown import ReviewMarkdownOptions, code
 
-SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "action_summary.py"
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = ROOT / "scripts" / "action_summary.py"
 REPOSITORY = "example/project"
 NUMBER = 7
 TOKEN = "test-token"
 BOT = {"login": "github-actions[bot]", "type": "Bot"}
+# The pull_request run that saved a review for the comment workflow.
+TRIGGERING_RUN = 42
+FORK_REPOSITORY = 2
 
 
 class FakeGitHub:
@@ -47,9 +65,16 @@ class FakeGitHub:
         failures: dict[str, int] | None = None,
         next_page_url: str | None = None,
         pull_head: object = None,
+        pull_head_repo: object = None,
+        artifacts: list[dict[str, Any]] | None = None,
+        archive_url: str | None = None,
     ) -> None:
         self.comments = list(comments or [])
         self.pull_head = pull_head
+        self.pull_head_repo = pull_head_repo
+        self.artifacts = list(artifacts or [])
+        # Artifact downloads redirect here, as GitHub redirects to storage.
+        self.archive_url = archive_url
         self.page_size = page_size
         self.failures = failures or {}
         self.next_page_url = next_page_url
@@ -104,7 +129,9 @@ class FakeGitHub:
                         "payload": payload,
                     }
                 )
-                status = fake.failures.get(self.command)
+                status = fake.failures.get(
+                    self.command, fake.failures.get(urlsplit(self.path).path)
+                )
                 if status is not None:
                     self._reply(status, {"message": "Resource not accessible"})
                     return None
@@ -115,8 +142,27 @@ class FakeGitHub:
                     return
                 parts = urlsplit(self.path)
                 if parts.path == f"/repos/{REPOSITORY}/pulls/{NUMBER}":
-                    pull = {"number": NUMBER, "head": {"sha": fake.pull_head}}
-                    self._reply(200, pull)
+                    head: dict[str, Any] = {"sha": fake.pull_head}
+                    if fake.pull_head_repo is not None:
+                        head["repo"] = {"id": fake.pull_head_repo}
+                    self._reply(200, {"number": NUMBER, "head": head})
+                    return
+                runs = f"/repos/{REPOSITORY}/actions/runs/{TRIGGERING_RUN}"
+                if parts.path == f"{runs}/artifacts":
+                    listing = {
+                        "total_count": len(fake.artifacts),
+                        "artifacts": fake.artifacts,
+                    }
+                    self._reply(200, listing)
+                    return
+                archive = re.fullmatch(
+                    rf"/repos/{REPOSITORY}/actions/artifacts/(\d+)/zip", parts.path
+                )
+                if archive and fake.archive_url is not None:
+                    self.send_response(302)
+                    self.send_header("Location", f"{fake.archive_url}/{archive[1]}")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
                     return
                 expected = f"/repos/{REPOSITORY}/issues/{NUMBER}/comments"
                 if parts.path != expected:
@@ -161,6 +207,106 @@ class FakeGitHub:
                 self._reply(404, {"message": "Not Found"})
 
         return Handler
+
+
+class FakeStorage:
+    """Serve artifact archives the way GitHub's signed storage URLs do."""
+
+    def __init__(
+        self, archives: dict[str, bytes], *, length: str | None = "actual"
+    ) -> None:
+        self.archives = archives
+        self.length = length
+        self.requests: list[dict[str, Any]] = []
+        self._server = ThreadingHTTPServer(("127.0.0.1", 0), self._handler())
+        self._thread = threading.Thread(target=self._server.serve_forever)
+
+    @property
+    def url(self) -> str:
+        host, port = self._server.server_address[:2]
+        return f"http://{host}:{port}/blob"
+
+    def __enter__(self) -> "FakeStorage":
+        self._thread.start()
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self._server.shutdown()
+        self._server.server_close()
+        self._thread.join()
+
+    def _handler(self) -> type[BaseHTTPRequestHandler]:
+        fake = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, format: str, *args: object) -> None:
+                pass
+
+            def do_GET(self) -> None:
+                fake.requests.append(
+                    {
+                        "path": self.path,
+                        "authorization": self.headers.get("Authorization"),
+                    }
+                )
+                content = fake.archives.get(self.path.removeprefix("/blob/"))
+                if content is None:
+                    self.send_response(404)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "application/zip")
+                if fake.length == "actual":
+                    self.send_header("Content-Length", str(len(content)))
+                elif fake.length is not None:
+                    self.send_header("Content-Length", fake.length)
+                self.end_headers()
+                with suppress(OSError):
+                    self.wfile.write(content)
+
+        return Handler
+
+
+def relay_archive(document: bytes, name: str = RELAY_FILE) -> bytes:
+    """Pack a saved review the way actions/upload-artifact archives one file."""
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as bundle:
+        bundle.writestr(name, document)
+    return buffer.getvalue()
+
+
+def relay_artifact(
+    artifact_id: int, key: str, *, size: int = 1000, expired: bool = False
+) -> dict[str, Any]:
+    return {
+        "id": artifact_id,
+        "name": f"git-whatelse-pr-comment-{key}",
+        "size_in_bytes": size,
+        "expired": expired,
+    }
+
+
+def workflow_run_event(
+    directory: Path,
+    head: str,
+    *,
+    head_repo: int | None = FORK_REPOSITORY,
+    event: str = "pull_request",
+    attempt: int = 1,
+) -> Path:
+    """Describe the finished pull_request run that started a workflow_run run."""
+    run = {
+        "id": TRIGGERING_RUN,
+        "run_attempt": attempt,
+        "event": event,
+        "head_sha": head,
+        "head_repository": None if head_repo is None else {"id": head_repo},
+        "pull_requests": [],
+    }
+    path = directory / "workflow-run-event.json"
+    path.write_text(json.dumps({"action": "completed", "workflow_run": run}), "utf-8")
+    return path
 
 
 @contextmanager
@@ -431,7 +577,7 @@ class PullRequestCommentTests(unittest.TestCase):
             self.assertEqual(github.requests, [])
 
     def test_rejects_an_invalid_input_before_the_review(self) -> None:
-        # Given a pr-comment value other than true or false.
+        # Given a pr-comment value other than true, false or relay.
         with committed_demo() as root, TemporaryDirectory() as temporary:
             with FakeGitHub() as github:
                 env = action_environment(
@@ -441,7 +587,9 @@ class PullRequestCommentTests(unittest.TestCase):
                 result = run_action(root, env)
             # Then it fails without a summary or an API request.
             self.assertEqual(result.returncode, 2)
-            self.assertIn("pr-comment input must be true or false", result.stderr)
+            self.assertIn(
+                "pr-comment input must be true, false or relay", result.stderr
+            )
             self.assertFalse((Path(temporary) / "summary.md").exists())
             self.assertEqual(github.requests, [])
 
@@ -628,6 +776,9 @@ class ForkPullRequestTests(unittest.TestCase):
                     )
                     self.assertEqual(
                         "read-only token" in result.stderr, skipped, result.stderr
+                    )
+                    self.assertEqual(
+                        "set pr-comment to relay" in result.stderr, skipped
                     )
                     self.assertIn(
                         "suggestion-count=1", (directory / "output.txt").read_text()
@@ -910,6 +1061,683 @@ class CommentBodyTests(unittest.TestCase):
                     os.environ.pop(name, None)
                 else:
                     os.environ[name] = value
+
+
+KEY = "0123456789abcdef"
+
+
+def key_for(env: dict[str, str]) -> str:
+    matched = re.search(r"pr-comment:([0-9a-f]{16})", marker_for(env))
+    assert matched is not None
+    return matched[1]
+
+
+def fork_relay_environment(
+    directory: Path, api_url: str, head: str, **overrides: str
+) -> dict[str, str]:
+    """Run the review workflow for a pull request from a fork, set to relay."""
+    env = action_environment(
+        directory,
+        api_url,
+        WHATELSE_PR_COMMENT="relay",
+        RUNNER_TEMP=str(directory / "runner"),
+        **overrides,
+    )
+    env["GITHUB_EVENT_PATH"] = str(
+        fork_event(directory, head, head_repo={"id": FORK_REPOSITORY}, private=False)
+    )
+    return env
+
+
+def comment_environment(
+    directory: Path, api_url: str, head: str, **event: Any
+) -> dict[str, str]:
+    """Run the comment workflow after the pull_request run that saved a review."""
+    return action_environment(
+        directory,
+        api_url,
+        GITHUB_EVENT_NAME="workflow_run",
+        GITHUB_EVENT_PATH=str(workflow_run_event(directory, head, **event)),
+        GITHUB_WORKFLOW="Comment companion files",
+        GITHUB_JOB="comment",
+        GITHUB_RUN_ID="99",
+        WHATELSE_PR_COMMENT="relay",
+    )
+
+
+def workflow_directories(root: Path) -> tuple[Path, Path]:
+    review, comment = root / "review", root / "comment"
+    review.mkdir()
+    comment.mkdir()
+    return review, comment
+
+
+class RelaySaveTests(unittest.TestCase):
+    def test_saves_a_fork_review_for_the_comment_workflow(self) -> None:
+        # Given a pull_request run for a fork with pr-comment: relay.
+        with committed_demo() as root, TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            head = git(root, "rev-parse", "HEAD")
+            with FakeGitHub() as github:
+                env = fork_relay_environment(directory, github.url, head)
+                # When the review finishes.
+                result = run_action(root, env)
+            # Then it saves the review for the upload step and calls no API.
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(github.requests, [])
+            self.assertEqual(result.stdout, "")
+            self.assertIn("Saved the review of pull request #7", result.stderr)
+            outputs = step_outputs(directory)
+            key = key_for(env)
+            self.assertEqual(outputs["relay-name"], f"git-whatelse-pr-comment-{key}")
+            saved = Path(outputs["relay-file"])
+            self.assertEqual(
+                saved, directory / "runner" / "git-whatelse" / key / RELAY_FILE
+            )
+            relayed = parse_relay(saved.read_bytes())
+            self.assertEqual((relayed.comment, relayed.number), (key, NUMBER))
+            self.assertEqual(relayed.review.reviewed_head, head)
+            self.assertEqual(
+                [item.path for item in relayed.review.suggestions],
+                ["tests/test_parser.py"],
+            )
+            # And the summary and step outputs stay those of the review.
+            self.assertEqual(outputs["suggestion-count"], "1")
+            summary = (directory / "summary.md").read_text("utf-8")
+            self.assertIn(code("tests/test_parser.py"), summary)
+
+    def test_comments_directly_on_pull_requests_from_the_repository(self) -> None:
+        # Given a pull request whose branch lives in the base repository.
+        with committed_demo() as root, TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            head = git(root, "rev-parse", "HEAD")
+            with FakeGitHub(pull_head=head) as github:
+                env = fork_relay_environment(directory, github.url, head)
+                env["GITHUB_EVENT_PATH"] = str(
+                    fork_event(directory, head, head_repo={"id": 1}, private=False)
+                )
+                # When the review with pr-comment: relay finishes.
+                result = run_action(root, env)
+            # Then it comments like pr-comment: true and saves nothing.
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, "")
+            self.assertEqual(github.methods(), ["GET", "GET", "POST"])
+            self.assertNotIn("relay-file", step_outputs(directory))
+            self.assertFalse((directory / "runner").exists())
+
+    def test_leaves_policy_comparisons_from_forks_in_the_summary(self) -> None:
+        # Given a fork pull request whose workflow compares a candidate policy.
+        with committed_demo() as root, TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            head = git(root, "rev-parse", "HEAD")
+            (root / "candidate.json").write_text('{"min-support": 99}', "utf-8")
+            with FakeGitHub() as github:
+                env = fork_relay_environment(
+                    directory,
+                    github.url,
+                    head,
+                    WHATELSE_COMPARE_POLICIES='["candidate.json"]',
+                )
+                # When the review finishes.
+                result = run_action(root, env)
+            # Then the comparison stays in the summary and nothing is saved.
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, "")
+            self.assertEqual(github.requests, [])
+            self.assertIn("posts reviews, not policy comparisons", result.stderr)
+            self.assertNotIn("relay-file", step_outputs(directory))
+            summary = (directory / "summary.md").read_text("utf-8")
+            self.assertIn("policy comparison", summary)
+
+    def test_keeps_a_review_too_large_to_save_in_the_summary(self) -> None:
+        # Given a review whose saved form would exceed the relay limit.
+        changed = [f"src/{index:07d}/{'x' * 40}.py" for index in range(180000)]
+        review = Review("branch", None, 0, False, changed, [])
+        with TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            environment = {
+                "RUNNER_TEMP": str(directory / "runner"),
+                "GITHUB_OUTPUT": str(directory / "output.txt"),
+            }
+            stderr = io.StringIO()
+            with patch.dict(os.environ, environment), redirect_stderr(stderr):
+                # When the review workflow would save it.
+                save_relay(NUMBER, review, ReviewMarkdownOptions())
+            # Then it says why and saves nothing for the upload step.
+            self.assertIn("too large for the comment workflow", stderr.getvalue())
+            self.assertFalse((directory / "runner").exists())
+            self.assertFalse((directory / "output.txt").exists())
+
+
+class RelayCommentTests(unittest.TestCase):
+    def saved_review(
+        self, root: Path, directory: Path, **overrides: str
+    ) -> tuple[bytes, str]:
+        """Run the review workflow for a fork and return what it saved."""
+        head = git(root, "rev-parse", "HEAD")
+        env = fork_relay_environment(
+            directory, "http://unused.invalid", head, **overrides
+        )
+        result = run_action(root, env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        outputs = step_outputs(directory)
+        key = outputs["relay-name"].removeprefix("git-whatelse-pr-comment-")
+        return Path(outputs["relay-file"]).read_bytes(), key
+
+    def test_posts_the_comment_that_a_direct_run_posts(self) -> None:
+        with committed_demo() as root, TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            review_directory, comment_directory = workflow_directories(directory)
+            head = git(root, "rev-parse", "HEAD")
+            # Given the comment a run with a write token posts for this review,
+            # with settings that the report states.
+            settings = {
+                "WHATELSE_EXCLUDE_SUGGESTIONS": '["vendor/**"]',
+                "WHATELSE_BROADER": "true",
+            }
+            with FakeGitHub(pull_head=head) as direct:
+                env = action_environment(directory, direct.url, **settings)
+                env["GITHUB_EVENT_PATH"] = str(
+                    fork_event(directory, head, head_repo={"id": 1}, private=False)
+                )
+                self.assertEqual(run_action(root, env).returncode, 0)
+            (expected,) = direct.comments
+            self.assertIn("Excluding suggestions matching 1 pattern", expected["body"])
+            # And the review that the same job saved for a fork pull request.
+            document, key = self.saved_review(root, review_directory, **settings)
+            artifacts = [
+                {"id": 4, "name": "coverage", "size_in_bytes": 10, "expired": False},
+                relay_artifact(5, key, size=len(document)),
+            ]
+            with FakeStorage({"5": relay_archive(document)}) as storage:
+                with FakeGitHub(
+                    pull_head=head,
+                    pull_head_repo=FORK_REPOSITORY,
+                    artifacts=artifacts,
+                    archive_url=storage.url,
+                ) as github:
+                    # When the comment workflow runs without a checkout.
+                    result = run_action(
+                        comment_directory,
+                        comment_environment(comment_directory, github.url, head),
+                    )
+            # Then it posts the same comment on the pull request.
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, "")
+            self.assertIn("Commented on pull request #7", result.stderr)
+            (comment,) = github.comments
+            self.assertEqual(comment["body"], expected["body"])
+            self.assertEqual(
+                [
+                    (request["method"], urlsplit(request["path"]).path)
+                    for request in github.requests
+                ],
+                [
+                    ("GET", f"/repos/{REPOSITORY}/actions/runs/42/artifacts"),
+                    ("GET", f"/repos/{REPOSITORY}/actions/artifacts/5/zip"),
+                    ("GET", f"/repos/{REPOSITORY}/pulls/{NUMBER}"),
+                    ("GET", f"/repos/{REPOSITORY}/issues/{NUMBER}/comments"),
+                    ("POST", f"/repos/{REPOSITORY}/issues/{NUMBER}/comments"),
+                ],
+            )
+            # And the token stays on the API host.
+            self.assertEqual(
+                {request["authorization"] for request in github.requests},
+                {f"Bearer {TOKEN}"},
+            )
+            self.assertEqual(
+                storage.requests, [{"path": "/blob/5", "authorization": None}]
+            )
+
+    def test_updates_its_comment_and_skips_an_unchanged_one(self) -> None:
+        # Given a saved review and an earlier comment from the same job.
+        with committed_demo() as root, TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            review_directory, comment_directory = workflow_directories(directory)
+            head = git(root, "rev-parse", "HEAD")
+            document, key = self.saved_review(root, review_directory)
+            earlier = {"id": 5, "body": f"{comment_marker(key)}\nEarlier", "user": BOT}
+            with FakeStorage({"5": relay_archive(document)}) as storage:
+                with FakeGitHub(
+                    [earlier],
+                    pull_head=head,
+                    pull_head_repo=FORK_REPOSITORY,
+                    artifacts=[relay_artifact(5, key)],
+                    archive_url=storage.url,
+                ) as github:
+                    env = comment_environment(comment_directory, github.url, head)
+                    # When the comment workflow runs twice for the same run.
+                    updated = run_action(comment_directory, env)
+                    repeated = run_action(comment_directory, env)
+            # Then it edits the comment once.
+            for result in (updated, repeated):
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, "")
+            self.assertEqual(github.methods(), ["GET"] * 4 + ["PATCH"] + ["GET"] * 4)
+            self.assertIn("Updated the comment on pull request #7", updated.stderr)
+            (comment,) = github.comments
+            self.assertIn(code("tests/test_parser.py"), comment["body"])
+
+    def test_posts_saved_paths_as_code_without_mentions_or_links(self) -> None:
+        # Given a fork that saved a review with a hostile path.
+        hostile = "@maintainers [merge](https://example.com) <img src=x> ![x](y)"
+        review = Review(
+            "branch",
+            "a" * 40,
+            9,
+            False,
+            ["src/parser.py"],
+            [Suggestion(hostile, "src/parser.py", 3, 3, 4, 9, 1.0, 2.25, ("b" * 40,))],
+        )
+        document = relay_document(KEY, NUMBER, review, ReviewMarkdownOptions())
+        head = "c" * 40
+        with TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            with FakeStorage({"5": relay_archive(document)}) as storage:
+                with FakeGitHub(
+                    pull_head=head,
+                    pull_head_repo=FORK_REPOSITORY,
+                    artifacts=[relay_artifact(5, KEY)],
+                    archive_url=storage.url,
+                ) as github:
+                    # When the comment workflow posts it.
+                    result = run_action(
+                        directory, comment_environment(directory, github.url, head)
+                    )
+            # Then the path appears only as escaped code.
+            self.assertEqual(result.returncode, 0, result.stderr)
+            (comment,) = github.comments
+            self.assertIn(code(hostile), comment["body"])
+            for fragment in ("@maintainers", "](https://example.com)", "<img", "!["):
+                self.assertNotIn(fragment, comment["body"])
+
+    def test_posts_nothing_when_the_run_saved_no_review(self) -> None:
+        # Given runs that saved other or expired artifacts, or no pull request run.
+        with TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            artifacts = [
+                {"id": 4, "name": "coverage", "size_in_bytes": 10, "expired": False},
+                {"id": 6, "name": "git-whatelse-pr-comment-ABC", "size_in_bytes": 1},
+                relay_artifact(7, KEY, expired=True),
+            ]
+            cases = (
+                ({}, ["GET"], "saved no review to post"),
+                ({"event": "push"}, [], "did not run for a pull_request event"),
+            )
+            for event, methods, message in cases:
+                with self.subTest(event=event):
+                    with FakeGitHub(artifacts=artifacts) as github:
+                        # When the comment workflow runs.
+                        result = run_action(
+                            directory,
+                            comment_environment(
+                                directory, github.url, "c" * 40, **event
+                            ),
+                        )
+                    # Then it says so and does not touch the pull request.
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stdout, "")
+                    self.assertEqual(github.methods(), methods)
+                    self.assertIn(message, result.stderr)
+
+    def test_posts_only_on_the_pull_request_that_the_run_reviewed(self) -> None:
+        # Given a saved review and pull requests that do not match the run.
+        head = "c" * 40
+        document = relay_document(
+            KEY,
+            NUMBER,
+            Review("branch", None, 0, False, [], []),
+            ReviewMarkdownOptions(),
+        )
+        cases = (
+            # Another fork, a deleted fork, and a run without a head repository.
+            ({"pull_head_repo": 99}, {}, "does not come from the run's head"),
+            ({}, {}, "does not come from the run's head"),
+            (
+                {"pull_head_repo": FORK_REPOSITORY},
+                {"head_repo": None},
+                "does not come from the run's head",
+            ),
+            # The pull request received newer commits after the run.
+            ({"pull_head_repo": FORK_REPOSITORY, "pull_head": "f" * 40}, {}, None),
+        )
+        with TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            for pull, event, warning in cases:
+                with self.subTest(pull=pull, event=event):
+                    with FakeStorage({"5": relay_archive(document)}) as storage:
+                        with FakeGitHub(
+                            **{"pull_head": head, **pull},
+                            artifacts=[relay_artifact(5, KEY)],
+                            archive_url=storage.url,
+                        ) as github:
+                            # When the comment workflow checks the pull request.
+                            result = run_action(
+                                directory,
+                                comment_environment(
+                                    directory, github.url, head, **event
+                                ),
+                            )
+                    # Then it reads no comments and writes none.
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(github.methods(), ["GET", "GET", "GET"])
+                    self.assertEqual(github.comments, [])
+                    if warning is None:
+                        self.assertEqual(result.stdout, "")
+                        self.assertIn(
+                            "has commits newer than workflow run 42", result.stderr
+                        )
+                    else:
+                        (line,) = result.stdout.splitlines()
+                        self.assertIn(warning, line)
+
+    def test_warns_about_artifacts_it_cannot_trust(self) -> None:
+        valid = relay_document(
+            KEY,
+            NUMBER,
+            Review("branch", None, 0, False, [], []),
+            ReviewMarkdownOptions(),
+        )
+        cases = (
+            (
+                relay_artifact(5, "f" * 16),
+                relay_archive(valid),
+                "does not match its artifact name",
+            ),
+            (
+                relay_artifact(5, KEY),
+                relay_archive(b'{"version": 2}'),
+                "has another format",
+            ),
+            (
+                relay_artifact(5, KEY),
+                b"not a zip archive",
+                "not a readable ZIP archive",
+            ),
+            (relay_artifact(5, KEY, size=MAX_RELAY_BYTES + 1), b"", "exceeds 8 MiB"),
+        )
+        with TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            for artifact, archive, message in cases:
+                with self.subTest(message=message):
+                    with FakeStorage({"5": archive}) as storage:
+                        with FakeGitHub(
+                            pull_head="c" * 40,
+                            pull_head_repo=FORK_REPOSITORY,
+                            artifacts=[artifact],
+                            archive_url=storage.url,
+                        ) as github:
+                            # When the comment workflow reads the artifact.
+                            result = run_action(
+                                directory,
+                                comment_environment(directory, github.url, "c" * 40),
+                            )
+                    # Then it warns once, before reading the pull request.
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    (warning,) = result.stdout.splitlines()
+                    self.assertIn(message, warning)
+                    self.assertIn("the Summary of workflow run 42", warning)
+                    self.assertNotIn(f"/pulls/{NUMBER}", str(github.requests))
+                    self.assertEqual(github.comments, [])
+
+    def test_names_the_permissions_and_limits_the_reviews_it_posts(self) -> None:
+        with TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            # Given a token without actions: read.
+            path = f"/repos/{REPOSITORY}/actions/runs/{TRIGGERING_RUN}/artifacts"
+            with FakeGitHub(failures={path: 403}) as github:
+                refused = run_action(
+                    directory, comment_environment(directory, github.url, "c" * 40)
+                )
+            # Then the warning names the permissions the comment workflow needs.
+            (warning,) = refused.stdout.splitlines()
+            self.assertIn("HTTP 403", warning)
+            self.assertIn("Grant actions: read and pull-requests: write", warning)
+            # Given more saved reviews than one job could have saved.
+            artifacts = [
+                relay_artifact(5 + index, f"{index:016x}") for index in range(11)
+            ]
+            with FakeGitHub(artifacts=artifacts) as github:
+                crowded = run_action(
+                    directory, comment_environment(directory, github.url, "c" * 40)
+                )
+            # Then it tries only the first ten.
+            self.assertEqual(crowded.returncode, 0, crowded.stderr)
+            self.assertEqual(github.methods(), ["GET"] * 11)
+            self.assertIn("saved 11 reviews", crowded.stdout.splitlines()[0])
+
+
+class TriggeringRunTests(unittest.TestCase):
+    def test_reads_the_run_that_saved_reviews_from_the_event(self) -> None:
+        run = {
+            "id": 42,
+            "run_attempt": 2,
+            "event": "pull_request",
+            "head_sha": "c" * 40,
+            "head_repository": {"id": FORK_REPOSITORY},
+        }
+        cases = (
+            (run, TriggeringRun(42, 2, "c" * 40, FORK_REPOSITORY)),
+            (
+                {**run, "run_attempt": 0},
+                TriggeringRun(42, None, "c" * 40, FORK_REPOSITORY),
+            ),
+            ({**run, "head_repository": None}, TriggeringRun(42, 2, "c" * 40, None)),
+            (
+                {**run, "head_repository": {"id": True}},
+                TriggeringRun(42, 2, "c" * 40, None),
+            ),
+            ({**run, "event": "pull_request_target"}, None),
+            ({**run, "id": True}, ValueError),
+            ({**run, "id": "42"}, ValueError),
+            ({**run, "head_sha": "HEAD"}, ValueError),
+            (None, ValueError),
+        )
+        with TemporaryDirectory() as temporary:
+            path = Path(temporary) / "event.json"
+            for payload, expected in cases:
+                with self.subTest(payload=payload):
+                    path.write_text(json.dumps({"workflow_run": payload}), "utf-8")
+                    with patch.dict(os.environ, {"GITHUB_EVENT_PATH": str(path)}):
+                        if expected is ValueError:
+                            with self.assertRaises(ValueError):
+                                triggering_run()
+                        else:
+                            self.assertEqual(triggering_run(), expected)
+
+
+class RelayFormatTests(unittest.TestCase):
+    review = Review(
+        "branch",
+        "a" * 40,
+        12,
+        True,
+        ["src/parser.py", "docs/\udcff.md"],
+        [
+            Suggestion(
+                "tests/test_parser.py",
+                "src/parser.py",
+                3,
+                4,
+                5,
+                12,
+                0.75,
+                2.4000000000000004,
+                ("b" * 40, "c" * 64),
+            ),
+            Suggestion(
+                "docs/parser.md",
+                "src/parser.py",
+                2,
+                4,
+                2,
+                12,
+                0.5,
+                3.0,
+                ("d" * 40,),
+                True,
+            ),
+        ],
+        {"tests/test_parser.py": ["tests/old_parser.py"], "src/parser.py": []},
+        ("src/**",),
+        ["src/parser.py"],
+        "e" * 40,
+        "f" * 40,
+    )
+    options = ReviewMarkdownOptions(
+        ".whatelse.json", ("vendor/**",), ("tests/**", "docs/**"), "pair-confidence"
+    )
+
+    def changed(self, edit: Any) -> bytes:
+        document = json.loads(relay_document(KEY, NUMBER, self.review, self.options))
+        edit(document)
+        return json.dumps(document).encode("utf-8")
+
+    def test_reads_back_every_field_that_the_comment_renders(self) -> None:
+        data = relay_document(KEY, NUMBER, self.review, self.options)
+        self.assertTrue(data.isascii())
+        self.assertEqual(
+            parse_relay(data), RelayedReview(KEY, NUMBER, self.review, self.options)
+        )
+
+    def test_rejects_anything_the_review_workflow_does_not_save(self) -> None:
+        def suggestion(**values: Any) -> Any:
+            return lambda document: document["review"]["suggestions"][0].update(values)
+
+        def review(**values: Any) -> Any:
+            return lambda document: document["review"].update(values)
+
+        cases = {
+            "not JSON": b"{",
+            "not UTF-8": b'{"version": 1, "comment": "\xff"}',
+            "deeply nested": b"[" * 100000,
+            "repeated key": b'{"pull_request": 8, '
+            + relay_document(KEY, NUMBER, self.review, self.options)[1:],
+            "newer format": self.changed(lambda d: d.update(version=2)),
+            "format as text": self.changed(lambda d: d.update(version="1")),
+            "format as boolean": self.changed(lambda d: d.update(version=True)),
+            "format as float": self.changed(lambda d: d.update(version=1.0)),
+            "extra field": self.changed(lambda d: d.update(url="https://example.com")),
+            "missing field": self.changed(lambda d: d.pop("review")),
+            "uppercase comment key": self.changed(
+                lambda d: d.update(comment=KEY.upper())
+            ),
+            "short comment key": self.changed(lambda d: d.update(comment=KEY[:8])),
+            "pull request zero": self.changed(lambda d: d.update(pull_request=0)),
+            "pull request boolean": self.changed(lambda d: d.update(pull_request=True)),
+            "pull request text": self.changed(lambda d: d.update(pull_request="7")),
+            "unknown scope": self.changed(review(scope="everything")),
+            "negative count": self.changed(review(eligible_commits=-1)),
+            "fractional count": self.changed(review(eligible_commits=1.5)),
+            "changed path number": self.changed(review(changed=[1])),
+            "short history tip": self.changed(review(history_tip="abc1234")),
+            "symbolic head": self.changed(review(reviewed_head="HEAD")),
+            "earlier paths list": self.changed(review(previous_paths=[])),
+            "earlier path number": self.changed(review(previous_paths={"a": [1]})),
+            "focus patterns text": self.changed(review(focus_patterns="src/**")),
+            "suggestions object": self.changed(review(suggestions={})),
+            "extra suggestion field": self.changed(suggestion(url="x")),
+            "confidence above one": self.changed(suggestion(confidence=1.5)),
+            "integer confidence": self.changed(suggestion(confidence=1)),
+            "NaN confidence": self.changed(suggestion(confidence=math.nan)),
+            "infinite lift": self.changed(suggestion(lift=math.inf)),
+            "negative lift": self.changed(suggestion(lift=-0.5)),
+            "uppercase evidence": self.changed(suggestion(evidence=["A" * 40])),
+            "evidence text": self.changed(suggestion(evidence="b" * 40)),
+            "broader as text": self.changed(suggestion(broader="false")),
+            "unknown ranking": self.changed(
+                lambda d: d["markdown"].update(broader_ranking="newest")
+            ),
+            "policy source number": self.changed(
+                lambda d: d["markdown"].update(policy_source=1)
+            ),
+            "patterns text": self.changed(
+                lambda d: d["markdown"].update(exclude_suggestions="vendor/**")
+            ),
+        }
+        for name, data in cases.items():
+            with self.subTest(name):
+                with self.assertRaises(RelayError):
+                    parse_relay(data)
+
+    def test_reads_only_the_one_file_that_upload_artifact_archives(self) -> None:
+        self.assertEqual(relay_file(relay_archive(b"{}")), b"{}")
+        extra = io.BytesIO()
+        with zipfile.ZipFile(extra, "w") as bundle:
+            bundle.writestr(RELAY_FILE, "{}")
+            bundle.writestr("other.json", "{}")
+        cases = {
+            "not an archive": b"not a zip archive",
+            "empty": b"",
+            "another file name": relay_archive(b"{}", "review.json"),
+            "another file": extra.getvalue(),
+            "too large unpacked": relay_archive(b" " * (MAX_RELAY_BYTES + 1)),
+        }
+        for name, archive in cases.items():
+            with self.subTest(name):
+                with self.assertRaises(RelayError):
+                    relay_file(archive)
+
+
+class ArtifactDownloadTests(unittest.TestCase):
+    def test_follows_the_storage_redirect_without_the_token(self) -> None:
+        with FakeStorage({"5": b"archive"}) as storage:
+            with FakeGitHub(archive_url=storage.url) as github:
+                data = CommentApi(github.url, REPOSITORY, TOKEN).download_artifact(5)
+        self.assertEqual(data, b"archive")
+        (request,) = github.requests
+        self.assertEqual(request["authorization"], f"Bearer {TOKEN}")
+        self.assertEqual(storage.requests, [{"path": "/blob/5", "authorization": None}])
+
+    def test_refuses_oversized_archives_and_unexpected_redirects(self) -> None:
+        large = b"x" * (MAX_RELAY_BYTES + 1)
+        for archives, length in (
+            ({"5": b"archive"}, str(MAX_RELAY_BYTES + 1)),
+            ({"5": large}, None),
+        ):
+            with self.subTest(length=length):
+                with FakeStorage(archives, length=length) as storage:
+                    with FakeGitHub(archive_url=storage.url) as github:
+                        api = CommentApi(github.url, REPOSITORY, TOKEN)
+                        with self.assertRaises(RelayError):
+                            api.download_artifact(5)
+        # Storage errors need no permission, so they do not name one.
+        with FakeStorage({}) as storage:
+            with FakeGitHub(archive_url=storage.url) as github:
+                api = CommentApi(github.url, REPOSITORY, TOKEN)
+                with self.assertRaisesRegex(ValueError, "storage returned HTTP 404"):
+                    api.download_artifact(5)
+        api = CommentApi("https://api.github.test", REPOSITORY, TOKEN)
+        for location in ("", "http://storage.test/blob/5", "file:///etc/passwd"):
+            with self.subTest(location=location):
+                redirect = urllib.error.HTTPError(
+                    "https://api.github.test",
+                    302,
+                    "Found",
+                    {"Location": location},
+                    None,
+                )
+                with patch.object(
+                    api, "_download", side_effect=[redirect, b"x"]
+                ) as fetch:
+                    with self.assertRaises(ValueError):
+                        api.download_artifact(5)
+                self.assertEqual(fetch.call_count, 1)
+
+
+class ActionMetadataTests(unittest.TestCase):
+    def test_uploads_the_file_that_the_review_step_names(self) -> None:
+        text = (ROOT / "action.yml").read_text("utf-8")
+        self.assertIn("if: steps.review.outputs.relay-file != ''", text)
+        self.assertIn("name: ${{ steps.review.outputs.relay-name }}", text)
+        self.assertIn("path: ${{ steps.review.outputs.relay-file }}", text)
+        self.assertRegex(text, r"uses: actions/upload-artifact@[0-9a-f]{40} # v")
+        # The README promises a one-day artifact. A failed upload must not fail
+        # the finished review.
+        self.assertIn("retention-days: 1\n", text)
+        self.assertIn("continue-on-error: true\n", text)
+        self.assertIn("overwrite: true\n", text)
+        self.assertIn("inputs.pr-comment == 'relay'", text)
 
 
 if __name__ == "__main__":

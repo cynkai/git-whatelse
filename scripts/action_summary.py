@@ -3,21 +3,25 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
+import math
 import os
 import re
 import sys
 import urllib.error
 import urllib.request
+import zipfile
+import zlib
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import asdict, dataclass
 from pathlib import Path, PureWindowsPath
 from typing import BinaryIO, Final
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from whatelse.analysis import BROADER_RANKINGS
+from whatelse.analysis import BROADER_RANKINGS, Suggestion
 from whatelse.cli import main as cli_main
 from whatelse.repository import (
     AmbiguousMergeBaseError,
@@ -28,8 +32,10 @@ from whatelse.repository import (
 from whatelse.review import Review
 from whatelse.review_comparison import CandidateReview, ReviewComparison
 from whatelse.review_markdown import (
+    ReviewMarkdownOptions,
     code,
     normalize_repository_url,
+    render_review_markdown,
     review_revision_lines,
 )
 
@@ -43,6 +49,49 @@ COMMENT_PAGE_LIMIT: Final = 100
 GITHUB_API_TIMEOUT: Final = 30
 PROJECT_URL: Final = "https://github.com/cynkai/git-whatelse"
 COMMIT_ID: Final = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+COMMENT_KEY: Final = re.compile(r"[0-9a-f]{16}")
+# With pr-comment: relay, a pull_request run from a fork, whose token is read-only,
+# saves its review in an artifact. A workflow_run run then posts the comment.
+RELAY_ARTIFACT: Final = re.compile(r"git-whatelse-pr-comment-([0-9a-f]{16})")
+RELAY_FILE: Final = "pr-comment.json"
+RELAY_VERSION: Final = 1
+MAX_RELAY_BYTES: Final = 8 * 1024 * 1024
+RELAY_TOO_LARGE: Final = f"The saved review exceeds {MAX_RELAY_BYTES >> 20} MiB."
+MAX_RELAY_ARTIFACTS: Final = 10
+ARTIFACT_PAGE_LIMIT: Final = 10
+REDIRECT_CODES: Final = frozenset({301, 302, 303, 307, 308})
+REVIEW_SCOPES: Final = frozenset({"branch", "staged", "worktree"})
+SUGGESTION_KEYS: Final = (
+    "path",
+    "trigger",
+    "together",
+    "trigger_commits",
+    "candidate_commits",
+    "eligible_commits",
+    "confidence",
+    "lift",
+    "evidence",
+    "broader",
+)
+REVIEW_KEYS: Final = (
+    "scope",
+    "history_tip",
+    "eligible_commits",
+    "shallow",
+    "changed",
+    "suggestions",
+    "previous_paths",
+    "focus_patterns",
+    "focus_paths",
+    "reviewed_head",
+    "review_base",
+)
+MARKDOWN_KEYS: Final = (
+    "policy_source",
+    "exclude_suggestions",
+    "include_suggestions",
+    "broader_ranking",
+)
 
 
 class ActionOutputLimitError(ValueError):
@@ -366,6 +415,12 @@ def annotate_setup_error(message: str) -> None:
 
 
 def main() -> int:
+    if (
+        os.environ.get("GITHUB_EVENT_NAME") == "workflow_run"
+        and os.environ.get("WHATELSE_PR_COMMENT") == "relay"
+    ):
+        # The comment workflow has no checkout. It only posts saved reviews.
+        return relay_comments()
     try:
         with checkout_directory():
             return review_action()
@@ -527,10 +582,9 @@ class CommentApi:
         self._token = token
         self._opener = urllib.request.build_opener(_NoRedirects)
 
-    def _request(
-        self, method: str, url: str, body: str | None = None
-    ) -> tuple[object, str]:
-        data = None if body is None else json.dumps({"body": body}).encode("utf-8")
+    def _authorized(
+        self, method: str, url: str, data: bytes | None = None
+    ) -> urllib.request.Request:
         request = urllib.request.Request(url, data=data, method=method)
         request.add_header("Accept", "application/vnd.github+json")
         request.add_header("Authorization", f"Bearer {self._token}")
@@ -538,6 +592,13 @@ class CommentApi:
         request.add_header("X-GitHub-Api-Version", "2022-11-28")
         if data is not None:
             request.add_header("Content-Type", "application/json")
+        return request
+
+    def _request(
+        self, method: str, url: str, body: str | None = None
+    ) -> tuple[object, str]:
+        data = None if body is None else json.dumps({"body": body}).encode("utf-8")
+        request = self._authorized(method, url, data)
         with self._opener.open(request, timeout=GITHUB_API_TIMEOUT) as response:
             content = response.read()
             link = response.headers.get("Link", "")
@@ -570,20 +631,80 @@ class CommentApi:
             if "next" in relations.split():
                 parts = urlsplit(target)
                 if (parts.scheme, parts.netloc) != self._origin:
-                    message = "GitHub linked the next comment page on another host."
+                    message = "GitHub linked the next page on another host."
                     raise ValueError(message)
                 return target
         return None
 
-    def head_sha(self, number: int) -> str:
-        """Return the commit at the head of the pull request right now."""
+    def pull_request_head(self, number: int) -> PullRequestHead:
+        """Return the pull request's head commit and repository right now."""
         pull_request, _ = self._request("GET", f"{self._repository}/pulls/{number}")
         head = pull_request.get("head") if isinstance(pull_request, dict) else None
         sha = head.get("sha") if isinstance(head, dict) else None
         if not isinstance(sha, str) or not COMMIT_ID.fullmatch(sha):
             message = "GitHub returned a pull request without a head commit."
             raise ValueError(message)
-        return sha
+        return PullRequestHead(sha, _positive(_repository(head).get("id")))
+
+    def relay_artifacts(self, run_id: int) -> list[RelayArtifact]:
+        """List the unexpired reviews that a workflow run saved for comments."""
+        url = f"{self._repository}/actions/runs/{run_id}/artifacts?per_page=100"
+        found: list[RelayArtifact] = []
+        for _ in range(ARTIFACT_PAGE_LIMIT):
+            listing, link = self._request("GET", url)
+            artifacts = listing.get("artifacts") if isinstance(listing, dict) else None
+            if not isinstance(artifacts, list):
+                message = "GitHub returned an unexpected artifact list."
+                raise ValueError(message)
+            for item in artifacts:
+                artifact = _relay_artifact(item)
+                if artifact is not None:
+                    found.append(artifact)
+            following = self._next_page(link)
+            if following is None:
+                return found
+            url = following
+        message = (
+            f"Stopped after {ARTIFACT_PAGE_LIMIT} pages of workflow run artifacts."
+        )
+        raise ValueError(message)
+
+    def download_artifact(self, artifact_id: int) -> bytes:
+        """Fetch an artifact archive. Only the API host receives the token."""
+        url = f"{self._repository}/actions/artifacts/{artifact_id}/zip"
+        try:
+            return self._download(self._authorized("GET", url))
+        except urllib.error.HTTPError as error:
+            if error.code not in REDIRECT_CODES:
+                raise
+            location = error.headers.get("Location", "")
+            error.close()
+        # GitHub answers with a short-lived signed URL on a storage host. The
+        # signature grants access, so that request carries no credentials.
+        target = urljoin(url, location)
+        parts = urlsplit(target)
+        if not location or parts.scheme not in ("https", self._origin[0]):
+            message = "GitHub redirected the artifact download to an unexpected URL."
+            raise ValueError(message)
+        request = urllib.request.Request(target, method="GET")
+        request.add_header("User-Agent", "git-whatelse-action")
+        try:
+            return self._download(request)
+        except urllib.error.HTTPError as error:
+            error.close()
+            # Permissions apply to the API request. Storage errors need no grant.
+            message = f"The artifact storage returned HTTP {error.code}."
+            raise ValueError(message) from error
+
+    def _download(self, request: urllib.request.Request) -> bytes:
+        with self._opener.open(request, timeout=GITHUB_API_TIMEOUT) as response:
+            length = response.headers.get("Content-Length", "")
+            if re.fullmatch(r"[0-9]+", length) and int(length) > MAX_RELAY_BYTES:
+                raise RelayError(RELAY_TOO_LARGE)
+            data = response.read(MAX_RELAY_BYTES + 1)
+        if len(data) > MAX_RELAY_BYTES:
+            raise RelayError(RELAY_TOO_LARGE)
+        return data
 
     def create(self, number: int, body: str) -> None:
         self._request("POST", f"{self._repository}/issues/{number}/comments", body)
@@ -607,12 +728,17 @@ def _is_marked_bot_comment(comment: object, marker: str) -> bool:
     )
 
 
-def comment_marker() -> str:
+def comment_key() -> str:
     """Identify one workflow job's comment across runs on a pull request."""
     names = ("GITHUB_WORKFLOW", "GITHUB_JOB", "WHATELSE_WORKING_DIRECTORY")
     identity = "\0".join(os.environ.get(name, "") for name in names)
     digest = hashlib.sha256(identity.encode("utf-8", "surrogateescape")).hexdigest()
-    return f"<!-- git-whatelse:pr-comment:{digest[:16]} -->"
+    return digest[:16]
+
+
+def comment_marker(key: str | None = None) -> str:
+    """Mark this job's comment, or the comment of the job that saved a review."""
+    return f"<!-- git-whatelse:pr-comment:{comment_key() if key is None else key} -->"
 
 
 def comment_body(
@@ -651,6 +777,12 @@ def workflow_run_url() -> str | None:
     run_id = os.environ.get("GITHUB_RUN_ID", "")
     if not re.fullmatch(r"[0-9]+", run_id):
         return None
+    attempt = os.environ.get("GITHUB_RUN_ATTEMPT", "")
+    return run_url(run_id, attempt if re.fullmatch(r"[1-9][0-9]*", attempt) else None)
+
+
+def run_url(run_id: int | str, attempt: int | str | None) -> str | None:
+    """Link a run of the workflow repository, or give None outside GitHub Actions."""
     try:
         url = repository_url(
             os.environ.get("GITHUB_SERVER_URL", ""),
@@ -658,9 +790,19 @@ def workflow_run_url() -> str | None:
         )
     except ValueError:
         return None
-    attempt = os.environ.get("GITHUB_RUN_ATTEMPT", "")
-    suffix = f"/attempts/{attempt}" if re.fullmatch(r"[1-9][0-9]*", attempt) else ""
+    suffix = "" if attempt is None else f"/attempts/{attempt}"
     return f"{url}/actions/runs/{run_id}{suffix}"
+
+
+def evidence_url() -> str:
+    """Link evidence to the repository-url input or to the workflow repository."""
+    override = os.environ.get("WHATELSE_REPOSITORY_URL", "")
+    if override:
+        return normalize_repository_url(override)
+    return repository_url(
+        os.environ.get("GITHUB_SERVER_URL", ""),
+        os.environ.get("GITHUB_REPOSITORY", ""),
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -673,18 +815,39 @@ class PullRequestEvent:
     public: bool
 
 
-def pull_request_event() -> PullRequestEvent:
-    """Read the pull request from the event that started the run."""
+@dataclass(frozen=True, slots=True)
+class PullRequestHead:
+    sha: str
+    repository: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class TriggeringRun:
+    """The pull_request run whose saved reviews a workflow_run run posts."""
+
+    id: int
+    attempt: int | None
+    head_sha: str
+    head_repository: int | None
+
+
+def event_payload() -> object:
+    """Load the webhook payload of the event that started the run."""
     path = os.environ.get("GITHUB_EVENT_PATH", "")
     if not path:
         message = "GITHUB_EVENT_PATH is not set."
         raise ValueError(message)
     try:
         with Path(path).open("rb") as stream:
-            event = json.load(stream)
+            return json.load(stream)
     except (ValueError, RecursionError) as error:
         message = "The event payload is not valid JSON."
         raise ValueError(message) from error
+
+
+def pull_request_event() -> PullRequestEvent:
+    """Read the pull request from the event that started the run."""
+    event = event_payload()
     pull_request = event.get("pull_request") if isinstance(event, dict) else None
     if not isinstance(pull_request, dict):
         pull_request = {}
@@ -703,9 +866,38 @@ def pull_request_event() -> PullRequestEvent:
     )
 
 
+def triggering_run() -> TriggeringRun | None:
+    """Read the finished run from a workflow_run event, if it ran for a pull request."""
+    event = event_payload()
+    run = event.get("workflow_run") if isinstance(event, dict) else None
+    if not isinstance(run, dict):
+        message = "The event payload has no workflow run."
+        raise ValueError(message)
+    if run.get("event") != "pull_request":
+        return None
+    run_id, sha = _positive(run.get("id")), run.get("head_sha")
+    if run_id is None or not isinstance(sha, str) or not COMMIT_ID.fullmatch(sha):
+        message = "The event payload has no workflow run ID or head commit."
+        raise ValueError(message)
+    head = run.get("head_repository")
+    return TriggeringRun(
+        run_id,
+        _positive(run.get("run_attempt")),
+        sha,
+        _positive(head.get("id")) if isinstance(head, dict) else None,
+    )
+
+
 def _repository(side: object) -> dict[str, object]:
     repository = side.get("repo") if isinstance(side, dict) else None
     return repository if isinstance(repository, dict) else {}
+
+
+def _positive(value: object) -> int | None:
+    """Accept a GitHub ID or run attempt, which a JSON boolean must not pass for."""
+    if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+        return value
+    return None
 
 
 def _from_fork(pull_request: dict[str, object]) -> bool:
@@ -744,17 +936,22 @@ def _http_error_detail(error: urllib.error.HTTPError) -> str:
     return f" GitHub said: {visible.rstrip('.')}." if visible else ""
 
 
-def _warn_comment(reason: str) -> None:
+def _warn_comment(reason: str, where: str = "the workflow run Summary") -> None:
     message = (
         f"Could not post the pull request comment. {reason} "
-        "The review is still in the workflow run Summary."
+        f"The review is still in {where}."
     )
     escaped = message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
     print(f"::warning title=Git Whatelse::{escaped}")
 
 
 def publish_comment(
-    markdown: str, review: Review, candidates: tuple[CandidateReview, ...]
+    markdown: str,
+    review: Review,
+    candidates: tuple[CandidateReview, ...],
+    options: ReviewMarkdownOptions | None,
+    *,
+    relay: bool = False,
 ) -> None:
     """Create or refresh this job's comment without failing a finished review."""
     event = os.environ.get("GITHUB_EVENT_NAME", "")
@@ -769,11 +966,22 @@ def publish_comment(
     try:
         pull_request = pull_request_event()
         number, from_fork = pull_request.number, pull_request.from_fork
+        if event == "pull_request" and from_fork and relay:
+            if candidates or options is None:
+                print(
+                    "git whatelse action: The comment workflow posts reviews, not "
+                    "policy comparisons. The comparison is in the workflow run Summary.",
+                    file=sys.stderr,
+                )
+                return
+            save_relay(number, review, options)
+            return
         if event == "pull_request" and from_fork and pull_request.public:
             print(
                 "git whatelse action: Skipped the pull request comment. In a public "
                 "repository, GitHub gives pull_request runs from forks a read-only "
-                "token. The review is in the workflow run Summary.",
+                "token. The review is in the workflow run Summary. To post it from "
+                "a workflow_run workflow, set pr-comment to relay.",
                 file=sys.stderr,
             )
             return
@@ -783,47 +991,20 @@ def publish_comment(
             os.environ.get("WHATELSE_GITHUB_TOKEN", ""),
         )
         marker = comment_marker()
-        existing = api.find(number, marker)
-        body = comment_body(marker, markdown, review, candidates, workflow_run_url())
-        if existing is not None and existing.body.replace("\r\n", "\n") == body:
-            return
-        if existing is None and not (
-            review.suggestions
-            or any(
-                item.added or item.removed or item.rank_changes for item in candidates
-            )
-        ):
-            print(
-                "git whatelse action: No suggestions to report. "
-                "Skipped creating a pull request comment.",
-                file=sys.stderr,
-            )
-            return
-        # Runs can finish out of order. Leave the comment to the run for the
-        # current head, and skip the write when the run is already outdated.
-        if (
-            pull_request.head_sha is not None
-            and api.head_sha(number) != pull_request.head_sha
-        ):
-            print(
-                f"git whatelse action: The head of pull request #{number} changed "
-                "after this run started. Skipped the comment so the run for the "
-                "current head can post it.",
-                file=sys.stderr,
-            )
-            return
-        if existing is None:
-            api.create(number, body)
-            print(
-                f"git whatelse action: Commented on pull request #{number}.",
-                file=sys.stderr,
-            )
-        else:
-            api.update(existing.id, body)
-            print(
-                f"git whatelse action: Updated the comment on pull request #{number}.",
-                file=sys.stderr,
-            )
+        update_comment(
+            api,
+            number,
+            marker,
+            comment_body(marker, markdown, review, candidates, workflow_run_url()),
+            report=bool(
+                review.suggestions
+                or any(
+                    item.added or item.removed or item.rank_changes
+                    for item in candidates
+                )
+            ),
+            head=pull_request.head_sha,
+        )
     except urllib.error.HTTPError as error:
         hint = ""
         if error.code in (401, 403, 404) and from_fork and event == "pull_request":
@@ -843,6 +1024,462 @@ def publish_comment(
         _warn_comment(str(error))
 
 
+def update_comment(
+    api: CommentApi,
+    number: int,
+    marker: str,
+    body: str,
+    *,
+    report: bool,
+    head: str | None,
+) -> None:
+    """Create the marked comment when there is news, or bring it up to date."""
+    existing = api.find(number, marker)
+    if existing is not None and existing.body.replace("\r\n", "\n") == body:
+        return
+    if existing is None and not report:
+        print(
+            "git whatelse action: No suggestions to report. "
+            "Skipped creating a pull request comment.",
+            file=sys.stderr,
+        )
+        return
+    # Runs can finish out of order. Leave the comment to the run for the
+    # current head, and skip the write when the run is already outdated.
+    if head is not None and api.pull_request_head(number).sha != head:
+        print(
+            f"git whatelse action: The head of pull request #{number} changed "
+            "after this run started. Skipped the comment so the run for the "
+            "current head can post it.",
+            file=sys.stderr,
+        )
+        return
+    if existing is None:
+        api.create(number, body)
+        print(
+            f"git whatelse action: Commented on pull request #{number}.",
+            file=sys.stderr,
+        )
+    else:
+        api.update(existing.id, body)
+        print(
+            f"git whatelse action: Updated the comment on pull request #{number}.",
+            file=sys.stderr,
+        )
+
+
+class RelayError(ValueError):
+    """A saved review is not one that this version of the Action wrote."""
+
+
+@dataclass(frozen=True, slots=True)
+class RelayArtifact:
+    id: int
+    comment: str
+    size: int
+
+
+@dataclass(frozen=True, slots=True)
+class RelayedReview:
+    """What a fork's pull_request run saved for the comment workflow to post."""
+
+    comment: str
+    number: int
+    review: Review
+    options: ReviewMarkdownOptions
+
+
+def relay_document(
+    key: str, number: int, review: Review, options: ReviewMarkdownOptions
+) -> bytes:
+    """Encode the data a comment renders, for a later run to render again."""
+    document = {
+        "version": RELAY_VERSION,
+        "comment": key,
+        "pull_request": number,
+        "review": asdict(review),
+        "markdown": asdict(options),
+    }
+    return json.dumps(
+        document, ensure_ascii=True, allow_nan=False, separators=(",", ":")
+    ).encode("ascii")
+
+
+def save_relay(number: int, review: Review, options: ReviewMarkdownOptions) -> None:
+    """Leave a fork pull request's review for the comment workflow to post."""
+    key = comment_key()
+    data = relay_document(key, number, review, options)
+    if len(data) > MAX_RELAY_BYTES:
+        print(
+            "git whatelse action: The review is too large for the comment "
+            "workflow. It is in the workflow run Summary.",
+            file=sys.stderr,
+        )
+        return
+    temporary = os.environ.get("RUNNER_TEMP", "")
+    output = os.environ.get("GITHUB_OUTPUT", "")
+    if not temporary or not output:
+        message = (
+            "Saving the review for the comment workflow needs "
+            "RUNNER_TEMP and GITHUB_OUTPUT."
+        )
+        raise ValueError(message)
+    path = Path(temporary, "git-whatelse", key, RELAY_FILE)
+    if "\n" in str(path) or "\r" in str(path):
+        message = "RUNNER_TEMP must not contain line breaks."
+        raise ValueError(message)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    lines = (
+        f"relay-file={path}{os.linesep}"
+        f"relay-name=git-whatelse-pr-comment-{key}{os.linesep}"
+    )
+    with Path(output).open("a+b") as stream:
+        stream.write(_line_separator(stream) + lines.encode("utf-8"))
+    print(
+        f"git whatelse action: Saved the review of pull request #{number} "
+        "for the comment workflow.",
+        file=sys.stderr,
+    )
+
+
+def _relay_artifact(item: object) -> RelayArtifact | None:
+    """Keep the artifacts that pr-comment: relay saves, by their exact names."""
+    if not isinstance(item, dict) or item.get("expired") is True:
+        return None
+    name, size = item.get("name"), item.get("size_in_bytes")
+    matched = RELAY_ARTIFACT.fullmatch(name) if isinstance(name, str) else None
+    artifact_id = _positive(item.get("id"))
+    if (
+        matched is None
+        or artifact_id is None
+        or not isinstance(size, int)
+        or isinstance(size, bool)
+    ):
+        return None
+    return RelayArtifact(artifact_id, matched[1], size)
+
+
+def relay_file(archive: bytes) -> bytes:
+    """Read the saved review from an artifact archive within the size limit."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(archive)) as bundle:
+            entries = bundle.infolist()
+            if len(entries) != 1 or entries[0].filename != RELAY_FILE:
+                message = f"The artifact must hold {RELAY_FILE} alone."
+                raise RelayError(message)
+            if entries[0].file_size > MAX_RELAY_BYTES:
+                raise RelayError(RELAY_TOO_LARGE)
+            with bundle.open(entries[0]) as stream:
+                data = stream.read(MAX_RELAY_BYTES + 1)
+    except RelayError:
+        raise
+    except (
+        zipfile.BadZipFile,
+        zipfile.LargeZipFile,
+        zlib.error,
+        NotImplementedError,
+        RuntimeError,
+        EOFError,
+        OSError,
+        ValueError,
+    ) as error:
+        message = "The artifact is not a readable ZIP archive."
+        raise RelayError(message) from error
+    if len(data) > MAX_RELAY_BYTES:
+        raise RelayError(RELAY_TOO_LARGE)
+    return data
+
+
+def parse_relay(data: bytes) -> RelayedReview:
+    """Accept only the review fields a comment renders, each with its exact type."""
+    try:
+        document = json.loads(
+            data.decode("utf-8"),
+            object_pairs_hook=_unique_keys,
+            parse_constant=_no_constant,
+        )
+    except RelayError:
+        raise
+    except (ValueError, RecursionError) as error:
+        message = "The saved review is not UTF-8 JSON."
+        raise RelayError(message) from error
+    version = document.get("version") if isinstance(document, dict) else None
+    if (
+        not isinstance(version, int)
+        or isinstance(version, bool)
+        or version != RELAY_VERSION
+    ):
+        message = (
+            "The saved review has another format. Use the same Git Whatelse "
+            "release in the review and comment workflows."
+        )
+        raise RelayError(message)
+    fields = _object(
+        document,
+        ("version", "comment", "pull_request", "review", "markdown"),
+        "layout",
+    )
+    comment = fields["comment"]
+    if not isinstance(comment, str) or not COMMENT_KEY.fullmatch(comment):
+        raise _invalid("comment key")
+    return RelayedReview(
+        comment,
+        _count(fields["pull_request"], "pull request number", minimum=1),
+        _review(fields["review"]),
+        _markdown_options(fields["markdown"]),
+    )
+
+
+def _invalid(name: str) -> RelayError:
+    return RelayError(f"The saved review has an invalid {name}.")
+
+
+def _unique_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    document = dict(pairs)
+    if len(document) != len(pairs):
+        message = "The saved review repeats a key."
+        raise RelayError(message)
+    return document
+
+
+def _no_constant(name: str) -> object:
+    message = "The saved review has a number that is not finite."
+    raise RelayError(message)
+
+
+def _object(value: object, keys: tuple[str, ...], name: str) -> dict[str, object]:
+    if not isinstance(value, dict) or set(value) != set(keys):
+        raise _invalid(name)
+    return value
+
+
+def _count(value: object, name: str, *, minimum: int = 0) -> int:
+    if not isinstance(value, int) or isinstance(value, bool) or value < minimum:
+        raise _invalid(name)
+    return value
+
+
+def _ratio(value: object, name: str, *, maximum: float) -> float:
+    if (
+        not isinstance(value, float)
+        or not math.isfinite(value)
+        or not 0 <= value <= maximum
+    ):
+        raise _invalid(name)
+    return value
+
+
+def _flag(value: object, name: str) -> bool:
+    if not isinstance(value, bool):
+        raise _invalid(name)
+    return value
+
+
+def _text(value: object, name: str) -> str:
+    if not isinstance(value, str):
+        raise _invalid(name)
+    return value
+
+
+def _texts(value: object, name: str) -> list[str]:
+    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+        raise _invalid(name)
+    return value
+
+
+def _commit(value: object, name: str) -> str:
+    if not isinstance(value, str) or not COMMIT_ID.fullmatch(value):
+        raise _invalid(name)
+    return value
+
+
+def _optional_commit(value: object, name: str) -> str | None:
+    return None if value is None else _commit(value, name)
+
+
+def _suggestion(value: object) -> Suggestion:
+    item = _object(value, SUGGESTION_KEYS, "suggestion")
+    evidence = item["evidence"]
+    if not isinstance(evidence, list):
+        raise _invalid("evidence list")
+    return Suggestion(
+        path=_text(item["path"], "suggested path"),
+        trigger=_text(item["trigger"], "trigger path"),
+        together=_count(item["together"], "commit count"),
+        trigger_commits=_count(item["trigger_commits"], "commit count"),
+        candidate_commits=_count(item["candidate_commits"], "commit count"),
+        eligible_commits=_count(item["eligible_commits"], "commit count"),
+        confidence=_ratio(item["confidence"], "confidence", maximum=1.0),
+        lift=_ratio(item["lift"], "lift", maximum=math.inf),
+        evidence=tuple(_commit(oid, "evidence commit") for oid in evidence),
+        broader=_flag(item["broader"], "broader flag"),
+    )
+
+
+def _review(value: object) -> Review:
+    review = _object(value, REVIEW_KEYS, "review")
+    scope, suggestions = review["scope"], review["suggestions"]
+    previous, focus_paths = review["previous_paths"], review["focus_paths"]
+    if not isinstance(scope, str) or scope not in REVIEW_SCOPES:
+        raise _invalid("review scope")
+    if not isinstance(suggestions, list):
+        raise _invalid("suggestion list")
+    if previous is not None and not isinstance(previous, dict):
+        raise _invalid("earlier path list")
+    return Review(
+        scope=scope,
+        history_tip=_optional_commit(review["history_tip"], "history tip"),
+        eligible_commits=_count(review["eligible_commits"], "commit count"),
+        shallow=_flag(review["shallow"], "shallow flag"),
+        changed=_texts(review["changed"], "changed path list"),
+        suggestions=[_suggestion(item) for item in suggestions],
+        previous_paths=(
+            None
+            if previous is None
+            else {
+                path: _texts(names, "earlier path list")
+                for path, names in previous.items()
+            }
+        ),
+        focus_patterns=tuple(_texts(review["focus_patterns"], "focus pattern list")),
+        focus_paths=(
+            None if focus_paths is None else _texts(focus_paths, "focus path list")
+        ),
+        reviewed_head=_optional_commit(review["reviewed_head"], "reviewed head"),
+        review_base=_optional_commit(review["review_base"], "comparison base"),
+    )
+
+
+def _markdown_options(value: object) -> ReviewMarkdownOptions:
+    options = _object(value, MARKDOWN_KEYS, "report settings")
+    source, ranking = options["policy_source"], options["broader_ranking"]
+    if source is not None and not isinstance(source, str):
+        raise _invalid("policy source")
+    if ranking is not None and (
+        not isinstance(ranking, str) or ranking not in BROADER_RANKINGS
+    ):
+        raise _invalid("broader ranking")
+    return ReviewMarkdownOptions(
+        policy_source=source,
+        exclude_suggestions=tuple(
+            _texts(options["exclude_suggestions"], "exclusion pattern list")
+        ),
+        include_suggestions=tuple(
+            _texts(options["include_suggestions"], "inclusion pattern list")
+        ),
+        broader_ranking=ranking,
+    )
+
+
+def _warn_relay(error: urllib.error.HTTPError, where: str) -> None:
+    hint = (
+        " Grant actions: read and pull-requests: write in the comment workflow's "
+        "permissions."
+        if error.code in (401, 403)
+        else ""
+    )
+    detail = _http_error_detail(error)
+    _warn_comment(f"GitHub returned HTTP {error.code}.{detail}{hint}", where)
+
+
+def relay_comments() -> int:
+    """Post the reviews that a fork's pull_request run saved for this workflow_run run."""
+    where = "the Summary of the pull_request workflow run"
+    try:
+        run = triggering_run()
+        if run is None:
+            print(
+                "git whatelse action: The workflow run that triggered this one did "
+                "not run for a pull_request event, so there is no review to post.",
+                file=sys.stderr,
+            )
+            return 0
+        where = f"the Summary of workflow run {run.id}"
+        api = CommentApi(
+            os.environ.get("GITHUB_API_URL") or "https://api.github.com",
+            os.environ.get("GITHUB_REPOSITORY", ""),
+            os.environ.get("WHATELSE_GITHUB_TOKEN", ""),
+        )
+        artifacts = api.relay_artifacts(run.id)
+    except urllib.error.HTTPError as error:
+        _warn_relay(error, where)
+        return 0
+    except (OSError, ValueError) as error:
+        _warn_comment(str(error), where)
+        return 0
+    if not artifacts:
+        print(
+            f"git whatelse action: Workflow run {run.id} saved no review to post.",
+            file=sys.stderr,
+        )
+        return 0
+    if len(artifacts) > MAX_RELAY_ARTIFACTS:
+        _warn_comment(
+            f"Workflow run {run.id} saved {len(artifacts)} reviews. "
+            f"The comment workflow posts up to {MAX_RELAY_ARTIFACTS}.",
+            where,
+        )
+    for artifact in artifacts[:MAX_RELAY_ARTIFACTS]:
+        relay_comment(api, run, artifact, where)
+    return 0
+
+
+def relay_comment(
+    api: CommentApi, run: TriggeringRun, artifact: RelayArtifact, where: str
+) -> None:
+    """Post one saved review, only on the pull request that the run reviewed."""
+    try:
+        if artifact.size > MAX_RELAY_BYTES:
+            raise RelayError(RELAY_TOO_LARGE)
+        relayed = parse_relay(relay_file(api.download_artifact(artifact.id)))
+        if relayed.comment != artifact.comment:
+            message = "The saved review does not match its artifact name."
+            raise RelayError(message)
+        number = relayed.number
+        # The artifact comes from code the pull request controls. Post only on
+        # a pull request whose head is still the run's commit in the run's
+        # head repository, which a fork cannot claim for another fork.
+        head = api.pull_request_head(number)
+        if head.repository is None or head.repository != run.head_repository:
+            _warn_comment(
+                f"Workflow run {run.id} saved a review for pull request #{number}, "
+                "which does not come from the run's head repository.",
+                where,
+            )
+            return
+        if head.sha != run.head_sha:
+            print(
+                f"git whatelse action: Pull request #{number} has commits newer "
+                f"than workflow run {run.id}. Skipped the comment so the run for "
+                "the current head can post it.",
+                file=sys.stderr,
+            )
+            return
+        markdown = render_review_markdown(
+            relayed.review, evidence_url(), **asdict(relayed.options)
+        )
+        marker = comment_marker(relayed.comment)
+        update_comment(
+            api,
+            number,
+            marker,
+            comment_body(
+                marker,
+                markdown,
+                relayed.review,
+                (),
+                run_url(run.id, run.attempt),
+            ),
+            report=bool(relayed.review.suggestions),
+            head=None,
+        )
+    except urllib.error.HTTPError as error:
+        _warn_relay(error, where)
+    except (OSError, ValueError) as error:
+        _warn_comment(str(error), where)
+
+
 def review_action() -> int:
     try:
         summary_notice = os.environ.get("WHATELSE_SUMMARY_NOTICE", "")
@@ -850,22 +1487,15 @@ def review_action() -> int:
             message = "The summary-notice input must be true or false."
             raise ValueError(message)
         pr_comment = os.environ.get("WHATELSE_PR_COMMENT", "")
-        if pr_comment not in ("", "true", "false"):
-            message = "The pr-comment input must be true or false."
+        if pr_comment not in ("", "true", "false", "relay"):
+            message = "The pr-comment input must be true, false or relay."
             raise ValueError(message)
         base = os.environ.get("WHATELSE_BASE", "")
         if not base:
             message = "Supply the base input when the event has no pull request or merge group base."
             annotate_setup_error(message)
             raise ValueError(message)
-        override_url = os.environ.get("WHATELSE_REPOSITORY_URL", "")
-        url = (
-            normalize_repository_url(override_url)
-            if override_url
-            else repository_url(
-                os.environ["GITHUB_SERVER_URL"], os.environ["GITHUB_REPOSITORY"]
-            )
-        )
+        url = evidence_url()
         command = [
             "--markdown",
             f"--repository-url={url}",
@@ -941,15 +1571,26 @@ def review_action() -> int:
             )
             annotate_setup_error(message)
             raise ValueError(message)
-        published: list[tuple[str, Review, tuple[CandidateReview, ...]]] = []
+        published: list[
+            tuple[
+                str,
+                Review,
+                tuple[CandidateReview, ...],
+                ReviewMarkdownOptions | None,
+            ]
+        ] = []
 
-        def write_review(markdown: str, review: Review) -> None:
+        def write_review(
+            markdown: str, review: Review, options: ReviewMarkdownOptions
+        ) -> None:
             append_review(markdown, review)
-            published.append((markdown, review, ()))
+            published.append((markdown, review, (), options))
 
         def write_comparison(markdown: str, comparison: ReviewComparison) -> None:
             append_comparison(markdown, comparison)
-            published.append((markdown, comparison.baseline, comparison.candidates))
+            published.append(
+                (markdown, comparison.baseline, comparison.candidates, None)
+            )
 
         status = cli_main(
             command,
@@ -961,8 +1602,8 @@ def review_action() -> int:
             explain_incomplete_checkout(
                 base, head=head, use_config=use_config != "false"
             )
-        elif status == 0 and pr_comment == "true" and published:
-            publish_comment(*published[-1])
+        elif status == 0 and pr_comment in ("true", "relay") and published:
+            publish_comment(*published[-1], relay=pr_comment == "relay")
         return status
     except (OSError, ValueError, KeyError, GitError) as error:
         print(f"git whatelse action: {str(error)!a}", file=sys.stderr)
