@@ -96,6 +96,18 @@
         <a href="https://github.com/cynkai/git-whatelse#use-it-on-a-change">Install the CLI<span aria-hidden="true"> →</span></a>
       </div>
       <p class="copy-status" id="copy-status" role="status"></p>
+      <details id="committed-pr">
+        <summary>Review a committed PR branch</summary>
+        <div class="branch-guide-content">
+          <p id="branch-command-hint">Check out your PR branch and fetch its target first. Replace <code>origin/main</code> with the fetched target ref if your PR uses a different branch or remote.</p>
+          <label for="branch-review-command">One-off PR review command</label>
+          <textarea id="branch-review-command" rows="3" readonly spellcheck="false" aria-describedby="branch-command-hint">uvx --from https://github.com/cynkai/git-whatelse/releases/download/v__GIT_WHATELSE_VERSION__/git_whatelse-__GIT_WHATELSE_VERSION__-py3-none-any.whl git-whatelse --base origin/main</textarea>
+          <div class="quick-start-actions">
+            <button id="copy-branch-command" type="button" hidden>Copy PR review command</button>
+          </div>
+          <p class="copy-status" id="branch-copy-status" role="status"></p>
+        </div>
+      </details>
     </section>
 
     <section class="quick-start" id="use-in-a-pull-request" aria-labelledby="pr-start-title">

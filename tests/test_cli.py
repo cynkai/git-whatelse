@@ -224,6 +224,30 @@ class CliTests(unittest.TestCase):
         self.assertEqual(worktree.returncode, 0, worktree.stderr)
         self.assertIn("No changes in the working tree.", worktree.stdout)
 
+    def test_empty_worktree_guidance_reviews_committed_changes(self) -> None:
+        with demo_repository() as root:
+            target = "release/stable"
+            git(root, "branch", target)
+            git(root, "commit", "-qm", "Add one untested parser alias")
+
+            for output in ((), ("--markdown",)):
+                with self.subTest(output=output):
+                    result = cli(root, "--worktree", *output)
+
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    rendered = html.unescape(result.stdout)
+                    self.assertIn("--base REF", rendered)
+                    command = rendered.partition("--base REF")[1].split()
+                    command[1] = target
+                    branch = cli(root, *command, "--json")
+                    self.assertEqual(branch.returncode, 0, branch.stderr)
+                    report = json.loads(branch.stdout)
+                    self.assertEqual(report["changed"], ["src/parser.py"])
+                    self.assertEqual(
+                        [item["path"] for item in report["suggestions"]],
+                        ["tests/test_parser.py"],
+                    )
+
     def test_branch_uses_merge_base_evidence_and_committed_files(self) -> None:
         with demo_repository() as root:
             base = git(root, "rev-parse", "HEAD")

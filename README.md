@@ -6,6 +6,8 @@
 
 ## Review your first pull request
 
+Already committed your changes? [Preview the PR locally](#preview-a-committed-pull-request) before adding a workflow.
+
 1. On a branch in your repository, [install the workflow from your terminal](#install-the-workflow-from-your-terminal), or save the example below as `.github/workflows/companion-files.yml`. Commit and push the file.
 2. Open or update a pull request from that branch. The workflow checks the event's head against its base and needs only read access to repository contents.
 3. Open **Actions → Check companion files** and select the run for your PR. **Review companion files** publishes a notice with the suggestion count. Open the run's **Summary** for the report and links to evidence commits. A successful run can have zero suggestions.
@@ -32,7 +34,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: cynkai/git-whatelse@v0.67.0
+      - uses: cynkai/git-whatelse@v0.68.0
         with:
           require-full-history: 'true'
           summary-notice: 'true'
@@ -40,17 +42,27 @@ jobs:
 
 </details>
 
-The [full workflow template](https://github.com/cynkai/git-whatelse/blob/v0.67.0/examples/companion-files.yml) also supports merge queues and manual branch reviews. You can download or copy it from the [browser demo](https://cynkai.github.io/git-whatelse/#use-in-a-pull-request) or [add the Action to an existing CI job](#use-in-a-pull-request).
+The [full workflow template](https://github.com/cynkai/git-whatelse/blob/v0.68.0/examples/companion-files.yml) also supports merge queues and manual branch reviews. You can download or copy it from the [browser demo](https://cynkai.github.io/git-whatelse/#use-in-a-pull-request) or [add the Action to an existing CI job](#use-in-a-pull-request).
 
 ### Install the workflow from your terminal
 
 With [uv](https://docs.astral.sh/uv/) available, run this inside your Git working tree.
 
 ```sh
-uvx --from https://github.com/cynkai/git-whatelse/releases/download/v0.67.0/git_whatelse-0.67.0-py3-none-any.whl git-whatelse init-action
+uvx --from https://github.com/cynkai/git-whatelse/releases/download/v0.68.0/git_whatelse-0.68.0-py3-none-any.whl git-whatelse init-action
 ```
 
 It writes the full template with the matching Action version at the repository root and refuses to overwrite an existing workflow at that path. Review and commit the generated file before opening or updating your PR. If you already have the CLI installed, run `git whatelse init-action`. The standalone executable accepts `python3 git-whatelse.pyz init-action`.
+
+### Preview a committed pull request
+
+With `uv` available, check out your PR branch and fetch its target branch. This command reviews the committed change from the merge base and works with a clean checkout.
+
+```sh
+uvx --from https://github.com/cynkai/git-whatelse/releases/download/v0.68.0/git_whatelse-0.68.0-py3-none-any.whl git-whatelse --base origin/main
+```
+
+Replace `origin/main` with the fetched ref for your PR target, such as `upstream/release` for a fork targeting a release branch. Add `--markdown` to get a report you can paste into the PR.
 
 ### See a PR review
 
@@ -63,7 +75,7 @@ In the browser demo, edit a sample parser, add its test to the change, or raise 
 To run the same parser example in your terminal, download the standalone CLI. It needs Python 3.10+ and Git 2.31+. The demo creates and removes its own temporary Git repository.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.67.0/git-whatelse.pyz
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.68.0/git-whatelse.pyz
 python3 git-whatelse.pyz demo
 ```
 
@@ -80,13 +92,13 @@ On your own repository, open an evidence commit with `git show <id>`. The CLI re
 With [uv](https://docs.astral.sh/uv/) available, run this from your repository to review local changes once. It uses the release wheel without adding a command to your PATH.
 
 ```sh
-uvx --from https://github.com/cynkai/git-whatelse/releases/download/v0.67.0/git_whatelse-0.67.0-py3-none-any.whl git-whatelse --worktree
+uvx --from https://github.com/cynkai/git-whatelse/releases/download/v0.68.0/git_whatelse-0.68.0-py3-none-any.whl git-whatelse --worktree
 ```
 
 For regular use, install the Git subcommand.
 
 ```sh
-uv tool install https://github.com/cynkai/git-whatelse/releases/download/v0.67.0/git_whatelse-0.67.0-py3-none-any.whl
+uv tool install https://github.com/cynkai/git-whatelse/releases/download/v0.68.0/git_whatelse-0.68.0-py3-none-any.whl
 git whatelse --worktree           # review edits before staging
 git whatelse                      # review the staged diff
 git whatelse --base origin/main   # review the committed branch
@@ -98,11 +110,11 @@ git whatelse --base origin/main   # review the committed branch
 The release also provides `SHA256SUMS` for checking the wheel and the standalone executable.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.67.0/git_whatelse-0.67.0-py3-none-any.whl
-uv tool install --offline ./git_whatelse-0.67.0-py3-none-any.whl
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.68.0/git_whatelse-0.68.0-py3-none-any.whl
+uv tool install --offline ./git_whatelse-0.68.0-py3-none-any.whl
 ```
 
-To build from a tag, use `uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.67.0'`.
+To build from a tag, use `uv tool install 'git+https://github.com/cynkai/git-whatelse.git@v0.68.0'`.
 
 </details>
 
@@ -557,7 +569,7 @@ Add the hook to `.pre-commit-config.yaml` to print the review before every commi
 ```yaml
 repos:
   - repo: https://github.com/cynkai/git-whatelse
-    rev: v0.67.0
+    rev: v0.68.0
     hooks:
       - id: git-whatelse
 ```
@@ -580,7 +592,7 @@ If you're adding a new workflow, start with the [complete PR example](#review-yo
 For an existing job triggered by `pull_request` or `merge_group`, keep its checkout ref and set `fetch-depth: 0` on `actions/checkout`. Add this step after checkout. It reviews the event's head and keeps the checked-out commit in place for other CI steps, including jobs that use GitHub's PR merge commit.
 
 ```yaml
-      - uses: cynkai/git-whatelse@v0.67.0
+      - uses: cynkai/git-whatelse@v0.68.0
         id: whatelse
         with:
           head: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
@@ -622,7 +634,7 @@ If the checkout step sets `path: source`, set `working-directory: source` on Git
 Set the optional `head` input to review a locally available commit or ref while keeping the runner checkout in place. The Action uses the checkout's HEAD when the input is omitted. A `pull_request_target` run checks out the default branch, so there the Action reviews the pull request head, which must be available locally.
 
 ```yaml
-      - uses: cynkai/git-whatelse@v0.67.0
+      - uses: cynkai/git-whatelse@v0.68.0
         with:
           working-directory: source
 ```
@@ -634,7 +646,7 @@ For a checkout of another repository, also supply `base` from that checkout and 
 Save a proposed policy such as `{"include-suggestions":["tests/**"]}` in `.github/whatelse-tests.json` in the checkout and pass its path to the Action.
 
 ```yaml
-      - uses: cynkai/git-whatelse@v0.67.0
+      - uses: cynkai/git-whatelse@v0.68.0
         id: whatelse
         with:
           compare-policies: '[".github/whatelse-tests.json"]'
@@ -653,7 +665,7 @@ permissions:
 ```
 
 ```yaml
-      - uses: cynkai/git-whatelse@v0.67.0
+      - uses: cynkai/git-whatelse@v0.68.0
         with:
           pr-comment: 'true'
 ```
@@ -664,8 +676,10 @@ The comment uses the workflow's `GITHUB_TOKEN`, which needs `pull-requests: writ
 
 Set `pr-comment: 'relay'` to comment on pull requests from forks too. Pull requests from branches in your repository still get the comment from the review workflow. For a pull request from a fork, the review workflow saves the review as a one-day workflow artifact, and a second workflow posts it with your repository's token when the run finishes.
 
+In the `pull_request` review workflow, keep `contents: read` and add `pull-requests: write` so the review job can comment directly on PRs from branches in your repository. Fork review runs in a public repository still receive read-only tokens and use the artifact path.
+
 ```yaml
-      - uses: cynkai/git-whatelse@v0.67.0
+      - uses: cynkai/git-whatelse@v0.68.0
         with:
           pr-comment: 'relay'
 ```
@@ -689,7 +703,7 @@ jobs:
     if: github.event.workflow_run.event == 'pull_request'
     runs-on: ubuntu-latest
     steps:
-      - uses: cynkai/git-whatelse@v0.67.0
+      - uses: cynkai/git-whatelse@v0.68.0
         with:
           pr-comment: 'relay'
 ```

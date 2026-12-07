@@ -86,10 +86,10 @@ async function start() {
   }
 }
 
-function enableCopy(buttonId, fieldId, messages) {
+function enableCopy(buttonId, fieldId, statusId, messages) {
   const button = document.getElementById(buttonId);
   const field = document.getElementById(fieldId);
-  const status = button.closest(".quick-start").querySelector(".copy-status");
+  const status = document.getElementById(statusId);
   button.addEventListener("click", async () => {
     try {
       await navigator.clipboard.writeText(field.value);
@@ -105,11 +105,15 @@ function enableCopy(buttonId, fieldId, messages) {
   button.hidden = false;
 }
 
-enableCopy("copy-command", "quick-start-command", {
+enableCopy("copy-command", "quick-start-command", "copy-status", {
   copied: "Command copied.",
   selected: "Command selected. Copy it and paste it into your terminal.",
 });
-enableCopy("copy-workflow", "quick-start-workflow", {
+enableCopy("copy-branch-command", "branch-review-command", "branch-copy-status", {
+  copied: "PR review command copied.",
+  selected: "PR review command selected. Copy it and paste it into your terminal.",
+});
+enableCopy("copy-workflow", "quick-start-workflow", "workflow-copy-status", {
   copied: "Workflow copied. Save it as .github/workflows/companion-files.yml.",
   selected: "Workflow selected. Copy it and save it as .github/workflows/companion-files.yml.",
 });
