@@ -131,6 +131,32 @@ def empty_suggestions_line(review: Review) -> str:
     return "No companion files matched the review settings."
 
 
+def empty_review_hint(
+    review: Review, format_command: Callable[[str], str] = str
+) -> str | None:
+    """Offer a path explanation anchored to an ordinary empty branch review."""
+    if (
+        review.scope != "branch"
+        or not review.changed
+        or review.suggestions
+        or review.eligible_commits == 0
+        or review.focus_paths == []
+        or review.review_base is None
+        or review.reviewed_head is None
+    ):
+        return None
+    command = (
+        f"git whatelse explain --base {review.review_base} "
+        f"--head {review.reviewed_head} -- PATH"
+    )
+    return (
+        f"To investigate an expected file, run {format_command(command)}. "
+        "Replace PATH with its repository-relative path and reapply review "
+        f"options before {format_command('--')}. "
+        "Run in a local checkout with these commits available."
+    )
+
+
 def suggestion_lines(
     suggestions: Sequence[Suggestion], url: str | None, *, numbered: bool = False
 ) -> list[str]:
@@ -224,6 +250,8 @@ def render_review_markdown(
         lines.append("No changed paths match the focus patterns.")
     elif not review.suggestions:
         lines.append(empty_suggestions_line(review))
+        if hint := empty_review_hint(review, code):
+            lines.extend(["", hint])
     lines.extend(suggestion_lines(review.suggestions, url))
     if review.shallow:
         lines.append("Shallow clone. The available history limits the evidence.")

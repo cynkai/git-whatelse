@@ -6,6 +6,7 @@ import sys
 import unittest
 from collections.abc import Iterator
 from contextlib import contextmanager, redirect_stderr, redirect_stdout
+from dataclasses import replace
 from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -312,7 +313,7 @@ class AnnotateSuggestionsTests(unittest.TestCase):
             annotate_suggestions(review, summary_notice=summary_notice)
         return stdout.getvalue().splitlines(), stderr.getvalue().splitlines()
 
-    def review(self, base: str, *paths: str) -> Review:
+    def review(self, base: str, *paths: str, head: str | None = None) -> Review:
         return Review(
             scope="branch",
             history_tip=base,
@@ -321,6 +322,7 @@ class AnnotateSuggestionsTests(unittest.TestCase):
             changed=["src/parser.py"],
             suggestions=[suggestion(path) for path in paths],
             review_base=base,
+            reviewed_head=head,
         )
 
     def test_pull_request_runs_annotate_the_pull_request_head(self) -> None:
@@ -333,14 +335,18 @@ class AnnotateSuggestionsTests(unittest.TestCase):
                 json.dumps({"pull_request": {"number": 7, "head": {"sha": head}}}),
                 encoding="utf-8",
             )
-            review = self.review(base, "tests/test_parser.py")
-            for name in ("pull_request", "pull_request_target"):
-                with self.subTest(event=name):
+            review = self.review(base, "tests/test_parser.py", head=head)
+            for name, reviewed in (
+                ("pull_request", head),
+                ("pull_request", merge),
+                ("pull_request_target", head),
+            ):
+                with self.subTest(event=name, reviewed=reviewed):
                     # When a pull request run checked out GitHub's test merge.
                     stdout, stderr = self.annotate(
                         root,
                         env,
-                        review,
+                        replace(review, reviewed_head=reviewed),
                         GITHUB_EVENT_NAME=name,
                         GITHUB_EVENT_PATH=str(event),
                         GITHUB_SHA=merge,
@@ -353,14 +359,20 @@ class AnnotateSuggestionsTests(unittest.TestCase):
                     self.assertEqual(stderr, [])
             # And other events annotate GITHUB_SHA, where the base moved the line.
             stdout, stderr = self.annotate(
-                root, env, review, GITHUB_EVENT_NAME="push", GITHUB_SHA=merge
+                root,
+                env,
+                replace(review, reviewed_head=merge),
+                GITHUB_EVENT_NAME="push",
+                GITHUB_SHA=merge,
             )
             self.assertTrue(stdout[0].startswith("::notice file=src/parser.py,line=5,"))
             self.assertEqual(stderr, [])
 
     def test_the_summary_notice_keeps_its_place_in_the_step_budget(self) -> None:
         with self.merged_pull_request() as (root, env, base, _head, merge):
-            review = self.review(base, *(f"docs/{rank:02d}.md" for rank in range(12)))
+            review = self.review(
+                base, *(f"docs/{rank:02d}.md" for rank in range(12)), head=merge
+            )
             for summary_notice, kept in ((False, 10), (True, 9)):
                 with self.subTest(summary_notice=summary_notice):
                     stdout, stderr = self.annotate(
@@ -480,6 +492,66 @@ class ActionEntryPointTests(unittest.TestCase):
                     self.assertEqual(result.stdout.splitlines(), expected)
                     self.assertEqual(result.stderr, "")
                     self.assertIn("suggestion-count=1", output.read_text("utf-8"))
+
+    def test_custom_head_keeps_the_review_without_misattributed_notices(self) -> None:
+        # Given two parser changes, with the run reporting the earlier commit.
+        with demo_repository() as root, TemporaryDirectory() as temporary:
+            env = local_environment()
+            base = git(root, env, "rev-parse", "HEAD")
+            git(root, env, "commit", "-qm", "First parser change")
+            event_head = git(root, env, "rev-parse", "HEAD")
+            with (root / "src/parser.py").open("a", encoding="utf-8") as source:
+                source.write("\n# Additional parser change\n")
+            git(root, env, "commit", "-qam", "Later parser change")
+            custom_head = git(root, env, "rev-parse", "HEAD")
+            event = Path(temporary) / "event.json"
+            event.write_text(
+                json.dumps(
+                    {"pull_request": {"number": 7, "head": {"sha": event_head}}}
+                ),
+                encoding="utf-8",
+            )
+            env.update(
+                WHATELSE_BASE=base,
+                WHATELSE_HEAD=custom_head,
+                WHATELSE_SUGGESTION_ANNOTATIONS="true",
+                GITHUB_SHA=event_head,
+                GITHUB_EVENT_PATH=str(event),
+                GITHUB_SERVER_URL="https://github.com",
+                GITHUB_REPOSITORY="example/project",
+            )
+            for name in ("pull_request", "pull_request_target", "push"):
+                with self.subTest(event=name):
+                    summary = Path(temporary) / f"{name}.md"
+                    output = Path(temporary) / f"{name}.txt"
+                    # When the real Action reviews the explicit later commit.
+                    result = subprocess.run(
+                        [sys.executable, "-I", "-X", "utf8", str(SCRIPT)],
+                        cwd=root,
+                        env={
+                            **env,
+                            "GITHUB_EVENT_NAME": name,
+                            "GITHUB_STEP_SUMMARY": str(summary),
+                            "GITHUB_OUTPUT": str(output),
+                        },
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                    )
+                    # Then its review survives while no notice targets the other head.
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stdout, "")
+                    values = dict(
+                        line.split("=", 1) for line in output.read_text().splitlines()
+                    )
+                    self.assertEqual(values["suggestion-count"], "1")
+                    provenance = json.loads(values["review-provenance"])
+                    self.assertEqual(provenance["reviewed_head"], custom_head)
+                    self.assertEqual(
+                        json.loads(values["suggested-paths"]), ["tests/test_parser.py"]
+                    )
+                    self.assertIn(custom_head, summary.read_text())
+                    self.assertTrue(result.stderr)
 
     def test_invalid_input_preserves_existing_action_files(self) -> None:
         # Given existing Action files and malformed boolean input.

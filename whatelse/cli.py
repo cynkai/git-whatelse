@@ -48,6 +48,7 @@ from .review_markdown import (
     ReviewMarkdownOptions,
     code,
     commit_reference,
+    empty_review_hint,
     empty_suggestions_line,
     normalize_repository_url,
     render_review_markdown,
@@ -135,6 +136,8 @@ def show_review(result: Review) -> None:
         print("No changed paths match the focus patterns.")
     elif not result.suggestions:
         print(empty_suggestions_line(result))
+        if hint := empty_review_hint(result):
+            print(hint)
     else:
         print()
         for suggestion in result.suggestions:
