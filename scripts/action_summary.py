@@ -575,6 +575,16 @@ class CommentApi:
                 return target
         return None
 
+    def head_sha(self, number: int) -> str:
+        """Return the commit at the head of the pull request right now."""
+        pull_request, _ = self._request("GET", f"{self._repository}/pulls/{number}")
+        head = pull_request.get("head") if isinstance(pull_request, dict) else None
+        sha = head.get("sha") if isinstance(head, dict) else None
+        if not isinstance(sha, str) or not COMMIT_ID.fullmatch(sha):
+            message = "GitHub returned a pull request without a head commit."
+            raise ValueError(message)
+        return sha
+
     def create(self, number: int, body: str) -> None:
         self._request("POST", f"{self._repository}/issues/{number}/comments", body)
 
@@ -775,22 +785,40 @@ def publish_comment(
         marker = comment_marker()
         existing = api.find(number, marker)
         body = comment_body(marker, markdown, review, candidates, workflow_run_url())
-        if existing is None:
-            if not review.suggestions and not any(
+        if existing is not None and existing.body.replace("\r\n", "\n") == body:
+            return
+        if existing is None and not (
+            review.suggestions
+            or any(
                 item.added or item.removed or item.rank_changes for item in candidates
-            ):
-                print(
-                    "git whatelse action: No suggestions to report. "
-                    "Skipped creating a pull request comment.",
-                    file=sys.stderr,
-                )
-                return
+            )
+        ):
+            print(
+                "git whatelse action: No suggestions to report. "
+                "Skipped creating a pull request comment.",
+                file=sys.stderr,
+            )
+            return
+        # Runs can finish out of order. Leave the comment to the run for the
+        # current head, and skip the write when the run is already outdated.
+        if (
+            pull_request.head_sha is not None
+            and api.head_sha(number) != pull_request.head_sha
+        ):
+            print(
+                f"git whatelse action: The head of pull request #{number} changed "
+                "after this run started. Skipped the comment so the run for the "
+                "current head can post it.",
+                file=sys.stderr,
+            )
+            return
+        if existing is None:
             api.create(number, body)
             print(
                 f"git whatelse action: Commented on pull request #{number}.",
                 file=sys.stderr,
             )
-        elif existing.body.replace("\r\n", "\n") != body:
+        else:
             api.update(existing.id, body)
             print(
                 f"git whatelse action: Updated the comment on pull request #{number}.",
