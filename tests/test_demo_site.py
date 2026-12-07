@@ -19,6 +19,7 @@ class DemoSiteTests(unittest.TestCase):
             build_site(output)
             html = (output / "index.html").read_text(encoding="utf-8")
             preview = (output / "parser-history.png").read_bytes()
+            download = (output / "companion-files.yml").read_bytes()
             data = json.loads((output / "data.json").read_text(encoding="utf-8"))
 
         self.assertIn(
@@ -30,7 +31,11 @@ class DemoSiteTests(unittest.TestCase):
             'examples/companion-files.yml"',
             html,
         )
-        for section in ("use-in-a-pull-request", "see-a-pr-review"):
+        for section in (
+            "install-the-workflow-from-your-terminal",
+            "use-in-a-pull-request",
+            "see-a-pr-review",
+        ):
             self.assertIn(
                 f'href="https://github.com/cynkai/git-whatelse/blob/v{__version__}/'
                 f'README.md#{section}"',
@@ -46,6 +51,8 @@ class DemoSiteTests(unittest.TestCase):
         assert workflow is not None
         source = (ROOT / "examples" / "companion-files.yml").read_text(encoding="utf-8")
         self.assertEqual(unescape(workflow.group(1)), source)
+        self.assertIn('<a href="./companion-files.yml" download>', html)
+        self.assertEqual(download, source.encode("utf-8"))
         self.assertIn(f"uses: cynkai/git-whatelse@v{__version__}\n", source)
         self.assertIn('<details id="workflow-source">', html)
         self.assertIn(
