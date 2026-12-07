@@ -57,7 +57,7 @@ class WorkflowSetupError(Exception):
     reason: str
 
     def __str__(self) -> str:
-        return f"{ascii(str(self.path))}: {self.reason}"
+        return f"{str(self.path)!a}: {self.reason}"
 
 
 def workflow_text() -> str:
@@ -114,7 +114,7 @@ def run(argv: Sequence[str]) -> int:
             file=sys.stderr,
         )
         return 2
-    print(f"Created {WORKFLOW_PATH.as_posix()} in {ascii(str(destination.parents[2]))}.")
+    print(f"Created {WORKFLOW_PATH.as_posix()} in {str(destination.parents[2])!a}.")
     print("Review and commit the workflow, then open or update a pull request.")
     print("Find the report in Actions > Check companion files > Summary.")
     return 0

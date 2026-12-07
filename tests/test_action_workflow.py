@@ -33,7 +33,9 @@ def git(root: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
 
 class ActionWorkflowTests(unittest.TestCase):
     def test_template_matches_downloadable_release_example(self) -> None:
-        expected = (PROJECT / "examples/companion-files.yml").read_text(encoding="utf-8")
+        expected = (PROJECT / "examples/companion-files.yml").read_text(
+            encoding="utf-8"
+        )
         rendered = workflow_text().encode("utf-8")
         self.assertEqual(rendered, expected.encode("utf-8"))
 
@@ -45,20 +47,28 @@ class ActionWorkflowTests(unittest.TestCase):
             result = git(root, "whatelse", "init-action")
 
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual((root / WORKFLOW_PATH).read_bytes(), workflow_text().encode())
+            self.assertEqual(
+                (root / WORKFLOW_PATH).read_bytes(), workflow_text().encode()
+            )
             self.assertFalse((root / ".git/index").exists())
 
-    def test_init_action_uses_root_from_subdirectory_and_ignores_bad_policy(self) -> None:
+    def test_init_action_uses_root_from_subdirectory_and_ignores_bad_policy(
+        self,
+    ) -> None:
         with demo_repository() as root:
             (root / ".whatelse.json").write_bytes(b"invalid policy")
 
             result = git(root / "src", "whatelse", "init-action")
 
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual((root / WORKFLOW_PATH).read_bytes(), workflow_text().encode())
+            self.assertEqual(
+                (root / WORKFLOW_PATH).read_bytes(), workflow_text().encode()
+            )
             self.assertFalse((root / "src/.github").exists())
 
-    def test_init_action_preserves_head_index_and_existing_worktree_changes(self) -> None:
+    def test_init_action_preserves_head_index_and_existing_worktree_changes(
+        self,
+    ) -> None:
         with demo_repository() as root:
             before_head = git(root, "rev-parse", "HEAD").stdout
             before_index = (root / ".git/index").read_bytes()
@@ -117,7 +127,6 @@ class ActionWorkflowTests(unittest.TestCase):
 
     def test_rejects_review_flags_before_writing(self) -> None:
         with demo_repository() as root:
-
             result = git(root, "whatelse", "init-action", "--base", "HEAD")
 
             self.assertEqual(result.returncode, 2)
@@ -143,7 +152,9 @@ class ActionWorkflowTests(unittest.TestCase):
                     self.assertEqual(target.read_bytes(), b"# Keep this file\n")
 
     @unittest.skipIf(os.name == "nt", "Creating symlinks requires Windows privileges")
-    def test_symlinked_directory_components_never_write_outside_repository(self) -> None:
+    def test_symlinked_directory_components_never_write_outside_repository(
+        self,
+    ) -> None:
         for component in (".github", ".github/workflows"):
             for target_exists in (True, False):
                 with (
@@ -194,7 +205,9 @@ class ActionWorkflowTests(unittest.TestCase):
             unrelated.write_bytes(b"existing work")
 
             with (
-                patch("pathlib.Path.open", autospec=True, side_effect=open_on_full_disk),
+                patch(
+                    "pathlib.Path.open", autospec=True, side_effect=open_on_full_disk
+                ),
                 self.assertRaises(OSError) as raised,
             ):
                 install_workflow(root)
