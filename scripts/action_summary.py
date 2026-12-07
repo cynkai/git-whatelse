@@ -1519,6 +1519,17 @@ def annotate_suggestions(review: Review, *, summary_notice: bool) -> None:
                 "Set fetch-depth: 0 on actions/checkout."
             )
             raise ValueError(message) from error
+        run_merge_review = (
+            event == "pull_request"
+            and review.reviewed_head is not None
+            and review.reviewed_head == os.environ.get("GITHUB_SHA", "")
+        )
+        if review.reviewed_head != commit and not run_merge_review:
+            message = (
+                "The reviewed head differs from the commit this run annotates. "
+                "Review the commit that this run displays to show suggestion annotations."
+            )
+            raise ValueError(message)
         notices, notes = suggestion_notices(
             review.suggestions,
             lambda path: repo.first_changed_line(start, path, head_oid=commit),
