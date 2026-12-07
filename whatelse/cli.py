@@ -15,6 +15,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from . import __version__
+from .action_workflow import run as init_action
 from .analysis import (
     BROADER_MIN_CONFIDENCE,
     BROADER_MIN_SIMILARITY,
@@ -432,6 +433,7 @@ def make_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="git whatelse",
         description="Find companion files your diff may have missed, with evidence from Git history.",
+        epilog="Install the GitHub Actions starter with: git whatelse init-action",
     )
     parser.add_argument(
         "mode",
@@ -897,8 +899,11 @@ def _run(
     comparison_policy_root: Path | None = None,
 ) -> int:
     escape_unencodable_output()
+    arguments = list(sys.argv[1:] if argv is None else argv)
+    if arguments[:1] == ["init-action"]:
+        return init_action(arguments[1:])
     parser = make_parser()
-    args = parser.parse_intermixed_args(argv)
+    args = parser.parse_intermixed_args(arguments)
     validate_flags(parser, args)
     overrides = {
         field.name: value

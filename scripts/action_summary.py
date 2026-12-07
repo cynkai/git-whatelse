@@ -800,7 +800,7 @@ def publish_comment(
             )
             return
         # Runs can finish out of order. Leave the comment to the run for the
-        # current head, so a slower run for an older commit cannot replace it.
+        # current head, and skip the write when the run is already outdated.
         if (
             pull_request.head_sha is not None
             and api.head_sha(number) != pull_request.head_sha

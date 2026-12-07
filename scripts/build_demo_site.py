@@ -101,18 +101,15 @@ def build_site(output: Path) -> None:
         },
     }
     shutil.copytree(ROOT / "demo-site", output, dirs_exist_ok=True)
+    workflow = (ROOT / "examples" / "companion-files.yml").read_text(encoding="utf-8")
     index = output / "index.html"
     index.write_text(
         index.read_text(encoding="utf-8")
         .replace(VERSION_PLACEHOLDER, __version__)
-        .replace(
-            WORKFLOW_PLACEHOLDER,
-            escape(
-                (ROOT / "examples" / "companion-files.yml").read_text(encoding="utf-8")
-            ),
-        ),
+        .replace(WORKFLOW_PLACEHOLDER, escape(workflow)),
         encoding="utf-8",
     )
+    (output / "companion-files.yml").write_bytes(workflow.encode("utf-8"))
     shutil.copyfile(ROOT / "docs" / "parser-history.png", output / "parser-history.png")
     (output / "data.json").write_text(
         json.dumps(payload, indent=2) + "\n", encoding="utf-8"

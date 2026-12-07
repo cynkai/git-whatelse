@@ -6,7 +6,7 @@
 
 ## 첫 PR 검토하기
 
-1. [시작용 워크플로](https://github.com/cynkai/git-whatelse/blob/v0.65.0/examples/companion-files.yml)를 내 저장소의 작업 브랜치에 있는 `.github/workflows/companion-files.yml`로 복사합니다.
+1. 내 저장소의 작업 브랜치에서 [터미널 명령으로 워크플로를 만들거나](#터미널에서-워크플로-추가하기), [시작용 워크플로](https://github.com/cynkai/git-whatelse/blob/v0.66.0/examples/companion-files.yml)를 `.github/workflows/companion-files.yml`로 저장합니다. 파일을 커밋하고 푸시합니다.
 2. 이 브랜치로 PR을 열거나 업데이트합니다. 워크플로는 저장소 읽기 권한으로 PR의 마지막 커밋을 기준 브랜치와 비교합니다.
 3. **Actions → Check companion files**에서 해당 PR의 실행을 엽니다. **Review companion files** 작업의 알림에서 추천 개수를, 실행의 **Summary**에서 추천과 근거 커밋을 확인합니다. 추천이 0개인 실행도 성공할 수 있습니다.
 
@@ -14,14 +14,24 @@
 
 포크에서 처음 PR을 열면 기준 저장소의 관리자가 워크플로 실행을 승인해야 할 수 있습니다. [GitHub 워크플로 승인 안내](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/approve-runs-from-forks)
 
-[브라우저 데모에서 워크플로 복사](https://cynkai.github.io/git-whatelse/#use-in-a-pull-request) · [기존 워크플로에 Action 추가](README.md#use-in-a-pull-request) · [실제 PR 검토 예시](README.md#see-a-pr-review)
+[브라우저 데모에서 워크플로 다운로드 또는 복사](https://cynkai.github.io/git-whatelse/#use-in-a-pull-request) · [기존 워크플로에 Action 추가](README.md#use-in-a-pull-request) · [실제 PR 검토 예시](README.md#see-a-pr-review)
+
+### 터미널에서 워크플로 추가하기
+
+`uv`가 있다면 Git 저장소 안에서 다음 명령을 실행합니다.
+
+```sh
+uvx --from https://github.com/cynkai/git-whatelse/releases/download/v0.66.0/git_whatelse-0.66.0-py3-none-any.whl git-whatelse init-action
+```
+
+CLI와 같은 버전의 Action을 사용하는 전체 워크플로를 저장소 루트에 만듭니다. 같은 경로에 파일이 있으면 덮어쓰지 않습니다. 설치한 CLI에서는 `git whatelse init-action`을, 단일 실행 파일에서는 `python3 git-whatelse.pyz init-action`을 사용합니다.
 
 ## 바로 실행하기
 
 브라우저에서는 설치 없이 예제의 변경 파일과 추천 기준을 바꿔 결과를 확인할 수 있습니다. 터미널에서 같은 파서 예제를 실행하려면 Python 3.10 이상과 Git 2.31 이상이 필요합니다. 데모는 임시 저장소를 만들고 실행 후 정리합니다.
 
 ```sh
-curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.65.0/git-whatelse.pyz
+curl -fLO https://github.com/cynkai/git-whatelse/releases/download/v0.66.0/git-whatelse.pyz
 python3 git-whatelse.pyz demo
 ```
 
@@ -32,13 +42,13 @@ python3 git-whatelse.pyz demo
 `uv`가 있다면 저장소 안에서 다음 명령으로 로컬 변경을 한 번 검토할 수 있습니다. 실행 파일을 PATH에 추가할 필요가 없습니다.
 
 ```sh
-uvx --from https://github.com/cynkai/git-whatelse/releases/download/v0.65.0/git_whatelse-0.65.0-py3-none-any.whl git-whatelse --worktree
+uvx --from https://github.com/cynkai/git-whatelse/releases/download/v0.66.0/git_whatelse-0.66.0-py3-none-any.whl git-whatelse --worktree
 ```
 
 자주 쓰려면 Git 하위 명령으로 설치합니다.
 
 ```sh
-uv tool install https://github.com/cynkai/git-whatelse/releases/download/v0.65.0/git_whatelse-0.65.0-py3-none-any.whl
+uv tool install https://github.com/cynkai/git-whatelse/releases/download/v0.66.0/git_whatelse-0.66.0-py3-none-any.whl
 git whatelse                        # 스테이징한 변경 검토
 git whatelse --worktree             # 스테이징 전 변경과 새 파일까지 검토
 git whatelse --worktree --focus 'src/**'  # 소스 변경을 기준으로 추천
@@ -51,7 +61,7 @@ git whatelse replay --trials 30      # 과거 커밋에서 추천 적중률 확�
 git whatelse -h                      # 임계값과 이력 범위 옵션 확인
 ```
 
-릴리스의 wheel 파일을 내려받아 `uv tool install --offline ./git_whatelse-0.65.0-py3-none-any.whl`로 설치할 수 있습니다. 릴리스의 `SHA256SUMS`에는 wheel과 단일 실행 파일의 체크섬이 함께 제공됩니다. [릴리스 파일](https://github.com/cynkai/git-whatelse/releases/tag/v0.65.0)
+릴리스의 wheel 파일을 내려받아 `uv tool install --offline ./git_whatelse-0.66.0-py3-none-any.whl`로 설치할 수 있습니다. 릴리스의 `SHA256SUMS`에는 wheel과 단일 실행 파일의 체크섬이 함께 제공됩니다. [릴리스 파일](https://github.com/cynkai/git-whatelse/releases/tag/v0.66.0)
 
 기본값은 최근 커밋 최대 500개, 공동 변경 3회 이상, 동반 수정 비율 60% 이상, 평소 빈도 대비 1.2배 이상입니다. 후보 파일은 세 개까지 보여줍니다. 근거가 충분하지 않으면 빈 목록을 반환합니다. 실제 수정이 필요한지는 해당 커밋과 현재 변경을 보고 판단할 수 있습니다.
 
@@ -91,7 +101,7 @@ PR을 열기 전에 써보려면 기본 브랜치에 시작용 워크플로를 �
 
 러너의 체크아웃은 유지하면서 로컬에 이미 있는 다른 커밋이나 참조를 검토하려면 Action의 `head` 입력을 지정합니다. 생략하면 체크아웃의 `HEAD`를 사용합니다. `pull_request_target` 실행은 기본 브랜치를 체크아웃하므로 이때는 PR의 헤드 커밋을 검토하며, 해당 커밋이 로컬에 있어야 합니다.
 
-PR 대화에서 바로 결과를 보려면 Action에 `pr-comment: 'true'`를 지정하고 워크플로 `permissions`에 `pull-requests: write`를 추가합니다. 작업마다 댓글 하나를 만들고 이후 실행에서는 같은 댓글을 수정합니다. PR에 새 커밋이 올라온 뒤 끝난 이전 실행은 댓글을 바꾸지 않고 최신 커밋의 실행에 맡깁니다. 추천이 있거나 비교한 정책이 추천을 바꿀 때 댓글을 만들고, 그 뒤에는 추천이 없어진 결과까지 매 실행마다 반영합니다. GitHub는 포크에서 연 PR의 `pull_request` 실행에 읽기 전용 토큰을 줍니다. 그래서 공개 저장소에서는 이런 PR의 댓글을 건너뛰고, 결과는 작업 요약과 단계 출력에서 확인할 수 있습니다. 비공개 저장소는 Actions 설정에서 포크 PR 워크플로에 쓰기 토큰을 줄 수 있으므로 댓글을 시도합니다. 댓글을 쓰지 못하면 경고를 남기지만 검토는 실패하지 않습니다. [설정 예시](README.md#comment-on-the-pull-request)
+PR 대화에서 바로 결과를 보려면 Action에 `pr-comment: 'true'`를 지정하고 워크플로 `permissions`에 `pull-requests: write`를 추가합니다. 작업마다 댓글 하나를 만들고 이후 실행에서는 같은 댓글을 수정합니다. 댓글을 쓰기 직전에 PR의 현재 커밋을 확인하고, 새 커밋이 확인되면 이 실행에서는 댓글을 건너뜁니다. 추천이 있거나 비교한 정책이 추천을 바꿀 때 댓글을 만들고, 그 뒤에는 추천이 없어진 결과까지 매 실행마다 반영합니다. GitHub는 포크에서 연 PR의 `pull_request` 실행에 읽기 전용 토큰을 줍니다. 그래서 공개 저장소에서는 이런 PR의 댓글을 건너뛰고, 결과는 작업 요약과 단계 출력에서 확인할 수 있습니다. 비공개 저장소는 Actions 설정에서 포크 PR 워크플로에 쓰기 토큰을 줄 수 있으므로 댓글을 시도합니다. 댓글을 쓰지 못하면 경고를 남기지만 검토는 실패하지 않습니다. [설정 예시](README.md#comment-on-the-pull-request)
 
 Action의 `suggestion-count`는 추천 개수를 제공합니다. `suggested-paths`는 추천 경로를 순위대로 담은 JSON 배열입니다. 후속 단계에서 추천이 있을 때만 작업을 실행하거나 배열을 읽어 추가 검토에 사용할 수 있습니다. 추천이 없으면 `0`과 `[]`입니다. [후속 단계 예시](README.md#use-suggestions-in-later-workflow-steps)
 
@@ -115,7 +125,7 @@ Action에 `compare-policies: '[".github/whatelse-tests.json"]'`를 지정하면 
 
 ## 커밋할 때마다 확인하기
 
-[pre-commit](https://pre-commit.com/)을 쓰면 커밋할 때마다 검토 결과를 출력할 수 있습니다. `.pre-commit-config.yaml`의 `repos`에 `repo: https://github.com/cynkai/git-whatelse`, `rev: v0.65.0`과 훅 `id: git-whatelse`를 추가합니다. 추천이 있어도 커밋을 막지 않고, 정책 파일이 잘못됐거나 Git 오류가 나면 커밋을 멈춥니다. pre-commit 없이 쓰려면 `#!/bin/sh`와 `exec git whatelse` 두 줄을 `.git/hooks/pre-commit`에 저장하고 실행 권한을 줍니다. `git commit -a`나 `git commit PATH`로 커밋해도 실제로 커밋할 경로만 검토합니다. [설정 예시](README.md#check-each-commit)
+[pre-commit](https://pre-commit.com/)을 쓰면 커밋할 때마다 검토 결과를 출력할 수 있습니다. `.pre-commit-config.yaml`의 `repos`에 `repo: https://github.com/cynkai/git-whatelse`, `rev: v0.66.0`과 훅 `id: git-whatelse`를 추가합니다. 추천이 있어도 커밋을 막지 않고, 정책 파일이 잘못됐거나 Git 오류가 나면 커밋을 멈춥니다. pre-commit 없이 쓰려면 `#!/bin/sh`와 `exec git whatelse` 두 줄을 `.git/hooks/pre-commit`에 저장하고 실행 권한을 줍니다. `git commit -a`나 `git commit PATH`로 커밋해도 실제로 커밋할 경로만 검토합니다. [설정 예시](README.md#check-each-commit)
 
 ## 팀 추천 기준 공유하기
 

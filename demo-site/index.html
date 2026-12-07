@@ -100,10 +100,10 @@
 
     <section class="quick-start" id="use-in-a-pull-request" aria-labelledby="pr-start-title">
       <h2 id="pr-start-title" class="panel-title">Check companion files in pull requests</h2>
-      <p id="workflow-hint">Save this workflow as <code>.github/workflows/companion-files.yml</code> on a branch in your repository, then open or update its pull request.</p>
+      <p id="workflow-hint">Save this workflow as <code>.github/workflows/companion-files.yml</code> on a branch in your repository, then open or update its pull request. <a href="https://github.com/cynkai/git-whatelse/blob/v__GIT_WHATELSE_VERSION__/README.md#install-the-workflow-from-your-terminal">Set up from your terminal</a>.</p>
       <div class="quick-start-actions">
         <button id="copy-workflow" type="button" hidden>Copy workflow</button>
-        <a href="https://github.com/cynkai/git-whatelse/blob/v__GIT_WHATELSE_VERSION__/examples/companion-files.yml">Open the workflow template<span aria-hidden="true"> ↗</span></a>
+        <a href="./companion-files.yml" download>Download workflow</a>
         <a href="https://github.com/cynkai/git-whatelse/blob/v__GIT_WHATELSE_VERSION__/README.md#use-in-a-pull-request">Add to existing CI<span aria-hidden="true"> ↗</span></a>
       </div>
       <p class="copy-status" id="workflow-copy-status" role="status"></p>
@@ -111,6 +111,7 @@
         <summary>View or manually copy the workflow</summary>
         <label for="quick-start-workflow">Complete workflow YAML</label>
         <textarea id="quick-start-workflow" rows="14" readonly spellcheck="false" aria-describedby="workflow-hint">__GIT_WHATELSE_WORKFLOW__</textarea>
+        <a href="https://github.com/cynkai/git-whatelse/blob/v__GIT_WHATELSE_VERSION__/examples/companion-files.yml">View the workflow on GitHub<span aria-hidden="true"> ↗</span></a>
       </details>
       <p>Find your run under <strong>Actions → Check companion files</strong> and open its <strong>Summary</strong>. <a href="https://github.com/cynkai/git-whatelse/blob/v__GIT_WHATELSE_VERSION__/README.md#see-a-pr-review">See an example PR review</a>.</p>
     </section>
