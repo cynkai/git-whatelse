@@ -13,12 +13,14 @@ from pathlib import Path
 from typing import TypedDict
 
 from whatelse import __version__
+from whatelse.action_workflow import step_text
 from whatelse.demo import demo_environment, demo_repository
 
 ROOT = Path(__file__).resolve().parents[1]
 TEST_PATH = "tests/test_parser.py"
 VERSION_PLACEHOLDER = "__GIT_WHATELSE_VERSION__"
 WORKFLOW_PLACEHOLDER = "__GIT_WHATELSE_WORKFLOW__"
+STEP_PLACEHOLDER = "__GIT_WHATELSE_STEP__"
 
 
 class DemoPair(TypedDict):
@@ -106,6 +108,7 @@ def build_site(output: Path) -> None:
     index.write_text(
         index.read_text(encoding="utf-8")
         .replace(VERSION_PLACEHOLDER, __version__)
+        .replace(STEP_PLACEHOLDER, escape(step_text()))
         .replace(WORKFLOW_PLACEHOLDER, escape(workflow)),
         encoding="utf-8",
     )

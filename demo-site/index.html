@@ -98,7 +98,7 @@
       <p class="copy-status" id="copy-status" role="status"></p>
       <details id="committed-pr">
         <summary>Review a committed PR branch</summary>
-        <div class="branch-guide-content">
+        <div class="guide-content">
           <p id="branch-command-hint">Check out your PR branch and fetch its target first. Replace <code>origin/main</code> with the fetched target ref if your PR uses a different branch or remote.</p>
           <label for="branch-review-command">One-off PR review command</label>
           <textarea id="branch-review-command" rows="3" readonly spellcheck="false" aria-describedby="branch-command-hint">uvx --from https://github.com/cynkai/git-whatelse/releases/download/v__GIT_WHATELSE_VERSION__/git_whatelse-__GIT_WHATELSE_VERSION__-py3-none-any.whl git-whatelse --base origin/main</textarea>
@@ -112,11 +112,10 @@
 
     <section class="quick-start" id="use-in-a-pull-request" aria-labelledby="pr-start-title">
       <h2 id="pr-start-title" class="panel-title">Check companion files in pull requests</h2>
-      <p id="workflow-hint">Save this workflow as <code>.github/workflows/companion-files.yml</code> on a branch in your repository, then open or update its pull request. <a href="https://github.com/cynkai/git-whatelse/blob/v__GIT_WHATELSE_VERSION__/README.md#install-the-workflow-from-your-terminal">Set up from your terminal</a>.</p>
+      <p id="workflow-hint">For a new workflow, save the YAML as <code>.github/workflows/companion-files.yml</code> on a branch in your repository. Commit it, then open or update its pull request.</p>
       <div class="quick-start-actions">
         <button id="copy-workflow" type="button" hidden>Copy workflow</button>
         <a href="./companion-files.yml" download>Download workflow</a>
-        <a href="https://github.com/cynkai/git-whatelse/blob/v__GIT_WHATELSE_VERSION__/README.md#use-in-a-pull-request">Add to existing CI<span aria-hidden="true"> ↗</span></a>
       </div>
       <p class="copy-status" id="workflow-copy-status" role="status"></p>
       <details id="workflow-source">
@@ -125,7 +124,33 @@
         <textarea id="quick-start-workflow" rows="14" readonly spellcheck="false" aria-describedby="workflow-hint">__GIT_WHATELSE_WORKFLOW__</textarea>
         <a href="https://github.com/cynkai/git-whatelse/blob/v__GIT_WHATELSE_VERSION__/examples/companion-files.yml">View the workflow on GitHub<span aria-hidden="true"> ↗</span></a>
       </details>
-      <p>Find your run under <strong>Actions → Check companion files</strong> and open its <strong>Summary</strong>. <a href="https://github.com/cynkai/git-whatelse/blob/v__GIT_WHATELSE_VERSION__/README.md#see-a-pr-review">See an example PR review</a>.</p>
+      <details id="terminal-setup">
+        <summary>Create the workflow from your terminal</summary>
+        <div class="guide-content">
+          <p id="install-workflow-hint">Run this with <a href="https://docs.astral.sh/uv/">uv</a> inside your Git repository. Review the generated <code>.github/workflows/companion-files.yml</code> and commit it on your PR branch.</p>
+          <label for="install-workflow-command">Workflow install command</label>
+          <textarea id="install-workflow-command" rows="3" readonly spellcheck="false" aria-describedby="install-workflow-hint">uvx --from https://github.com/cynkai/git-whatelse/releases/download/v__GIT_WHATELSE_VERSION__/git_whatelse-__GIT_WHATELSE_VERSION__-py3-none-any.whl git-whatelse init-action</textarea>
+          <div class="quick-start-actions">
+            <button id="copy-install-command" type="button" hidden>Copy install command</button>
+            <a href="https://github.com/cynkai/git-whatelse/blob/v__GIT_WHATELSE_VERSION__/README.md#install-the-workflow-from-your-terminal">Terminal setup options<span aria-hidden="true"> ↗</span></a>
+          </div>
+          <p class="copy-status" id="install-copy-status" role="status"></p>
+        </div>
+      </details>
+      <details id="existing-ci">
+        <summary>Add one step to existing CI</summary>
+        <div class="guide-content">
+          <p id="existing-ci-hint">Enable <code>pull_request</code> in your workflow, or <code>merge_group</code> for a merge queue. Set <code>fetch-depth: 0</code> on <code>actions/checkout</code>. Paste the YAML after checkout under <code>steps</code>, matching the indentation of the other steps.</p>
+          <label for="existing-ci-step">Existing CI step YAML</label>
+          <textarea id="existing-ci-step" rows="9" readonly spellcheck="false" aria-describedby="existing-ci-hint">__GIT_WHATELSE_STEP__</textarea>
+          <div class="quick-start-actions">
+            <button id="copy-ci-step" type="button" hidden>Copy CI step</button>
+            <a href="https://github.com/cynkai/git-whatelse/blob/v__GIT_WHATELSE_VERSION__/README.md#use-in-a-pull-request">Existing CI options<span aria-hidden="true"> ↗</span></a>
+          </div>
+          <p class="copy-status" id="ci-step-copy-status" role="status"></p>
+        </div>
+      </details>
+      <p>Open the workflow run’s <strong>Summary</strong> for the PR report. The new workflow appears under <strong>Actions → Check companion files</strong>. <a href="https://github.com/cynkai/git-whatelse/blob/v__GIT_WHATELSE_VERSION__/README.md#see-a-pr-review">See an example PR review</a>.</p>
     </section>
   </main>
 </body>

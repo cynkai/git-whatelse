@@ -293,7 +293,7 @@ summary:hover { color: var(--green); }
 
 .quick-start p { color: var(--muted); }
 .quick-start label { font-size: var(--small); font-weight: 700; }
-.branch-guide-content { display: grid; gap: calc(var(--u) * 3); }
+.guide-content { display: grid; gap: calc(var(--u) * 3); }
 
 .quick-start textarea {
   inline-size: 100%;
@@ -307,6 +307,11 @@ summary:hover { color: var(--green); }
   color: var(--ink);
   font: var(--base)/1.5 var(--mono);
   word-break: break-all;
+}
+
+#existing-ci-step {
+  word-break: normal;
+  overflow-wrap: anywhere;
 }
 
 .quick-start-actions {
