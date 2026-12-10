@@ -117,5 +117,13 @@ enableCopy("copy-workflow", "quick-start-workflow", "workflow-copy-status", {
   copied: "Workflow copied. Save it as .github/workflows/companion-files.yml.",
   selected: "Workflow selected. Copy it and save it as .github/workflows/companion-files.yml.",
 });
+enableCopy("copy-install-command", "install-workflow-command", "install-copy-status", {
+  copied: "Install command copied.",
+  selected: "Install command selected. Copy it and run it in your repository.",
+});
+enableCopy("copy-ci-step", "existing-ci-step", "ci-step-copy-status", {
+  copied: "CI step copied. Paste it after checkout in your workflow.",
+  selected: "CI step selected. Copy it and paste it after checkout in your workflow.",
+});
 
 start();
