@@ -1,4 +1,4 @@
-"""Run the CLI with Action inputs and append a navigable GitHub job summary."""
+"""Review this pull request with Action inputs and append a navigable GitHub job summary."""
 
 from __future__ import annotations
 
