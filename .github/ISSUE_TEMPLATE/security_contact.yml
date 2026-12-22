@@ -1,0 +1,16 @@
+name: Request a private contact
+description: Public request for a private reporting channel. Never include vulnerability details.
+title: "Please provide a private reporting channel"
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This request is public.** Read the [security policy](https://github.com/cynkai/git-whatelse/blob/main/SECURITY.md) first.
+        Keep the default title. Do not add details, links, screenshots or attachments here or in comments.
+  - type: checkboxes
+    id: contact
+    attributes:
+      label: Contact request
+      options:
+        - label: Please enable private vulnerability reporting or provide a private contact method.
+          required: true

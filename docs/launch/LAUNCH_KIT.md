@@ -319,6 +319,17 @@ These are planning goals, not verified results. Adjust them with the maintainer 
 
 ## 8. Pre-launch checklist
 
+### Maintainer checks before announcing a release
+
+1. Check [the security policy](../../SECURITY.md) and run `gh api repos/cynkai/git-whatelse/private-vulnerability-reporting --jq .enabled` with repository admin access. The result was `false` on 2026-12-23. With maintainer approval, enable private reporting in repository settings and verify both `true` and the reporter-facing button. Otherwise confirm who monitors public contact requests and which private channel they will provide. Preview the form without submitting it.
+2. Compare `python3 -c 'from whatelse import __version__; print(__version__)'` with `gh release view --json tagName,assets --jq '.tagName, .assets[].name'`. Expect the matching tag, wheel, `git-whatelse.pyz` and `SHA256SUMS`. Verify both downloads against the checksums before trying the [quickstart](../../README.md). Hold announcements if assets are missing.
+3. For an approved Pages refresh, manually run [Demo site](../../.github/workflows/demo-site.yml) on upstream `main` after the wheel is public. Push and PR runs only validate matching changes. Check the deploy job and the live pages separately. A newer main commit can hide the SHA pin option even when deployment succeeds.
+4. From the checkout run `python3 git-whatelse demo`. Compare the first suggestion and 4/5 evidence with [Parser only](https://cynkai.github.io/git-whatelse/). Switch to **Parser and test** and confirm the test is already included. Select **90% confidence minimum** and confirm 80% falls below the cutoff. Open [Replay](https://cynkai.github.io/git-whatelse/replay.html), expand a trial and check the reproduction instructions before recording.
+
+On 2026-12-23, the latest release had all three assets. The [last manual deployment](https://github.com/cynkai/git-whatelse/actions/runs/49448173474) succeeded on December 15. The live HTML referenced v0.79.0 and listed all three scenarios.
+
+### Sign-off
+
 - [x] README.md and README.ko.md have a one-line pitch, hero image, quickstart, and trust badges.
 - [x] Install commands verified on 2026-12-23: `uv tool install` release wheel, `uvx` release wheel, standalone `.pyz` with `SHA256SUMS`, and wheel install in a clean venv.
 - [x] CONTRIBUTING.md, CHANGELOG.md, SECURITY.md, CODE_OF_CONDUCT.md, issue forms, and PR template added.

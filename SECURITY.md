@@ -8,7 +8,9 @@ Security fixes target the latest published release on [GitHub Releases](https://
 
 Please do not report security issues in a public issue with exploit details, private repository contents, or tokens.
 
-Private vulnerability reporting is not enabled for this repository yet. To request a private channel, open a minimal issue that says you have a security report and asks the maintainer to enable private reporting or provide another private contact method. Include no sensitive details in that issue, and wait for the maintainer's response before sharing reproduction steps.
+Check [Security advisories](https://github.com/cynkai/git-whatelse/security/advisories) first. If **Report a vulnerability** is available, use it to submit a private report.
+
+Private reporting was disabled on 2026-12-23. If the button is missing and you are comfortable making a **public contact request**, use [Request a private contact](https://github.com/cynkai/git-whatelse/issues/new?template=security_contact.yml). Keep the default title and check only the contact box. Your username and request will be visible. Wait for a maintainer to provide a private channel. Never put report details in the issue or comments.
 
 Please include, once a private channel is available:
 
